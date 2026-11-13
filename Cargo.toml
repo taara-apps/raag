@@ -1,0 +1,33 @@
+[package]
+name = "raag"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Play your music"
+repository = "https://github.com/navekuhar/raag"
+
+[dependencies]
+adw = { version = "0.8", package = "libadwaita", features = ["v1_8"] }
+anyhow = "1.0.104"
+async-channel = "2.5.0"
+fastrand = "2.5.0"
+gst = { version = "0.24", package = "gstreamer" }
+gtk = { version = "0.10", package = "gtk4", features = ["v4_16"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+lofty = "0.25.5"
+mpris-server = "0.11.0"
+notify = "8.2.1"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+serde_json = "1.0.154"
+ureq = "3.5.0"
+walkdir = "2.5.0"
+
+# Image decoding and audio parsing are painfully slow unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# Debug symbols were most of the binary; backtraces still name our functions.
+strip = "debuginfo"

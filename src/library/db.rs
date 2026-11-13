@@ -1,0 +1,421 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS tracks (
+    id INTEGER PRIMARY KEY,
+    path TEXT UNIQUE NOT NULL,
+    mtime INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    title TEXT,
+    artist TEXT,
+    album TEXT,
+    album_artist TEXT,
+    track_no INTEGER,
+    track_total INTEGER,
+    year INTEGER,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    bitrate INTEGER NOT NULL DEFAULT 0,
+    lyrics TEXT,
+    source_id TEXT,
+    cover_key TEXT,
+    palette TEXT,
+    added_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plays (
+    id INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    listened_ms INTEGER NOT NULL,
+    completed INTEGER NOT NULL,
+    skipped INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS plays_track ON plays(track_id);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS favs (path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS playlists (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    playlist_id INTEGER NOT NULL,
+    pos INTEGER NOT NULL,
+    path TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS playlist_tracks_pl ON playlist_tracks(playlist_id, pos);
+CREATE TABLE IF NOT EXISTS lyrics_cache (
+    path TEXT PRIMARY KEY,
+    lrc TEXT,
+    stretched INTEGER NOT NULL DEFAULT 0,
+    checked_at INTEGER NOT NULL
+);
+";
+
+/// Lyrics looked up online for a song.
+#[derive(Debug, Clone)]
+pub struct CachedLyrics {
+    /// Timed LRC, or plain text; `None` when the lookup found nothing.
+    pub text: Option<String>,
+    /// Timed for another version (slowed, sped up) and stretched to fit.
+    pub stretched: bool,
+    pub checked_at: i64,
+    /// "LRCLIB" or "YouTube Music".
+    pub source: String,
+}
+
+impl CachedLyrics {
+    /// What `Lyrics::load` takes: the text, stretched, and where it's from.
+    pub fn online(&self) -> Option<super::lyrics::Online<'_>> {
+        Some(super::lyrics::Online { text: self.text.as_deref()?, stretched: self.stretched, source: &self.source })
+    }
+}
+
+/// A track row as stored. Smart fields are derived at load time, so
+/// improving the heuristics never needs a rescan.
+#[derive(Debug, Clone, Default)]
+pub struct TrackRow {
+    pub id: i64,
+    pub path: String,
+    pub mtime: i64,
+    pub size: i64,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub track_no: Option<u32>,
+    pub track_total: Option<u32>,
+    pub year: Option<i32>,
+    pub duration_ms: u64,
+    pub bitrate: u32,
+    pub lyrics: Option<String>,
+    pub source_id: Option<String>,
+    pub cover_key: Option<String>,
+    pub palette: Option<String>,
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlayRow {
+    pub track_id: i64,
+    pub ts: i64,
+    pub completed: bool,
+    pub skipped: bool,
+}
+
+pub struct Db {
+    conn: Connection,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+        conn.execute_batch(SCHEMA)?;
+        // Where downloaded lyrics came from ("LRCLIB", "YouTube Music");
+        // added later, so older rows have none (they're all LRCLIB).
+        let _ = conn.execute("ALTER TABLE lyrics_cache ADD COLUMN source TEXT", []);
+        Ok(Db { conn })
+    }
+
+    pub fn begin(&self) -> Result<()> {
+        self.conn.execute_batch("BEGIN")?;
+        Ok(())
+    }
+
+    pub fn commit(&self) -> Result<()> {
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+
+    pub fn load_tracks(&self) -> Result<Vec<TrackRow>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, path, mtime, size, title, artist, album, album_artist, track_no, track_total,
+                    year, duration_ms, bitrate, lyrics, source_id, cover_key, palette, added_at
+             FROM tracks",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(TrackRow {
+                id: r.get(0)?,
+                path: r.get(1)?,
+                mtime: r.get(2)?,
+                size: r.get(3)?,
+                title: r.get(4)?,
+                artist: r.get(5)?,
+                album: r.get(6)?,
+                album_artist: r.get(7)?,
+                track_no: r.get(8)?,
+                track_total: r.get(9)?,
+                year: r.get(10)?,
+                duration_ms: r.get::<_, i64>(11)? as u64,
+                bitrate: r.get::<_, i64>(12)? as u32,
+                lyrics: r.get(13)?,
+                source_id: r.get(14)?,
+                cover_key: r.get(15)?,
+                palette: r.get(16)?,
+                added_at: r.get(17)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// path → (id, mtime, size)
+    pub fn file_index(&self) -> Result<HashMap<String, (i64, i64, i64)>> {
+        let mut st = self.conn.prepare("SELECT path, id, mtime, size FROM tracks")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn upsert(&self, t: &TrackRow) -> Result<i64> {
+        let id = self.conn.query_row(
+            "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, track_no,
+                 track_total, year, duration_ms, bitrate, lyrics, source_id, cover_key, palette, added_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+             ON CONFLICT(path) DO UPDATE SET
+                 mtime = excluded.mtime, size = excluded.size, title = excluded.title,
+                 artist = excluded.artist, album = excluded.album, album_artist = excluded.album_artist,
+                 track_no = excluded.track_no, track_total = excluded.track_total, year = excluded.year,
+                 duration_ms = excluded.duration_ms, bitrate = excluded.bitrate, lyrics = excluded.lyrics,
+                 source_id = excluded.source_id, cover_key = excluded.cover_key, palette = excluded.palette
+             RETURNING id",
+            params![
+                t.path,
+                t.mtime,
+                t.size,
+                t.title,
+                t.artist,
+                t.album,
+                t.album_artist,
+                t.track_no,
+                t.track_total,
+                t.year,
+                t.duration_ms as i64,
+                t.bitrate as i64,
+                t.lyrics,
+                t.source_id,
+                t.cover_key,
+                t.palette,
+                t.added_at
+            ],
+            |r| r.get(0),
+        )?;
+        Ok(id)
+    }
+
+    /// A file was moved: keep its id (and so its plays), favourite and lyrics.
+    pub fn move_track(&self, id: i64, old: &str, new: &str) -> Result<()> {
+        self.conn.execute("UPDATE tracks SET path = ?2 WHERE id = ?1", params![id, new])?;
+        self.conn.execute("UPDATE OR REPLACE favs SET path = ?2 WHERE path = ?1", params![old, new])?;
+        self.conn.execute("UPDATE OR REPLACE lyrics_cache SET path = ?2 WHERE path = ?1", params![old, new])?;
+        self.conn.execute("UPDATE playlist_tracks SET path = ?2 WHERE path = ?1", params![old, new])?;
+        Ok(())
+    }
+
+    /// Bytes of music on disk.
+    pub fn library_bytes(&self) -> u64 {
+        self.conn.query_row("SELECT COALESCE(SUM(size), 0) FROM tracks", [], |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as u64
+    }
+
+    pub fn delete_track(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM tracks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn palette_for_cover(&self, key: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT palette FROM tracks WHERE cover_key = ?1 AND palette IS NOT NULL LIMIT 1",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn insert_play(&self, track_id: i64, ts: i64, listened_ms: u64, completed: bool, skipped: bool) {
+        let r = self.conn.execute(
+            "INSERT INTO plays (track_id, ts, listened_ms, completed, skipped) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![track_id, ts, listened_ms as i64, completed, skipped],
+        );
+        if let Err(e) = r {
+            eprintln!("raag: could not record play: {e}");
+        }
+    }
+
+    pub fn load_plays(&self) -> Result<Vec<PlayRow>> {
+        let mut st = self.conn.prepare("SELECT track_id, ts, completed, skipped FROM plays")?;
+        let rows = st.query_map([], |r| {
+            Ok(PlayRow { track_id: r.get(0)?, ts: r.get(1)?, completed: r.get(2)?, skipped: r.get(3)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Favourites are keyed by path so they survive rescans.
+    pub fn load_favs(&self) -> Vec<String> {
+        let Ok(mut st) = self.conn.prepare("SELECT path FROM favs") else { return vec![] };
+        st.query_map([], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn set_fav(&self, path: &str, on: bool, now: i64) {
+        let r = if on {
+            self.conn.execute("INSERT OR IGNORE INTO favs (path, added_at) VALUES (?1, ?2)", params![path, now])
+        } else {
+            self.conn.execute("DELETE FROM favs WHERE path = ?1", [path])
+        };
+        if let Err(e) = r {
+            eprintln!("raag: could not save favourite: {e}");
+        }
+    }
+
+    /// Downloaded lyrics for a file, if it was ever looked up.
+    pub fn cached_lyrics(&self, path: &str) -> Option<CachedLyrics> {
+        self.conn
+            .query_row("SELECT lrc, stretched, checked_at, source FROM lyrics_cache WHERE path = ?1", [path], |r| {
+                Ok(CachedLyrics {
+                    text: r.get(0)?,
+                    stretched: r.get(1)?,
+                    checked_at: r.get(2)?,
+                    source: r.get::<_, Option<String>>(3)?.unwrap_or_else(|| "LRCLIB".into()),
+                })
+            })
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Every downloaded lyrics text, by song path (for lyrics search).
+    pub fn all_cached_lyrics(&self) -> std::collections::HashMap<String, String> {
+        let Ok(mut st) = self.conn.prepare("SELECT path, lrc FROM lyrics_cache WHERE lrc IS NOT NULL") else { return Default::default() };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// `found`: the lyrics (timed LRC or plain text), whether they were
+    /// stretched to fit, and where they came from; `None` when the lookup
+    /// found nothing.
+    pub fn cache_lyrics(&self, path: &str, found: Option<(&str, bool, &str)>, now: i64) {
+        let (lrc, stretched, source) = match found {
+            Some((l, s, from)) => (Some(l), s, Some(from)),
+            None => (None, false, None),
+        };
+        let _ = self.conn.execute(
+            "INSERT INTO lyrics_cache (path, lrc, stretched, checked_at, source) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(path) DO UPDATE SET lrc = excluded.lrc, stretched = excluded.stretched,
+                 checked_at = excluded.checked_at, source = excluded.source",
+            params![path, lrc, stretched, now, source],
+        );
+    }
+
+    /// Playlists in the order they were made: (id, name, song paths in order).
+    /// Songs are kept by path, like favourites, so they survive rescans.
+    pub fn load_playlists(&self) -> Vec<(i64, String, Vec<String>)> {
+        let Ok(mut st) = self.conn.prepare("SELECT id, name FROM playlists ORDER BY created_at, id") else { return vec![] };
+        let lists: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default();
+        lists
+            .into_iter()
+            .map(|(id, name)| {
+                let paths = self
+                    .conn
+                    .prepare("SELECT path FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")
+                    .and_then(|mut st| st.query_map([id], |r| r.get(0)).map(|rows| rows.flatten().collect()))
+                    .unwrap_or_default();
+                (id, name, paths)
+            })
+            .collect()
+    }
+
+    pub fn create_playlist(&self, name: &str, now: i64) -> Option<i64> {
+        self.conn.query_row("INSERT INTO playlists (name, created_at) VALUES (?1, ?2) RETURNING id", params![name, now], |r| r.get(0)).ok()
+    }
+
+    pub fn rename_playlist(&self, id: i64, name: &str) {
+        let _ = self.conn.execute("UPDATE playlists SET name = ?2 WHERE id = ?1", params![id, name]);
+    }
+
+    pub fn delete_playlist(&self, id: i64) {
+        let _ = self.conn.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?1", [id]);
+        let _ = self.conn.execute("DELETE FROM playlists WHERE id = ?1", [id]);
+    }
+
+    /// Replace a playlist's songs (small lists: rewriting is simplest).
+    pub fn set_playlist_tracks(&self, id: i64, paths: &[String]) {
+        let r: rusqlite::Result<()> = (|| {
+            let tx = self.conn.unchecked_transaction()?;
+            tx.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?1", [id])?;
+            {
+                let mut st = tx.prepare("INSERT INTO playlist_tracks (playlist_id, pos, path) VALUES (?1, ?2, ?3)")?;
+                for (i, p) in paths.iter().enumerate() {
+                    st.execute(params![id, i as i64, p])?;
+                }
+            }
+            tx.commit()
+        })();
+        if let Err(e) = r {
+            eprintln!("raag: could not save playlist: {e}");
+        }
+    }
+
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Every stored (key, value), sorted by key.
+    pub fn settings(&self) -> Vec<(String, String)> {
+        let Ok(mut st) = self.conn.prepare("SELECT key, value FROM settings ORDER BY key") else { return Vec::new() };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn delete_setting(&self, key: &str) {
+        let _ = self.conn.execute("DELETE FROM settings WHERE key = ?1", [key]);
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) {
+        let _ = self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playlists_keep_order_and_follow_moved_files() {
+        let path = std::env::temp_dir().join(format!("raag-playlist-test-{}.db", std::process::id()));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        let db = Db::open(&path).unwrap();
+        let a = db.create_playlist("Road Trip", 1).unwrap();
+        let b = db.create_playlist("Focus", 2).unwrap();
+        db.set_playlist_tracks(a, &["/m/one.m4a".into(), "/m/two.m4a".into(), "/m/three.m4a".into()]);
+        db.set_playlist_tracks(a, &["/m/three.m4a".into(), "/m/one.m4a".into(), "/m/two.m4a".into()]);
+        db.rename_playlist(b, "Deep Focus");
+        // Organize Library moved a file: the playlist follows it.
+        db.conn.execute("INSERT INTO tracks (id, path, mtime, size, added_at) VALUES (7, '/m/one.m4a', 0, 0, 0)", []).unwrap();
+        db.move_track(7, "/m/one.m4a", "/m/Artist/Album/01 One.m4a").unwrap();
+
+        let lists = db.load_playlists();
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0].1, "Road Trip");
+        assert_eq!(lists[0].2, vec!["/m/three.m4a", "/m/Artist/Album/01 One.m4a", "/m/two.m4a"]);
+        assert_eq!(lists[1].1, "Deep Focus");
+        db.delete_playlist(a);
+        assert_eq!(db.load_playlists().len(), 1);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+}

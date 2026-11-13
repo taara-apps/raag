@@ -1,0 +1,522 @@
+/* Raag. Plain libadwaita by default: theme colours only (currentColor,
+   accent and palette variables), so light and dark both work. The
+   optional Album Colours look (window.album-colours, see the end) adds
+   white-on-dark Now Playing, glows and gradients; its accent and surfaces
+   are retinted per album from code (Ctx::apply_accent). */
+
+window.raag {
+  font-feature-settings: "tnum" 0;
+}
+
+/* Match libadwaita's window corners; square when maximized/tiled. */
+window.raag.csd .cad-root {
+  border-radius: var(--window-radius, 15px);
+}
+window.raag.maximized .cad-root,
+window.raag.fullscreen .cad-root,
+window.raag.tiled .cad-root,
+window.raag.tiled-top .cad-root,
+window.raag.tiled-bottom .cad-root,
+window.raag.tiled-left .cad-root,
+window.raag.tiled-right .cad-root {
+  border-radius: 0;
+}
+
+.disp {
+  font-family: "Bricolage Grotesque", "Adwaita Sans", "Inter", sans-serif;
+}
+
+/* ------------------------------------------------------------ chrome */
+
+.cad-main > stack,
+.cad-main scrolledwindow,
+.cad-main viewport {
+  background: none;
+}
+
+.cad-sidebar {
+  background-color: var(--sidebar-bg-color);
+  transition: background-color 1.4s ease;
+}
+.cad-sidebar headerbar { background: none; box-shadow: none; }
+.brand { font-weight: 700; font-size: 15px; }
+.sidebar-heading {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 20px 12px 6px 22px;
+}
+.sidebar-heading-row { margin-right: 14px; }
+.sidebar-heading-row .sidebar-heading { margin-right: 0; }
+.sidebar-add { min-width: 26px; min-height: 26px; padding: 0; margin-top: 14px; }
+.playlist-tile {
+  border-radius: 6px;
+  background-color: alpha(currentColor, 0.12);
+}
+.playlist-tile.hero-cover { border-radius: 12px; }
+.navigation-sidebar > row { min-height: 40px; border-radius: 8px; }
+.navigation-sidebar > row:selected { background-color: color-mix(in srgb, var(--accent-bg-color) 28%, transparent); }
+.navigation-sidebar > row:selected image { color: var(--accent-color); }
+.sidebar-footer {
+  padding: 12px 14px 14px;
+  border-top: 1px solid alpha(currentColor, 0.09);
+}
+/* "Playing on" (opens Audio Output) */
+.playing-on-btn { padding: 4px 6px; border-radius: 10px; }
+.playing-on { font-size: 11px; font-weight: 800; letter-spacing: 0.6px; color: var(--accent-color); }
+
+/* Audio Output panel */
+popover.output-popover > contents { padding: 20px; border-radius: 18px; }
+.output-title { font-size: 19px; font-weight: 800; }
+.output-settings { font-weight: 700; padding: 6px 16px; border-radius: 10px; }
+flowbox.output-cards > flowboxchild { padding: 0; }
+.output-card {
+  padding: 0;
+  border-radius: 14px;
+  background-color: alpha(currentColor, 0.07);
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+.output-card:hover { background-color: alpha(currentColor, 0.11); }
+.output-card.current {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 20%, transparent);
+  box-shadow: inset 0 0 0 2px var(--accent-bg-color);
+}
+.output-card.offline .output-icon { opacity: 0.6; }
+.output-name { font-weight: 800; font-size: 15px; }
+.output-icon { border-radius: 9999px; background-color: alpha(currentColor, 0.12); }
+.output-icon.small { background-color: alpha(currentColor, 0.09); }
+.output-card.current .output-icon { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.channels-card { padding: 18px 20px; border-radius: 16px; background-color: alpha(currentColor, 0.06); }
+.channels-title { font-size: 16px; font-weight: 800; }
+.channels-row { font-size: 15px; }
+/* Balance is centred: no fill from the left. */
+scale.balance highlight { background: none; }
+levelbar.meter trough { min-width: 22px; border-radius: 4px; background-color: alpha(currentColor, 0.18); }
+levelbar.meter block.filled { border-radius: 4px; background-color: var(--accent-bg-color); }
+levelbar.meter block.empty { background: none; }
+.mosaic { border-radius: 10px; }
+.mosaic.tiny { border-radius: 6px; }
+
+.thin-progress trough, .thin-progress progress { min-height: 4px; border-radius: 2px; }
+.thin-progress progress { background-color: var(--accent-color); }
+
+/* ------------------------------------------------------------ buttons */
+
+.fb {
+  transition: background-color 150ms ease, color 150ms ease;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+}
+.fb:active image { transition: -gtk-icon-transform 250ms cubic-bezier(.3,1.5,.6,1); -gtk-icon-transform: scale(0.85); }
+.fb.on { color: var(--accent-color); background-color: alpha(currentColor, 0.12); }
+
+.bar-play { min-width: 56px; min-height: 56px; }
+
+.link-btn {
+  padding: 0;
+  min-height: 0;
+  background: none;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--accent-color);
+}
+.link-btn:hover { text-decoration: underline; }
+
+.heart.on { color: var(--red-3); }
+.heart.on image { animation: pop 500ms cubic-bezier(.3,1.6,.5,1); }
+@keyframes pop {
+  0% { -gtk-icon-transform: scale(0.3); }
+  55% { -gtk-icon-transform: scale(1.4); }
+  100% { -gtk-icon-transform: scale(1); }
+}
+
+/* ------------------------------------------------------------ type */
+
+.section-title { font-size: 20px; font-weight: 800; letter-spacing: -0.2px; }
+.section-title-17 { font-size: 17px; font-weight: 700; margin-top: 8px; }
+.detail-title { font-size: 32px; font-weight: 800; letter-spacing: -0.5px; }
+.kicker { font-size: 13px; font-weight: 600; }
+.caption-13 { font-size: 13px; }
+.caption-12 { font-size: 12px; }
+.body-17 { font-size: 17px; }
+.card-title { font-weight: 700; font-size: 14px; }
+.row-title { font-weight: 500; }
+
+/* ------------------------------------------------------------ covers & cards */
+
+.cover { border-radius: 10px; background-color: alpha(currentColor, 0.07); }
+.cover.small { border-radius: 6px; }
+.cover.mcov { border-radius: 8px; box-shadow: 0 3px 10px -3px rgba(0,0,0,.45); }
+.cover.round { border-radius: 9999px; }
+.cover.hero-cover, .mosaic.hero-cover { border-radius: 12px; box-shadow: 0 2px 6px rgba(0,0,0,.2), 0 28px 50px -18px rgba(0,0,0,.6); }
+.cover.round.hero-cover { border-radius: 9999px; }
+.cover.empty {
+  background-image: -gtk-icontheme("folder-music-symbolic");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 34%;
+}
+
+.card-body, .artist-card {
+  padding: 0;
+  border-radius: 12px;
+  background: none;
+}
+.card-body:hover, .card-body:active { background: none; }
+.card-cover {
+  box-shadow: 0 1px 3px rgba(0,0,0,.25);
+  transition: transform 450ms cubic-bezier(.2,.9,.3,1.3), box-shadow 450ms ease;
+}
+.card:hover .card-cover {
+  transform: translateY(-6px);
+  box-shadow: 0 16px 30px -12px rgba(0,0,0,.5);
+}
+.now-chip {
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 12px;
+  padding: 3px 10px;
+}
+.now-chip { background-color: rgba(0,0,0,.6); color: white; }
+
+.hp {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  box-shadow: 0 6px 16px -4px rgba(0,0,0,.5);
+  opacity: 0;
+  transform: translateY(10px) scale(0.6);
+  transition: opacity 200ms ease, transform 350ms cubic-bezier(.3,1.6,.6,1), background-color 1.4s ease;
+}
+.card:hover .hp, .hp.live, .hp:focus-visible { opacity: 1; transform: none; }
+
+.artist-card { padding: 18px 10px 16px; border-radius: 14px; }
+.artist-card:hover { background-color: alpha(currentColor, 0.06); }
+
+flowbox.card-grid > flowboxchild { padding: 0; border-radius: 12px; }
+
+.tile {
+  background-color: alpha(currentColor, 0.07);
+  box-shadow: 0 0 0 1px alpha(currentColor, 0.09);
+  border-radius: 16px;
+}
+
+.banner { padding: 16px 18px; }
+.banner-icon {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 12px;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+
+/* ------------------------------------------------------------ home */
+
+.home-greet { font-size: 30px; font-weight: 800; letter-spacing: -0.8px; margin-bottom: -16px; }
+.narrow .home-greet { font-size: 24px; }
+
+.chip {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  font-weight: 600;
+  font-size: 13px;
+  background-color: alpha(currentColor, 0.09);
+  box-shadow: none;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.chip:hover { background-color: alpha(currentColor, 0.15); }
+.chip:checked, .chip:checked:hover { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.chip-action { background: none; }
+
+/* Quick picks: compact tiles, art flush to the left edge. */
+flowbox.quick-grid > flowboxchild { padding: 0; border-radius: 8px; }
+.quick-tile { border-radius: 8px; }
+.quick-body {
+  padding: 0;
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.08);
+  box-shadow: none;
+  transition: background-color 180ms ease;
+}
+.quick-body:hover { background-color: alpha(currentColor, 0.15); }
+.quick-art, .quick-art.cover, .quick-art.mosaic {
+  border-radius: 8px 0 0 8px;
+  box-shadow: 3px 0 10px -4px rgba(0,0,0,.45);
+}
+.fav-art {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+/* The play button floats over the end of the title on hover. */
+.quick-title { font-weight: 700; font-size: 14px; margin-right: 10px; }
+.quick-play { min-width: 36px; min-height: 36px; }
+.quick-tile:hover .hp { opacity: 1; transform: none; }
+
+/* Shelves */
+.shelf-title { font-size: 22px; font-weight: 800; letter-spacing: -0.4px; }
+.show-all { font-size: 13px; font-weight: 700; padding: 0 8px; min-height: 28px; color: alpha(currentColor, 0.7); }
+.show-all:hover { color: currentColor; background: none; text-decoration: underline; }
+.shelf-arrow { min-width: 30px; min-height: 30px; padding: 0; background-color: alpha(currentColor, 0.07); }
+.shelf-arrow:disabled { opacity: 0.35; }
+/* Cards pad their art by 12px; pull the row out so art lines up with the
+   title. The min-width keeps the size GTK sees from going below zero. */
+scrolledwindow.shelf { margin-left: -12px; margin-right: -12px; min-width: 24px; }
+scrolledwindow.shelf undershoot.left, scrolledwindow.shelf undershoot.right { background: none; }
+
+.home-card-body {
+  padding: 12px;
+  border-radius: 10px;
+  background: none;
+  box-shadow: none;
+  transition: background-color 200ms ease;
+}
+.home-card:hover .home-card-body, .home-card-body:focus-visible { background-color: alpha(currentColor, 0.08); }
+.home-card-body.current .card-title { color: var(--accent-color); }
+.home-card:hover .hp { opacity: 1; transform: none; }
+/* Always two lines tall: shelves measure cards before the text wraps. */
+.card-sub { min-height: 34px; }
+.home-cover, .cover.home-cover { border-radius: 8px; box-shadow: 0 8px 24px -10px rgba(0,0,0,.55); }
+.mix-shade { background-image: linear-gradient(to bottom, transparent 35%, rgba(0,0,0,.62)); }
+.mix-art-name {
+  color: white;
+  font-family: "Bricolage Grotesque", "Adwaita Sans", sans-serif;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  text-shadow: 0 1px 8px rgba(0,0,0,.45);
+}
+
+
+/* ------------------------------------------------------------ track lists */
+
+/* Every song list looks the same: plain rows (Taara: long content lists
+   are plain, cards are for settings), a soft highlight under the pointer. */
+.track-list { background: none; }
+.track-list > row { padding: 0; border-radius: 10px; transition: background-color 150ms ease; }
+.track-list > row:hover { background-color: alpha(currentColor, 0.05); }
+.track-list .ract { opacity: 0; transition: opacity 150ms ease; }
+.track-list > row:hover .ract, .track-list .ract.on, .track-list .ract:focus-visible { opacity: 1; }
+.narrow .track-list .ract { opacity: 1; }
+.track-list .current .row-title { color: var(--accent-color); font-weight: 700; }
+
+gridview.card-gridview { background: none; padding: 28px 22px 48px; }
+
+/* Song pages (mixes, artists, Favourites): the page's top is the list's header. */
+listview.song-page { padding: 0 28px 56px; }
+listview.song-page > header { padding: 0; margin: 0; background: none; border: none; box-shadow: none; font: inherit; color: inherit; }
+gridview.card-gridview > child { padding: 0 0 26px; border-radius: 12px; }
+
+.version-chip {
+  font-size: 0.78em;
+  font-weight: 800;
+  padding: 1px 8px;
+  border-radius: 99px;
+  color: var(--accent-color);
+  background-color: color-mix(in srgb, var(--accent-bg-color) 24%, transparent);
+}
+
+/* The little equalizer (drawn in src/ui/eq.rs; colour comes from here). */
+.accent-eq { color: var(--accent-color); }
+.white-eq { color: white; }
+
+/* ------------------------------------------------------------ favourites hero */
+
+.fav-hero {
+  border-radius: 12px;
+  color: white;
+  background-color: var(--red-4);
+}
+
+/* ------------------------------------------------------------ player bar */
+
+.pbar {
+  background-color: var(--headerbar-bg-color);
+  border-top: 1px solid alpha(currentColor, 0.09);
+}
+.pbar-row { min-height: 96px; padding: 0 22px 0 18px; }
+/* The song card: song, a divider, the line being sung. */
+.song-card {
+  min-height: 80px;
+  padding: 0 6px;
+  border-radius: 14px;
+  background-color: alpha(currentColor, 0.035);
+  box-shadow: inset 0 0 0 1px alpha(currentColor, 0.09);
+}
+.card-sep { margin: 14px 2px; background-color: alpha(currentColor, 0.1); min-width: 1px; }
+.bar-title { font-size: 17px; font-weight: 700; }
+.bar-artist { font-size: 15px; }
+.bar-time { font-size: 14px; }
+.lyric-btn { padding: 0 20px; min-height: 64px; border-radius: 10px; background: none; }
+.lyric-btn:hover { background-color: alpha(currentColor, 0.05); }
+.bar-lyric { font-size: 17px; font-weight: 700; }
+.bar-lyric.dim { font-weight: 600; color: alpha(currentColor, 0.45); }
+.mini { padding: 6px 12px 6px 6px; border-radius: 10px; }
+.mini .mcov { border-radius: 10px; }
+.mini .mcov { transition: transform 350ms cubic-bezier(.3,1.6,.6,1); }
+.mini:hover .mcov { transform: scale(1.07) rotate(-3deg); }
+.bar-thin trough, .bar-thin progress { min-height: 2px; border-radius: 0; }
+.bar-thin progress { background-color: var(--accent-color); }
+scale.vol trough { min-height: 4px; }
+scale.vol highlight { background-color: currentColor; }
+scale.vol slider { min-width: 14px; min-height: 14px; margin: -6px; transform: scale(0); transition: transform 250ms cubic-bezier(.3,1.6,.6,1); }
+scale.vol:hover slider, scale.vol:active slider { transform: scale(1); }
+
+
+/* ------------------------------------------------------------ now playing */
+
+.np { background-color: var(--window-bg-color); }
+.np-dim { color: alpha(currentColor, .72); }
+.np-from { font-size: 13px; font-weight: 600; }
+.np-title { font-size: 24px; font-weight: 800; letter-spacing: -0.2px; }
+.np-artist { font-size: 15px; }
+.np-album { color: alpha(currentColor, .72); font-size: 15px; font-weight: 400; }
+.np .fb:hover { background-color: alpha(currentColor, .1); }
+.np .fb.on { color: currentColor; background-color: alpha(currentColor, .14); }
+.np-head { min-height: 47px; }
+/* Switches between views (Now Playing's tabs, Home's filter, search's
+   scope): a capsule, the chosen one a lighter pill, no dividers. */
+.capsule {
+  padding: 5px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, .07);
+  box-shadow: inset 0 0 0 1px alpha(currentColor, .09);
+}
+.capsule > toggle {
+  min-height: 36px;
+  padding: 0 24px;
+  border-radius: 9999px;
+  font-weight: 700;
+  font-size: 15px;
+  color: alpha(currentColor, .7);
+}
+.capsule > toggle:hover { color: currentColor; background-color: alpha(currentColor, .06); }
+.capsule > toggle:checked { background-color: alpha(currentColor, .22); color: currentColor; box-shadow: 0 1px 4px rgba(0,0,0,.22); }
+.capsule > separator { opacity: 0; margin: 0; min-width: 0; min-height: 0; }
+.capsule.small { padding: 4px; }
+.capsule.small > toggle { min-height: 30px; padding: 0 16px; font-size: 14px; }
+.capsule.tight > toggle { padding: 0 11px; }
+.narrow .capsule > toggle { padding: 0 10px; font-size: 14px; }
+
+.np-play {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+  transition: filter 150ms ease, box-shadow 1.4s ease;
+}
+.np-play:hover { filter: brightness(0.92); }
+.pulse-ring { color: var(--accent-color); }
+.stchip {
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  font-size: 12px;
+  font-weight: 600;
+  color: alpha(currentColor, .72);
+}
+.stchip:hover { color: currentColor; background-color: alpha(currentColor, .1); }
+
+.np-panel {
+  border-radius: 18px;
+  background-color: alpha(currentColor, .08);
+  box-shadow: 0 0 0 1px alpha(currentColor, .12);
+}
+.queue-list { background: none; padding: 0 8px 12px; }
+.queue-list > row { border-radius: 10px; animation: slide-in 450ms cubic-bezier(.2,.9,.3,1); }
+.queue-list > row:hover { background-color: alpha(currentColor, .1); }
+.queue-list > row.qcur { background-color: alpha(currentColor, .14); }
+.queue-list > row.qcur .row-title { font-weight: 700; }
+.queue-list > row.played { opacity: 0.5; }
+.queue-list .ract { opacity: 0; transition: opacity 150ms; }
+.queue-list > row:hover .ract { opacity: 1; }
+.cov-shade { border-radius: 6px; background-color: rgba(0,0,0,.5); }
+@keyframes slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+
+.np-details { background-color: alpha(currentColor, .08); }
+
+/* Lyrics */
+.ly {
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: none;
+  transition: opacity 600ms ease, background-color 200ms ease;
+}
+.ly:hover { background-color: alpha(currentColor, .07); opacity: 0.95; }
+.ly-text {
+  font-family: "Bricolage Grotesque", "Adwaita Sans", sans-serif;
+  font-size: 46px;
+  font-weight: 800;
+  letter-spacing: -1.1px;
+}
+.narrow .ly-text { font-size: 30px; }
+/* Lyrics → Script → Both: the line in Latin letters, under it. */
+.ly-latin { font-size: 21px; font-weight: 600; opacity: 0.72; }
+.size-s .ly-latin { font-size: 17px; }
+.size-l .ly-latin { font-size: 26px; }
+.narrow .ly-latin { font-size: 16px; }
+.size-s .ly-text { font-size: 34px; }
+.size-l .ly-text { font-size: 58px; letter-spacing: -1.6px; }
+.narrow .size-s .ly-text { font-size: 23px; }
+.narrow .size-l .ly-text { font-size: 38px; }
+.ly.cur { opacity: 1; }
+.ly.past { opacity: 0.3; }
+.ly.n1 { opacity: 0.55; }
+.ly.n2 { opacity: 0.42; }
+.ly.n3 { opacity: 0.32; }
+.ly.far { opacity: 0.22; }
+.dot {
+  min-width: 14px;
+  min-height: 14px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  opacity: 0.35;
+}
+.np.live .dot { animation: dot 1.6s ease-in-out infinite; }
+.dot.d1 { animation-delay: 250ms; }
+.dot.d2 { animation-delay: 500ms; }
+@keyframes dot {
+  0%, 100% { transform: scale(0.7); opacity: 0.3; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+
+/* Grid/list views paint items like buttons; cards draw their own look. */
+gridview.card-gridview > child,
+gridview.card-gridview > child:hover,
+gridview.card-gridview > child:selected { background: none; box-shadow: none; outline: none; }
+gridview.card-gridview .card-body,
+gridview.card-gridview .card-body:hover,
+gridview.card-gridview .card-body:active,
+gridview.card-gridview .artist-card { background: none; box-shadow: none; }
+gridview.card-gridview .artist-card:hover { background-color: alpha(currentColor, 0.06); }
+
+/* Drag to reorder (Up Next, playlists): a line shows where it will land. */
+row.dragging { opacity: 0.35; }
+row.drop-above { box-shadow: inset 0 2px 0 0 var(--accent-color); }
+row.drop-below { box-shadow: inset 0 -2px 0 0 var(--accent-color); }
+.queue-list > row.drop-above { box-shadow: inset 0 2px 0 0 currentColor; }
+.queue-list > row.drop-below { box-shadow: inset 0 -2px 0 0 currentColor; }
+.drag-handle { opacity: 0.35; }
+.playlist-list > row:hover .drag-handle, .queue-list > row:hover .drag-handle { opacity: 0.8; }
+/* A playlist with no songs yet shows a record. */
+.record.hero-cover { border-radius: 9999px; }
+.playlist-list > row.current .row-title { color: var(--accent-color); font-weight: 700; }
+
+/* ------------------------------------------------------------ album colours */
+/* Only with Preferences → Album Colours: the album-tinted dark look.
+   Now Playing sits on a drawn backdrop (blurred cover and colour), so its
+   text is white. */
+
+window.album-colours .playlist-tile { background-image: linear-gradient(135deg, alpha(currentColor, 0.18), alpha(currentColor, 0.06)); }
+window.album-colours .bar-play { box-shadow: 0 4px 14px -4px var(--accent-bg-color); }
+window.album-colours .heart.on { color: #ff7b7b; }
+window.album-colours .fav-art { background-image: linear-gradient(135deg, var(--accent-bg-color), shade(var(--accent-bg-color), 0.45)); }
+window.album-colours .fav-hero {
+  background-image: linear-gradient(150deg, #f66151, #c01c28 55%, #7a1023);
+  box-shadow: 0 2px 6px rgba(0,0,0,.2), 0 24px 48px -18px rgba(192,28,40,.7);
+}
+window.album-colours .np { color: white; background: none; }
+window.album-colours .np .heart.on { color: #ff8a8a; }
+window.album-colours .np-play {
+  background-color: white;
+  color: #17171b;
+  box-shadow: 0 12px 28px -10px var(--accent-bg-color);
+}

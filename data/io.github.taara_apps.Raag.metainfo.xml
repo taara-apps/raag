@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.taara_apps.Raag</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Raag</name>
+  <summary>Play your music</summary>
+  <developer id="io.github.taara_apps">
+    <name>Taara</name>
+  </developer>
+  <description>
+    <p>Raag plays the music on your computer. It finds the songs in your Music folder, sorts them into albums and artists, and shows lyrics in time with the song.</p>
+    <p>Everything works without the internet. You can turn on lyrics downloads and YouTube Music in Preferences, and turn them off again at any time.</p>
+  </description>
+  <url type="homepage">https://github.com/navekuhar/raag</url>
+  <url type="bugtracker">https://github.com/navekuhar/raag/issues</url>
+  <url type="vcs-browser">https://github.com/navekuhar/raag</url>
+  <launchable type="desktop-id">io.github.taara_apps.Raag.desktop</launchable>
+  <branding>
+    <color type="primary" scheme_preference="light">#fcf3cf</color>
+    <color type="primary" scheme_preference="dark">#241f31</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-11-13">
+      <description>
+        <p>The first release.</p>
+        <ul>
+          <li>Your music library with albums, artists, favourites, playlists and mixes that learn what you like</li>
+          <li>Lyrics in time with the song, with Punjabi and Hindi also shown in Latin letters</li>
+          <li>Search that forgives typos and looks inside lyrics</li>
+          <li>Optional YouTube Music: search, stream and download, with or without an account</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+</component>

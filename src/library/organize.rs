@@ -1,0 +1,397 @@
+//! Library tidy-up: every song goes to `<Album Artist>/<Album>/<NN> <Title>.ext`
+//! (the layout gytmdl already uses), named from its tags. Lyrics files and
+//! folder covers come along, emptied folders are removed, and play counts,
+//! favourites and lyrics stay attached because rows are updated in place.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use lofty::config::WriteOptions;
+use lofty::prelude::*;
+use lofty::tag::Tag;
+
+use super::Library;
+use super::db::{Db, TrackRow};
+use crate::smart::names;
+
+pub struct Move {
+    pub id: i64,
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+/// Tags missing from a file that its path tells us.
+pub struct TagFix {
+    pub path: PathBuf,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+}
+
+pub struct Plan {
+    pub base: PathBuf,
+    pub moves: Vec<Move>,
+    pub fixes: Vec<TagFix>,
+    pub in_place: usize,
+}
+
+pub enum Event {
+    Progress { done: usize, total: usize },
+    Done { moved: usize, tagged: usize, errors: Vec<String> },
+}
+
+/// Folder and file names that work everywhere (phones, FAT drives, Windows),
+/// matching how gytmdl cleans names.
+pub fn safe(s: &str) -> String {
+    let cleaned: String = s.chars().map(|c| if "\\/:*?\"<>|\0".contains(c) || c.is_control() { '_' } else { c }).collect();
+    let t = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
+    let t: String = t.chars().take(120).collect();
+    if t.is_empty() { "Unknown".into() } else { t }
+}
+
+/// `main_artist` (track id → name) files collaborations under their main
+/// artist; leave it empty to use the album artist exactly as tagged.
+pub fn plan(rows: &[TrackRow], base: &Path, roots: &[PathBuf], main_artist: &HashMap<i64, String>) -> Plan {
+    let mut fixes = Vec::new();
+    let mut rows: Vec<&TrackRow> = rows.iter().filter(|r| roots.iter().any(|root| Path::new(&r.path).starts_with(root))).collect();
+    // Stable: the same library always gives the same plan.
+    rows.sort_by(|a, b| a.path.cmp(&b.path));
+
+    // First where each song would ideally go...
+    let mut wanted: Vec<(i64, PathBuf, PathBuf, String, String)> = Vec::new();
+    for r in rows {
+        let from = PathBuf::from(&r.path);
+        let root = roots.iter().find(|root| from.starts_with(root)).cloned().unwrap_or_default();
+        let guess = names::guess_from_path(&from, &root);
+        let present = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let title = present(&r.title);
+        let artist = present(&r.artist);
+        let album = present(&r.album);
+        if title.is_none() || artist.is_none() || album.is_none() {
+            let fix = TagFix {
+                path: from.clone(),
+                title: title.is_none().then(|| guess.title.clone()).filter(|t| !t.is_empty()),
+                artist: artist.is_none().then(|| guess.artist.clone()).flatten(),
+                album: album.is_none().then(|| guess.album.clone()).flatten(),
+            };
+            if fix.title.is_some() || fix.artist.is_some() || fix.album.is_some() {
+                fixes.push(fix);
+            }
+        }
+        let title = title.unwrap_or_else(|| guess.title.clone());
+        let folder_artist = main_artist
+            .get(&r.id)
+            .cloned()
+            .or(present(&r.album_artist))
+            .or(artist)
+            .or(guess.artist.clone())
+            .unwrap_or_else(|| "Unknown Artist".into());
+        // Singles get a folder named after the song, like gytmdl does.
+        let album = album.or(guess.album.clone()).unwrap_or_else(|| title.clone());
+        let ext = from.extension().and_then(|e| e.to_str()).unwrap_or("m4a").to_lowercase();
+        let stem = match r.track_no.filter(|n| *n > 0) {
+            Some(n) => format!("{n:02} {}", safe(&title)),
+            None => safe(&title),
+        };
+        let dir = base.join(safe(&folder_artist)).join(safe(&album));
+        wanted.push((r.id, from, dir, stem, ext));
+    }
+
+    // ...then songs already in place keep their spot, and every other file
+    // on disk that isn't moving is off limits. A copy aiming at a taken
+    // name gets "Title (2).m4a"; nothing is ever overwritten.
+    let target = |dir: &Path, stem: &str, ext: &str| dir.join(format!("{stem}.{ext}"));
+    let staying: HashSet<PathBuf> = wanted.iter().filter(|(_, from, dir, stem, ext)| &target(dir, stem, ext) == from).map(|w| w.1.clone()).collect();
+    let moving: HashSet<PathBuf> = wanted.iter().map(|w| w.1.clone()).filter(|f| !staying.contains(f)).collect();
+    let mut taken = staying.clone();
+    let mut moves = Vec::new();
+    for (id, from, dir, stem, ext) in wanted {
+        if staying.contains(&from) {
+            continue;
+        }
+        let mut to = target(&dir, &stem, &ext);
+        let mut n = 2;
+        while taken.contains(&to) || (to.exists() && !moving.contains(&to)) {
+            to = dir.join(format!("{stem} ({n}).{ext}"));
+            n += 1;
+        }
+        taken.insert(to.clone());
+        moves.push(Move { id, from, to });
+    }
+    Plan { base: base.to_path_buf(), moves, fixes, in_place: staying.len() }
+}
+
+/// Track id → the artist whose folder it belongs in: the first album artist,
+/// spelled the way the library spells them, so "Billa Sonipat Ala & Deepty"
+/// and "Billa Sonipat Aala" both land in "Billa Sonipat Ala".
+pub fn main_artists(lib: &Library) -> HashMap<i64, String> {
+    let close = |a: &str, b: &str| {
+        let (a, b) = (names::key(a), names::key(b));
+        a == b || names::levenshtein(&a, &b) <= 1
+    };
+    lib.tracks
+        .iter()
+        .filter_map(|t| {
+            let first = t.album_artist.as_deref().and_then(|a| names::split_artists(a).into_iter().next());
+            let name = match first {
+                Some(a) => t.artists.iter().find(|c| close(c, &a)).cloned().unwrap_or(a),
+                None => t.primary_artist().to_string(),
+            };
+            (!name.is_empty()).then_some((t.id, name))
+        })
+        .collect()
+}
+
+const COVERS: [&str; 6] = ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png"];
+
+/// Runs on a worker thread with its own database connection.
+pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Sender<Event>) {
+    let mut errors = Vec::new();
+    let mut tagged = 0;
+    let db = match Db::open(&db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            let _ = tx.send_blocking(Event::Done { moved: 0, tagged: 0, errors: vec![e.to_string()] });
+            return;
+        }
+    };
+    let total = plan.moves.len() + if fix_tags { plan.fixes.len() } else { 0 };
+    let mut done = 0;
+    if fix_tags {
+        for f in &plan.fixes {
+            match write_tags(f) {
+                Ok(()) => tagged += 1,
+                Err(e) => errors.push(format!("{}: {e}", file_name(&f.path))),
+            }
+            done += 1;
+            let _ = tx.send_blocking(Event::Progress { done, total });
+        }
+    }
+
+    // Songs sitting where another song is headed step aside first (file
+    // and database row together), so chains and swaps never collide.
+    let targets: HashSet<&PathBuf> = plan.moves.iter().map(|m| &m.to).collect();
+    let mut staged: HashMap<i64, PathBuf> = HashMap::new();
+    for m in plan.moves.iter().filter(|m| targets.contains(&m.from)) {
+        let tmp = m.from.with_file_name(format!(".raag-move-{}", m.id));
+        if !tmp.exists() && std::fs::rename(&m.from, &tmp).is_ok() {
+            let _ = db.move_track(m.id, &m.from.to_string_lossy(), &tmp.to_string_lossy());
+            staged.insert(m.id, tmp);
+        }
+    }
+    let mut moved = 0;
+    let mut old_dirs: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
+    for m in &plan.moves {
+        let src = staged.get(&m.id).unwrap_or(&m.from);
+        let result = if m.to.exists() {
+            Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "another file is already there"))
+        } else {
+            m.to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| move_file(src, &m.to))
+        };
+        if let Err(e) = result {
+            if src != &m.from && std::fs::rename(src, &m.from).is_ok() {
+                let _ = db.move_track(m.id, &src.to_string_lossy(), &m.from.to_string_lossy());
+            }
+            errors.push(format!("{}: {e}", file_name(&m.from)));
+            continue;
+        }
+        moved += 1;
+        let (old, new) = (src.to_string_lossy(), m.to.to_string_lossy());
+        if let Err(e) = db.move_track(m.id, &old, &new) {
+            errors.push(format!("{}: {e}", file_name(&m.to)));
+        }
+        let lrc = m.from.with_extension("lrc");
+        if lrc.exists() {
+            let _ = move_file(&lrc, &m.to.with_extension("lrc"));
+        }
+        if let (Some(a), Some(b)) = (m.from.parent(), m.to.parent()) {
+            old_dirs.entry(a.to_path_buf()).or_default().insert(b.to_path_buf());
+        }
+        done += 1;
+        let _ = tx.send_blocking(Event::Progress { done, total });
+    }
+
+    // Folder art follows its songs when they all went to one place; then
+    // remove folders left empty, walking up to the library base.
+    for (dir, targets) in &old_dirs {
+        if targets.len() == 1 && !has_audio(dir) {
+            let target = targets.iter().next().expect("one target");
+            for name in COVERS {
+                let (a, b) = (dir.join(name), target.join(name));
+                if a.exists() && !b.exists() {
+                    let _ = move_file(&a, &b);
+                }
+            }
+        }
+        let mut d = dir.as_path();
+        while d.starts_with(&plan.base) && d != plan.base && std::fs::remove_dir(d).is_ok() {
+            let Some(p) = d.parent() else { break };
+            d = p;
+        }
+    }
+    let _ = tx.send_blocking(Event::Done { moved, tagged, errors });
+}
+
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from)))
+}
+
+fn has_audio(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| super::scanner::is_audio(&e.path())))
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Fills in only what's missing; existing tags are never changed.
+fn write_tags(f: &TagFix) -> Result<(), String> {
+    let mut file = lofty::read_from_path(&f.path).map_err(|e| e.to_string())?;
+    let kind = file.primary_tag_type();
+    if file.primary_tag().is_none() {
+        file.insert_tag(Tag::new(kind));
+    }
+    let tag = file.primary_tag_mut().ok_or("no tag")?;
+    if let Some(t) = &f.title
+        && tag.title().is_none() {
+            tag.set_title(t.clone());
+        }
+    if let Some(a) = &f.artist
+        && tag.artist().is_none() {
+            tag.set_artist(a.clone());
+        }
+    if let Some(a) = &f.album
+        && tag.album().is_none() {
+            tag.set_album(a.clone());
+        }
+    file.save_to_path(&f.path, WriteOptions::default()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: i64, path: &str, title: &str, artist: &str, album: &str, n: u32) -> TrackRow {
+        TrackRow {
+            id,
+            path: path.into(),
+            title: Some(title.into()),
+            artist: Some(artist.into()),
+            album: Some(album.into()),
+            track_no: Some(n),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn apply_moves_files_and_keeps_history() {
+        let base = std::env::temp_dir().join(format!("raag-organize-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let messy = base.join("messy folder");
+        std::fs::create_dir_all(&messy).unwrap();
+        for f in ["a.m4a", "a.lrc", "cover.jpg"] {
+            std::fs::write(messy.join(f), f).unwrap();
+        }
+        let db_path = base.join("test.db");
+        let db = Db::open(&db_path).unwrap();
+        let a = messy.join("a.m4a").to_string_lossy().into_owned();
+        let id = db.upsert(&row(0, &a, "Song", "Artist", "Album", 3)).unwrap();
+        db.set_fav(&a, true, 1);
+
+        let rows = db.load_tracks().unwrap();
+        let p = plan(&rows, &base, std::slice::from_ref(&base), &HashMap::new());
+        assert_eq!(p.moves.len(), 1);
+        let (tx, rx) = async_channel::unbounded();
+        apply(p, false, db_path.clone(), tx);
+        let mut done = None;
+        while let Ok(ev) = rx.try_recv() {
+            if let Event::Done { moved, errors, .. } = ev {
+                done = Some((moved, errors));
+            }
+        }
+        assert_eq!(done, Some((1, vec![])));
+        let new = base.join("Artist/Album/03 Song.m4a");
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "a.m4a");
+        assert!(new.with_extension("lrc").exists());
+        assert!(base.join("Artist/Album/cover.jpg").exists());
+        assert!(!messy.exists(), "emptied folder is removed");
+        let rows = db.load_tracks().unwrap();
+        assert_eq!((rows[0].id, rows[0].path.as_str()), (id, new.to_str().unwrap()));
+        assert_eq!(db.load_favs(), vec![new.to_string_lossy().into_owned()]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A copy aimed at a song that's already in place must not replace it,
+    /// and a song moving into a spot another song is leaving must not clash.
+    #[test]
+    fn never_overwrites_and_handles_chains() {
+        let base = std::env::temp_dir().join(format!("raag-organize-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let put = |rel: &str, body: &str| {
+            let p = base.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, body).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        // In place, and a stray copy of it that sorts first.
+        let kept = put("X/Song/01 Song.m4a", "original");
+        let copy = put("A copy/01 Song.m4a", "copy");
+        // Chain: "Old" is where "New" belongs, and "Old" itself moves on.
+        let leaving = put("Y/Two/01 One.m4a", "one");
+        let arriving = put("B/01 One.m4a", "two");
+        let db_path = base.join("test.db");
+        let db = Db::open(&db_path).unwrap();
+        let id_kept = db.upsert(&row(0, &kept, "Song", "X", "Song", 1)).unwrap();
+        db.upsert(&row(0, &copy, "Song", "X", "Song", 1)).unwrap();
+        let id_leaving = db.upsert(&row(0, &leaving, "One", "Y", "One", 1)).unwrap();
+        let id_arriving = db.upsert(&row(0, &arriving, "One", "Y", "Two", 1)).unwrap();
+
+        let p = plan(&db.load_tracks().unwrap(), &base, std::slice::from_ref(&base), &HashMap::new());
+        assert_eq!(p.in_place, 1);
+        let (tx, rx) = async_channel::unbounded();
+        apply(p, false, db_path, tx);
+        while let Ok(ev) = rx.try_recv() {
+            if let Event::Done { errors, .. } = ev {
+                assert!(errors.is_empty(), "{errors:?}");
+            }
+        }
+        let read = |rel: &str| std::fs::read_to_string(base.join(rel)).unwrap();
+        assert_eq!(read("X/Song/01 Song.m4a"), "original");
+        assert_eq!(read("X/Song/01 Song (2).m4a"), "copy");
+        assert_eq!(read("Y/One/01 One.m4a"), "one");
+        assert_eq!(read("Y/Two/01 One.m4a"), "two");
+        let rows = db.load_tracks().unwrap();
+        let path_of = |id: i64| rows.iter().find(|r| r.id == id).unwrap().path.clone();
+        assert_eq!(path_of(id_kept), kept);
+        assert_eq!(path_of(id_leaving), base.join("Y/One/01 One.m4a").to_string_lossy());
+        assert_eq!(path_of(id_arriving), base.join("Y/Two/01 One.m4a").to_string_lossy());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn names_are_safe() {
+        assert_eq!(safe("Bacthafu*up"), "Bacthafu_up");
+        assert_eq!(safe("AC/DC"), "AC_DC");
+        assert_eq!(safe("  ...hidden. "), "hidden");
+        assert_eq!(safe(""), "Unknown");
+    }
+
+    #[test]
+    fn plans_moves_and_skips_tidy_files() {
+        let base = PathBuf::from("/nonexistent/Music");
+        let rows = [
+            row(1, "/nonexistent/Music/Karan Aujla/Hukam/01 Hukam.m4a", "Hukam", "Karan Aujla", "Hukam", 1),
+            row(2, "/nonexistent/Music/random.mp3", "Wavy", "Karan Aujla", "Wavy", 1),
+            row(3, "/nonexistent/Music/copy.mp3", "Wavy", "Karan Aujla", "Wavy", 1),
+            row(4, "/elsewhere/x.mp3", "X", "Y", "Z", 1),
+        ];
+        let p = plan(&rows, &base, std::slice::from_ref(&base), &HashMap::new());
+        assert_eq!(p.in_place, 1);
+        assert_eq!(p.moves.len(), 2);
+        let targets: Vec<_> = p.moves.iter().map(|m| m.to.to_string_lossy().into_owned()).collect();
+        assert!(targets.contains(&"/nonexistent/Music/Karan Aujla/Wavy/01 Wavy.mp3".to_string()));
+        assert!(targets.contains(&"/nonexistent/Music/Karan Aujla/Wavy/01 Wavy (2).mp3".to_string()));
+    }
+}
+
+

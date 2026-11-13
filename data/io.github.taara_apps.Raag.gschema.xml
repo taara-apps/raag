@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Raag's settings. Read and change them with gsettings, for example
+     gsettings set io.github.taara_apps.Raag album-colours true -->
+<schemalist gettext-domain="raag">
+  <schema id="io.github.taara_apps.Raag" path="/io/github/taara_apps/Raag/">
+
+    <!-- Library -->
+    <key name="library-folders" type="as">
+      <default>[]</default>
+      <summary>Music folders</summary>
+      <description>Folders Raag reads music from. Empty means your Music folder.</description>
+    </key>
+    <key name="watch" type="b">
+      <default>true</default>
+      <summary>Watch for new files</summary>
+    </key>
+    <key name="organize-layout" type="s">
+      <choices>
+        <choice value="By Artist"/>
+        <choice value="As Tagged"/>
+      </choices>
+      <default>"By Artist"</default>
+      <summary>Folder layout when organizing the library</summary>
+    </key>
+
+    <!-- Playback -->
+    <key name="volume" type="d">
+      <range min="0" max="1"/>
+      <default>1.0</default>
+      <summary>Volume</summary>
+      <description>Only used once you've changed it in Raag; until then the system remembers it.</description>
+    </key>
+    <key name="shuffle" type="b">
+      <default>false</default>
+      <summary>Shuffle</summary>
+    </key>
+    <key name="repeat" type="s">
+      <choices>
+        <choice value="off"/>
+        <choice value="all"/>
+        <choice value="one"/>
+      </choices>
+      <default>"off"</default>
+      <summary>Repeat</summary>
+    </key>
+    <key name="autoplay" type="b">
+      <default>true</default>
+      <summary>Keep the music going</summary>
+      <description>When the queue ends, carry on with similar songs.</description>
+    </key>
+    <key name="gapless" type="b">
+      <default>true</default>
+      <summary>Gapless playback</summary>
+    </key>
+    <key name="background" type="b">
+      <default>true</default>
+      <summary>Keep playing when the window is closed</summary>
+    </key>
+    <key name="notify" type="b">
+      <default>false</default>
+      <summary>Notify on song change</summary>
+    </key>
+
+    <!-- Audio output -->
+    <key name="audio-device" type="s">
+      <default>""</default>
+      <summary>Output device</summary>
+      <description>The PipeWire node name to play through. Empty means the system's default output.</description>
+    </key>
+    <key name="audio-mono" type="b">
+      <default>false</default>
+      <summary>Mono</summary>
+    </key>
+    <key name="audio-balance" type="d">
+      <range min="-1" max="1"/>
+      <default>0.0</default>
+      <summary>Balance</summary>
+      <description>-1 is all left, 1 all right.</description>
+    </key>
+
+    <!-- Look -->
+    <key name="album-colours" type="b">
+      <default>false</default>
+      <summary>Album colours</summary>
+      <description>Tint the app with the cover of the song that's playing, on a dark background.</description>
+    </key>
+    <key name="style" type="s">
+      <choices>
+        <choice value="System"/>
+        <choice value="Light"/>
+        <choice value="Dark"/>
+      </choices>
+      <default>"System"</default>
+      <summary>Light or dark</summary>
+      <description>Follow the system, or always light or dark. Album Colours is always dark.</description>
+    </key>
+    <key name="progress-style" type="s">
+      <choices>
+        <choice value="line"/>
+        <choice value="squiggle"/>
+        <choice value="live"/>
+        <choice value="comet"/>
+      </choices>
+      <default>"line"</default>
+      <summary>Seek bar style</summary>
+    </key>
+
+    <!-- Lyrics -->
+    <key name="lyrics-online" type="b">
+      <default>true</default>
+      <summary>Download lyrics</summary>
+      <description>Look up timed lyrics on lrclib.net.</description>
+    </key>
+    <key name="lyrics-save-files" type="b">
+      <default>true</default>
+      <summary>Save lyrics next to songs</summary>
+      <description>Save downloaded lyrics as .lrc files beside the song, unless one is there already.</description>
+    </key>
+    <key name="lyrics-look" type="s">
+      <choices>
+        <choice value="Story"/>
+        <choice value="Classic"/>
+      </choices>
+      <default>"Story"</default>
+      <summary>Lyrics look</summary>
+    </key>
+    <key name="lyrics-motion" type="s">
+      <choices>
+        <choice value="Funky"/>
+        <choice value="Smooth"/>
+        <choice value="Still"/>
+      </choices>
+      <default>"Funky"</default>
+      <summary>Lyrics motion</summary>
+    </key>
+    <key name="lyrics-size" type="s">
+      <choices>
+        <choice value="Small"/>
+        <choice value="Medium"/>
+        <choice value="Large"/>
+      </choices>
+      <default>"Medium"</default>
+      <summary>Lyrics size</summary>
+    </key>
+    <key name="lyrics-script" type="s">
+      <choices>
+        <choice value="Original"/>
+        <choice value="Latin"/>
+        <choice value="Both"/>
+      </choices>
+      <default>"Original"</default>
+      <summary>Lyrics script</summary>
+      <description>Punjabi and Hindi lyrics as written, in Latin letters, or both.</description>
+    </key>
+    <key name="lyrics-align" type="s">
+      <choices>
+        <choice value="Left"/>
+        <choice value="Centre"/>
+      </choices>
+      <default>"Left"</default>
+      <summary>Lyrics alignment</summary>
+    </key>
+
+    <!-- Online -->
+    <key name="offline" type="b">
+      <default>true</default>
+      <summary>Work offline</summary>
+      <description>Stop everything that connects to the internet (lyrics downloads, YouTube Music). On until you turn it off.</description>
+    </key>
+    <key name="youtube" type="b">
+      <default>true</default>
+      <summary>Use YouTube Music</summary>
+    </key>
+    <key name="youtube-account" type="b">
+      <default>false</default>
+      <summary>Sign in with your YouTube Music account</summary>
+      <description>Off, YouTube Music works without an account. On, Raag uses the login from your browser for your likes, playlists and Premium-quality downloads.</description>
+    </key>
+    <key name="youtube-browser" type="s">
+      <default>""</default>
+      <summary>Browser for the YouTube Music login</summary>
+      <description>Which install to use, such as "firefox", "librewolf-flatpak" or "brave-snap". Empty means the first one found.</description>
+    </key>
+    <key name="search-scope" type="s">
+      <choices>
+        <choice value="library"/>
+        <choice value="youtube"/>
+      </choices>
+      <default>"library"</default>
+      <summary>Where search looks</summary>
+    </key>
+
+    <!-- Sidebar -->
+    <key name="sidebar-hidden" type="b">
+      <default>false</default>
+      <summary>Sidebar hidden</summary>
+    </key>
+    <key name="sidebar-width" type="s">
+      <choices>
+        <choice value="Icons"/>
+        <choice value="Regular"/>
+        <choice value="Wide"/>
+      </choices>
+      <default>"Regular"</default>
+      <summary>Sidebar width</summary>
+    </key>
+    <key name="sidebar-pins" type="a(sss)">
+      <default>[]</default>
+      <summary>Pinned albums and artists</summary>
+      <description>Each pin is (kind, key, title).</description>
+    </key>
+    <key name="sidebar-albums" type="b"><default>true</default><summary>Show Albums in the sidebar</summary></key>
+    <key name="sidebar-artists" type="b"><default>true</default><summary>Show Artists in the sidebar</summary></key>
+    <key name="sidebar-songs" type="b"><default>true</default><summary>Show Songs in the sidebar</summary></key>
+    <key name="sidebar-favs" type="b"><default>true</default><summary>Show Favourites in the sidebar</summary></key>
+    <key name="sidebar-pins-shown" type="b"><default>true</default><summary>Show pinned albums and artists in the sidebar</summary></key>
+    <key name="sidebar-own" type="b"><default>true</default><summary>Show your playlists in the sidebar</summary></key>
+    <key name="sidebar-playlists" type="b"><default>true</default><summary>Show mixes made for you in the sidebar</summary></key>
+    <key name="sidebar-youtube" type="b"><default>true</default><summary>Show YouTube Music playlists in the sidebar</summary></key>
+    <key name="sidebar-counts" type="b"><default>true</default><summary>Show song counts in the sidebar</summary></key>
+
+    <!-- Home -->
+    <key name="home-downloads" type="b"><default>true</default><summary>Show new downloads on Home</summary></key>
+    <key name="home-quick" type="b"><default>true</default><summary>Show quick picks on Home</summary></key>
+    <key name="home-mixes" type="b"><default>true</default><summary>Show mixes made for you on Home</summary></key>
+    <key name="home-played" type="b"><default>true</default><summary>Show recently played on Home</summary></key>
+    <key name="home-artists" type="b"><default>true</default><summary>Show your top artists on Home</summary></key>
+    <key name="home-repeat" type="b"><default>true</default><summary>Show songs on repeat on Home</summary></key>
+    <key name="home-recent" type="b"><default>true</default><summary>Show recently added on Home</summary></key>
+    <key name="home-rediscover" type="b"><default>true</default><summary>Show Jump Back In on Home</summary></key>
+  </schema>
+</schemalist>

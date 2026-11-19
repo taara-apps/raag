@@ -3,7 +3,16 @@ use std::path::{Path, PathBuf};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
-pub const APP_ID: &str = "io.github.taara_apps.Raag";
+/// The app ID: `io.github.taara_apps.Raag`, or `…Raag.Devel` in development
+/// builds (Meson's `-Dprofile=development`), so both can be installed.
+pub const APP_ID: &str = match option_env!("RAAG_APP_ID") {
+    Some(id) => id,
+    None => "io.github.taara_apps.Raag",
+};
+/// A development build: the window gets GNOME's striped "devel" header.
+pub const DEVEL: bool = cfg!(raag_devel);
+/// The settings schema, the same in every build.
+pub const SCHEMA_ID: &str = "io.github.taara_apps.Raag";
 pub const APP_NAME: &str = "Raag";
 /// Where build.rs puts the interface files and other resources.
 pub const RESOURCES: &str = "/io/github/taara_apps/Raag";

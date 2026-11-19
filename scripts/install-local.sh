@@ -95,10 +95,12 @@ install -Dm755 target/release/raag "$bin"
 # The launcher starts this install by its full path, so it works even when
 # ~/.local/bin isn't on PATH and never starts another copy by mistake.
 mkdir -p "$share/applications"
-sed "s|^Exec=raag|Exec=\"$bin\"|" "data/$id.desktop" > "$share/applications/$id.desktop"
+sed -e "s|@APP_ID@|$id|g" -e "s|^Exec=raag|Exec=\"$bin\"|" "data/$id.desktop.in" > "$share/applications/$id.desktop"
 chmod 644 "$share/applications/$id.desktop"
-install -Dm644 "data/$id.metainfo.xml" "$share/metainfo/$id.metainfo.xml"
+mkdir -p "$share/metainfo"
+sed "s|@APP_ID@|$id|g" "data/$id.metainfo.xml.in" > "$share/metainfo/$id.metainfo.xml"
 install -Dm644 "data/icons/hicolor/scalable/apps/$id.svg" "$share/icons/hicolor/scalable/apps/$id.svg"
+install -Dm644 "data/icons/hicolor/symbolic/apps/$id-symbolic.svg" "$share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 # Settings schema (so `gsettings` knows Raag's settings).
 install -Dm644 "data/$id.gschema.xml" "$share/glib-2.0/schemas/$id.gschema.xml"
 glib-compile-schemas "$share/glib-2.0/schemas"

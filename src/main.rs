@@ -47,7 +47,11 @@ fn main() -> glib::ExitCode {
     } else {
         config::APP_ID.to_string()
     };
-    let app = adw::Application::builder().application_id(id).build();
+    let app = adw::Application::builder()
+        .application_id(id)
+        // Songs opened from Files ("Open With Raag") arrive in "open".
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
     debug::mark("application created");
     let ctx: Rc<RefCell<Option<Rc<app::Ctx>>>> = Rc::default();
 
@@ -78,6 +82,17 @@ fn main() -> glib::ExitCode {
             return;
         }
         c.replace(Some(app::Ctx::start(app)));
+    });
+
+    let c = ctx.clone();
+    app.connect_open(move |app, files, _| {
+        if c.borrow().is_none() {
+            c.replace(Some(app::Ctx::start(app)));
+        }
+        if let Some(ctx) = c.borrow().as_ref() {
+            ctx.raise();
+            ctx.open_files(files);
+        }
     });
 
     let c = ctx.clone();

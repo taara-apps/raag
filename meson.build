@@ -7,7 +7,13 @@ project(
 
 gnome = import('gnome')
 
-app_id = 'io.github.taara_apps.Raag'
+base_id = 'io.github.taara_apps.Raag'
+profile = get_option('profile')
+if profile == 'development'
+  app_id = base_id + '.Devel'
+else
+  app_id = base_id
+endif
 
 # Cargo.toml holds the version too; the two must agree.
 cargo_version = run_command(

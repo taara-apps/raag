@@ -126,6 +126,12 @@ pub fn active() -> bool {
     cfg!(feature = "devtools") && std::env::var_os("RAAG_SNAPSHOT").is_some()
 }
 
+/// `RAAG_SILENT=1` (devtools builds only): play into a silent sink, for
+/// tests that need real playback without sound, outside the test tour.
+pub fn silent() -> bool {
+    cfg!(feature = "devtools") && std::env::var_os("RAAG_SILENT").is_some()
+}
+
 /// Start the test tour if this is a test run.
 pub fn maybe_snapshot(ctx: &std::rc::Rc<Ctx>) {
     #[cfg(feature = "devtools")]

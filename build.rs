@@ -5,14 +5,15 @@
 //!   tests find it without installing anything (src/prefs.rs looks there
 //!   first; installs put it in the system's schema folder).
 //! - Every Blueprint file in data/ui/ is compiled to a `.ui` file and
-//!   bundled, with the other resources, into `raag.gresource`, which
-//!   main.rs builds into the program.
+//!   bundled, with the AppStream metainfo (which the About dialog reads),
+//!   into `raag.gresource`, which main.rs builds into the program.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SCHEMA: &str = "data/io.github.taara_apps.Raag.gschema.xml";
 const UI: &str = "data/ui";
+const METAINFO: &str = "data/io.github.taara_apps.Raag.metainfo.xml.in";
 /// Where the resources live inside the program.
 const PREFIX: &str = "/io/github/taara_apps/Raag";
 
@@ -20,6 +21,12 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     schema(&out);
     resources(&out);
+    // Meson's -Dprofile=development: a development build (src/config.rs).
+    println!("cargo::rustc-check-cfg=cfg(raag_devel)");
+    println!("cargo:rerun-if-env-changed=RAAG_PROFILE");
+    if std::env::var("RAAG_PROFILE").is_ok_and(|p| p == "development") {
+        println!("cargo:rustc-cfg=raag_devel");
+    }
 }
 
 fn schema(out: &Path) {
@@ -57,7 +64,17 @@ fn resources(out: &Path) {
         "blueprint-compiler (is it installed?)",
     );
 
-    let mut files = String::new();
+    // The metainfo, with this build's app ID filled in (as Meson does).
+    println!("cargo:rerun-if-changed={METAINFO}");
+    println!("cargo:rerun-if-env-changed=RAAG_APP_ID");
+    let app_id =
+        std::env::var("RAAG_APP_ID").unwrap_or_else(|_| "io.github.taara_apps.Raag".into());
+    let metainfo = std::fs::read_to_string(METAINFO)
+        .expect("metainfo")
+        .replace("@APP_ID@", &app_id);
+    std::fs::write(out.join("metainfo.xml"), metainfo).expect("write metainfo");
+
+    let mut files = String::from("    <file>metainfo.xml</file>\n");
     for b in &blueprints {
         let name = b.with_extension("ui");
         let name = name.file_name().and_then(|n| n.to_str()).expect("ui name");

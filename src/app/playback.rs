@@ -3,6 +3,36 @@
 use super::*;
 
 impl Ctx {
+    /// Songs opened from Files ("Open With Raag") or the command line:
+    /// play the ones that are in the library, in the order given.
+    pub fn open_files(self: &Rc<Self>, files: &[gio::File]) {
+        let lib = self.lib.borrow();
+        let ids: Vec<i64> = files
+            .iter()
+            .filter_map(|f| f.path())
+            .filter_map(|p| {
+                lib.id_for_path(&p)
+                    .or_else(|| lib.id_for_path(&p.canonicalize().ok()?))
+            })
+            .collect();
+        drop(lib);
+        let outside = files.len() - ids.len();
+        if !ids.is_empty() {
+            self.play_ids(ids, 0, "Files");
+        }
+        if outside > 0 {
+            let text = if outside == 1 {
+                "That song isn’t in your library. Add its folder in Preferences to play it."
+                    .to_string()
+            } else {
+                format!(
+                    "{outside} songs aren’t in your library. Add their folder in Preferences to play them."
+                )
+            };
+            self.ui().toast(&text);
+        }
+    }
+
     // ---------- brain ----------
 
     pub fn with_brain<R>(&self, f: impl FnOnce(&Brain) -> R) -> R {

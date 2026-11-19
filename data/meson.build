@@ -1,26 +1,41 @@
 datadir = get_option('datadir')
+data_conf = configuration_data({'APP_ID': app_id})
 
-install_data(app_id + '.desktop', install_dir: datadir / 'applications')
-install_data(app_id + '.metainfo.xml', install_dir: datadir / 'metainfo')
-install_data(app_id + '.gschema.xml', install_dir: datadir / 'glib-2.0' / 'schemas')
+desktop_file = configure_file(
+  input: base_id + '.desktop.in',
+  output: app_id + '.desktop',
+  configuration: data_conf,
+  install_dir: datadir / 'applications',
+)
+metainfo_file = configure_file(
+  input: base_id + '.metainfo.xml.in',
+  output: app_id + '.metainfo.xml',
+  configuration: data_conf,
+  install_dir: datadir / 'metainfo',
+)
+install_data(base_id + '.gschema.xml', install_dir: datadir / 'glib-2.0' / 'schemas')
+
+icons = 'icons' / 'hicolor'
 install_data(
-  'icons' / 'hicolor' / 'scalable' / 'apps' / (app_id + '.svg'),
-  install_dir: datadir / 'icons' / 'hicolor' / 'scalable' / 'apps',
+  icons / 'scalable' / 'apps' / (base_id + '.svg'),
+  install_dir: datadir / icons / 'scalable' / 'apps',
+  rename: app_id + '.svg',
+)
+install_data(
+  icons / 'symbolic' / 'apps' / (base_id + '-symbolic.svg'),
+  install_dir: datadir / icons / 'symbolic' / 'apps',
+  rename: app_id + '-symbolic.svg',
 )
 
 # meson test also checks the data files.
 desktop_file_validate = find_program('desktop-file-validate', required: false)
 if desktop_file_validate.found()
-  test('validate-desktop', desktop_file_validate, args: [files(app_id + '.desktop')])
+  test('validate-desktop', desktop_file_validate, args: [desktop_file])
 endif
 
 appstreamcli = find_program('appstreamcli', required: false)
 if appstreamcli.found()
-  test(
-    'validate-metainfo',
-    appstreamcli,
-    args: ['validate', '--no-net', '--explain', files(app_id + '.metainfo.xml')],
-  )
+  test('validate-metainfo', appstreamcli, args: ['validate', '--no-net', '--explain', metainfo_file])
 endif
 
 glib_compile_schemas = find_program('glib-compile-schemas')

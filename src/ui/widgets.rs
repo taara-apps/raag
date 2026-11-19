@@ -54,17 +54,6 @@ fn playing(ctx: &Ctx) -> bool {
     ctx.player.state() == crate::player::PlayState::Playing
 }
 
-/// Play/pause icon button whose state follows a set of tracks.
-pub fn live_play_button(
-    ctx: &Rc<Ctx>,
-    ids: Rc<Vec<i64>>,
-    source: String,
-    size: i32,
-    classes: &[&str],
-) -> gtk::Button {
-    play_button(ctx, Rc::new(RefCell::new((ids, source))), size, classes).0
-}
-
 /// `live_play_button` whose songs can change later (reused cards): change
 /// the set, then call the painter.
 fn play_button(
@@ -183,16 +172,22 @@ pub fn heading(title: &str, subtitle: Option<&str>) -> gtk::Box {
 }
 
 pub fn grid(min_cols: u32) -> gtk::FlowBox {
-    gtk::FlowBox::builder()
+    let g = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .homogeneous(true)
-        .column_spacing(22)
         .row_spacing(26)
         .min_children_per_line(min_cols)
         .max_children_per_line(12)
         .valign(gtk::Align::Start)
         .css_classes(["card-grid"])
-        .build()
+        .build();
+    // Closer columns on small windows, so two still fit at 360 px.
+    on_width(&g, |g, wide| {
+        if let Some(g) = g.downcast_ref::<gtk::FlowBox>() {
+            g.set_column_spacing(if wide { 22 } else { 12 });
+        }
+    });
+    g
 }
 
 /// 2×2 grid of distinct covers from a list of songs.
@@ -339,6 +334,106 @@ impl AlbumCard {
             .set_tooltip_text(Some(&format!("{} — {}", a.title, a.artist)));
         *self.shown.borrow_mut() = (a.key.clone(), first);
         *self.plays.borrow_mut() = (Rc::new(a.tracks.clone()), a.title.clone());
+        (self.paint)(ctx.player.current(), playing(ctx));
+    }
+}
+
+/// A mix in the Mixes grid: four of its covers, its name and artists.
+/// Refillable, like `AlbumCard`.
+pub struct MixCard {
+    pub root: gtk::Overlay,
+    art: gtk::Box,
+    size: i32,
+    title: gtk::Label,
+    artists: gtk::Label,
+    /// "For tonight" on the mix that suits the time of day.
+    note: gtk::Label,
+    open: gtk::Button,
+    plays: PlaySet,
+    paint: NowPaint,
+    /// The mix's id.
+    shown: Rc<RefCell<String>>,
+}
+
+impl MixCard {
+    pub fn new(ctx: &Rc<Ctx>, size: i32) -> Self {
+        let art = gtk::Box::builder()
+            .css_classes(["card-cover"])
+            .overflow(gtk::Overflow::Hidden)
+            .width_request(size)
+            .height_request(size)
+            .build();
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        body.append(&art);
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(1)
+            .margin_top(6)
+            .margin_start(2)
+            .margin_end(2)
+            .build();
+        let title = label("", &["card-title"]);
+        title.set_max_width_chars(1);
+        title.set_hexpand(true);
+        text.append(&title);
+        let artists = label("", &["dim-label", "caption-13"]);
+        artists.set_max_width_chars(1);
+        text.append(&artists);
+        let note = label("", &["caption-12", "dim-label"]);
+        note.set_max_width_chars(1);
+        note.set_visible(false);
+        text.append(&note);
+        body.append(&text);
+        let open = gtk::Button::builder()
+            .child(&body)
+            .css_classes(["card-body", "flat"])
+            .build();
+        open.set_size_request(size, -1);
+        let shown: Rc<RefCell<String>> = Rc::default();
+        let (c, sh) = (ctx.clone(), shown.clone());
+        open.connect_clicked(move |_| {
+            let id = sh.borrow().clone();
+            c.ui().show_mix(&c, &id);
+        });
+        let root = gtk::Overlay::builder()
+            .css_classes(["card"])
+            .halign(gtk::Align::Start)
+            .build();
+        root.set_child(Some(&open));
+        let plays: PlaySet = Rc::default();
+        let (hp, paint) = play_button(ctx, plays.clone(), 44, &["osd", "circular", "hp"]);
+        hp.set_halign(gtk::Align::End);
+        hp.set_valign(gtk::Align::Start);
+        hp.set_margin_end(10);
+        hp.set_margin_top(size - 54);
+        root.add_overlay(&hp);
+        MixCard {
+            root,
+            art,
+            size,
+            title,
+            artists,
+            note,
+            open,
+            plays,
+            paint,
+            shown,
+        }
+    }
+
+    pub fn fill(&self, ctx: &Rc<Ctx>, m: &crate::smart::Mix) {
+        if let Some(old) = self.art.first_child() {
+            self.art.remove(&old);
+        }
+        self.art.append(&mosaic(ctx, &m.tracks, self.size, &[]));
+        set_text(&self.title, &m.name);
+        set_text(&self.artists, &m.artists);
+        set_text(&self.note, m.now_label.unwrap_or(""));
+        self.note.set_visible(m.now_label.is_some());
+        self.open
+            .set_tooltip_text(Some(&format!("{} — {}", m.name, m.artists)));
+        *self.shown.borrow_mut() = m.id.clone();
+        *self.plays.borrow_mut() = (Rc::new(m.tracks.clone()), m.name.clone());
         (self.paint)(ctx.player.current(), playing(ctx));
     }
 }
@@ -589,6 +684,7 @@ impl SongRow {
             &["flat", "circular", "ract", "wide-only"],
         );
         q.set_size_request(36, 36);
+        wide_only(&q);
         let (c, sh) = (ctx.clone(), shown.clone());
         q.connect_clicked(move |_| {
             let Some((id, title)) = sh.borrow().as_ref().map(|t| (t.id, t.title.clone())) else {
@@ -706,10 +802,6 @@ pub struct SongListView {
 }
 
 impl SongListView {
-    pub fn new(ctx: &Rc<Ctx>, mode: RowMode, source: &str) -> Self {
-        Self::build(ctx, mode, source, None)
-    }
-
     /// With `header` scrolling along above the first song (a page's cover,
     /// title and buttons), so the whole page is one virtual list.
     pub fn with_header(ctx: &Rc<Ctx>, mode: RowMode, source: &str, header: &gtk::Widget) -> Self {
@@ -892,6 +984,50 @@ impl<T: 'static> CardGrid<T> {
     pub fn clear(&self) {
         *self.items.borrow_mut() = Rc::new(Vec::new());
         self.store.remove_all();
+    }
+}
+
+/// Something that follows the window's width: called with true when the
+/// window is wide (above 550sp), false when narrow.
+type OnWidth = Rc<dyn Fn(&gtk::Widget, bool)>;
+/// A widget that follows the window's width, and what it does.
+type Follower = (glib::WeakRef<gtk::Widget>, OnWidth);
+
+thread_local! {
+    /// Widgets that change at 550sp, so everything still fits at 360 px:
+    /// (wide now, the widgets and what to do).
+    static ON_WIDTH: RefCell<(bool, Vec<Follower>)> = RefCell::new((true, Vec::new()));
+}
+
+/// Run `f` on `w` now and whenever the window crosses 550sp.
+pub fn on_width(w: &impl IsA<gtk::Widget>, f: impl Fn(&gtk::Widget, bool) + 'static) {
+    let wide = ON_WIDTH.with(|c| c.borrow().0);
+    f(w.upcast_ref(), wide);
+    ON_WIDTH.with(|c| {
+        let mut c = c.borrow_mut();
+        c.1.retain(|(x, _)| x.upgrade().is_some());
+        c.1.push((w.upcast_ref().downgrade(), Rc::new(f)));
+    });
+}
+
+/// Show `w` only on wide windows (a row's extra buttons).
+pub fn wide_only(w: &impl IsA<gtk::Widget>) {
+    on_width(w, |w, wide| w.set_visible(wide));
+}
+
+/// The window got wide (above 550sp) or narrow.
+pub fn set_wide(on: bool) {
+    let live: Vec<(gtk::Widget, OnWidth)> = ON_WIDTH.with(|c| {
+        let mut c = c.borrow_mut();
+        c.0 = on;
+        c.1.retain(|(x, _)| x.upgrade().is_some());
+        c.1.iter()
+            .filter_map(|(x, f)| x.upgrade().map(|w| (w, f.clone())))
+            .collect()
+    });
+    // Outside the borrow: a callback may register more widgets.
+    for (w, f) in live {
+        f(&w, on);
     }
 }
 

@@ -17,7 +17,8 @@ free and open source under the GNU General Public License, version 3 or later
 **Your library**
 
 - Reads `~/Music`, or any folders you choose, and picks up new downloads on
-  its own. Audio sitting in `~/Downloads` can be moved in from the Home banner.
+  its own. Audio sitting in `~/Downloads` can be moved in from Preferences →
+  Tidy Up.
 - Cleans up messy download tags: splits "A, B & C" credits, pulls "feat." out
   of titles, recognises Lofi, Slowed, Remix and Mashup versions and groups them
   with the original, merges misspelt artists and hides duplicate copies.
@@ -48,7 +49,7 @@ free and open source under the GNU General Public License, version 3 or later
 **Listening**
 
 - Learns from the songs you finish and skip, by time of day, and fades old
-  habits out over two weeks. That builds the mixes on Home, a smart shuffle
+  habits out over two weeks. That builds the Mixes, a smart shuffle
   that avoids back-to-back artists, and "Keep the Music Going" radio when the
   queue ends.
 - Gapless playback, media keys and GNOME's media controls (MPRIS).
@@ -271,8 +272,9 @@ Raag differs from the kit in three ways, by the app owner's choice:
   Raag looks like plain libadwaita.
 - **The player bar** keeps the song card with the line being sung, the full
   set of controls, a seek line with times, the queue and volume.
-- **The sidebar** has Home, Albums, Artists, Songs, Favourites, pinned albums
-  and artists, and playlists.
+- **The sidebar** lists Songs, Albums, Artists and Favourites, then your
+  playlists and YouTube Music's (when it's on). Its rows pick the matching
+  option in the All/Mixes/Albums/Artists switch in the header.
 
 ## How it's built
 
@@ -332,9 +334,14 @@ That keeps the window responsive without locks around shared state.
 
 **Interface** (`src/ui/`)
 
-- An `AdwOverlaySplitView` for the sidebar, an `AdwNavigationView` for pages,
-  and an `AdwBottomSheet` that holds the player bar and slides Now Playing up
-  over everything.
+- The window is `data/ui/window.blp`: toasts over everything, an
+  `AdwBottomSheet` that holds the player bar and slides Now Playing up, and an
+  `AdwNavigationSplitView` with the sidebar and an `AdwNavigationView` of
+  pages. The top page has the round All/Mixes/Albums/Artists switch; album,
+  artist and playlist pages push on top with their own header and Back.
+- Breakpoints at 860, 550 and 400sp: the player goes compact, the sidebar
+  collapses into a page and the switch shows icons, and the bar keeps only
+  play and pause. Raag works down to 360 × 294.
 - Long lists (all songs, mixes, an artist's songs) are virtual `GtkListView`s
   and `GtkGridView`s, so only the rows on screen exist.
 - The animated parts (lyrics, seek bar styles, backgrounds) are drawn by hand

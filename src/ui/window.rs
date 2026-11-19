@@ -1,5 +1,8 @@
-//! The window: sidebar + library pages with a living aura, the player bar,
-//! and Now Playing sliding up over everything.
+//! The window (RaagLayout guide): toasts over everything; a bottom sheet
+//! with Raag's player bar in its bar slot and the full player as its sheet;
+//! a navigation split view with the sidebar and the library, whose top page
+//! has the All/Mixes/Albums/Artists switch. The widget tree is
+//! data/ui/window.blp; this fills its slots and runs it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -9,72 +12,95 @@ use gtk::{gio, glib};
 
 use super::backdrop::{Backdrop, Mode};
 use super::gestures;
-use super::home::Home;
-use super::icons::icon;
 use super::nowplaying::NowPlaying;
 use super::pages::{self, GridKind, GridPage, ListPage};
 use super::playerbar::PlayerBar;
+use super::progress::Progress;
 use super::sidebar::{self, Sidebar};
-use super::widgets::{icon_button, plural};
-use crate::app::{Ctx, HOME_SECTIONS, ProgressStyle};
+use super::widgets::plural;
+use crate::app::{Ctx, ProgressStyle};
 use crate::config::{APP_ID, APP_NAME};
 use crate::library::Track;
 
-/// Header title + back history. Library sections switch inside the root
-/// page of a NavigationView (so detail pages swipe back like in other GNOME
-/// apps); search results sit on their own layer above it.
+/// The switch's options, then Favourites (only in the sidebar).
+const SECTIONS: [&str; 5] = ["all", "mixes", "albums", "artists", "favs"];
+
+/// The switch: (section, label, icon for narrow windows).
+const SWITCH: [(&str, &str, &str); 4] = [
+    ("all", "All", "audio-x-generic-symbolic"),
+    ("mixes", "Mixes", "media-playlist-shuffle-symbolic"),
+    ("albums", "Albums", "media-optical-symbolic"),
+    ("artists", "Artists", "avatar-default-symbolic"),
+];
+
+/// A section name, also from settings or older code ("songs", "home").
+fn section(key: &str) -> &'static str {
+    SECTIONS.into_iter().find(|s| *s == key).unwrap_or("all")
+}
+
+fn section_title(key: &str) -> &'static str {
+    match key {
+        "mixes" => "Mixes",
+        "albums" => "Albums",
+        "artists" => "Artists",
+        "favs" => "Favourites",
+        _ => "All Songs",
+    }
+}
+
+/// Where you are: the section on the top page, the pages pushed over it,
+/// and search. Each pushed page has its own header with a back button.
 struct Nav {
-    /// "browse" (the navigation view) or "search".
+    /// The top page's content: "browse" (the sections) or "search".
     outer: gtk::Stack,
     view: adw::NavigationView,
     root_page: adw::NavigationPage,
-    /// Home, Albums, Artists, Songs, Favourites.
+    /// The sections.
     roots: gtk::Stack,
+    /// The top header's centre: the switch, or a title (Favourites, Search).
+    title_stack: gtk::Stack,
     title: adw::WindowTitle,
-    back: gtk::Button,
-    /// Shows or hides the sidebar; Back takes its place on subpages.
-    toggle: gtk::Button,
-    /// The narrowest windows: page actions move out of the header.
-    tiny: Cell<bool>,
-    customize: gtk::MenuButton,
-    root: RefCell<String>,
-    /// (stack child name, title, subtitle)
-    history: RefCell<Vec<(String, String, String)>>,
+    sections: adw::ToggleGroup,
+    root: Cell<&'static str>,
+    /// Pages pushed over the top page: (tag, its header's title).
+    pages: RefCell<Vec<(String, adw::WindowTitle)>>,
     counter: Cell<u32>,
     searching: Cell<bool>,
+    /// Set while the code moves the switch, so it isn't taken as a choice.
+    syncing: Cell<bool>,
 }
 
 impl Nav {
     fn update_header(&self, ctx: &Ctx) {
+        let root = self.root.get();
+        self.root_page.set_title(section_title(root));
         if self.searching.get() {
+            self.title_stack.set_visible_child_name("title");
             return;
         }
-        let (t, s) = match self.history.borrow().last() {
-            Some((_, t, s)) => (t.clone(), s.clone()),
-            None => root_title(ctx, &self.root.borrow()),
-        };
-        self.title.set_title(&t);
-        self.title.set_subtitle(&s);
-        self.back.set_visible(!self.history.borrow().is_empty());
-        self.toggle.set_visible(self.history.borrow().is_empty());
-        self.customize.set_visible(
-            self.root.borrow().as_str() == "home"
-                && self.history.borrow().is_empty()
-                && !self.tiny.get(),
-        );
+        if root == "favs" {
+            self.title.set_title("Favourites");
+            self.title
+                .set_subtitle(&plural(ctx.fav_ids().len(), "song"));
+            self.title_stack.set_visible_child_name("title");
+        } else {
+            self.syncing.set(true);
+            self.sections.set_active_name(Some(root));
+            self.syncing.set(false);
+            self.title_stack.set_visible_child_name("sections");
+        }
     }
 
     fn clear_history(&self) {
-        if !self.history.borrow().is_empty() {
-            self.history.borrow_mut().clear();
+        if !self.pages.borrow().is_empty() {
+            self.pages.borrow_mut().clear();
             self.view.replace(std::slice::from_ref(&self.root_page));
         }
     }
 
-    /// The library section on screen, if one is (not a detail page or search).
-    fn visible_root(&self) -> Option<String> {
-        (!self.searching.get() && self.history.borrow().is_empty())
-            .then(|| self.root.borrow().clone())
+    /// The section on screen, if one is (not a pushed page or search).
+    fn visible_root(&self) -> Option<&'static str> {
+        (!self.searching.get() && self.pages.borrow().is_empty()).then(|| self.root.get())
     }
 }
 
@@ -123,30 +149,16 @@ fn with_aura(ctx: &Ctx, page: &impl IsA<gtk::Widget>) -> gtk::Overlay {
     o
 }
 
-fn root_title(ctx: &Ctx, root: &str) -> (String, String) {
-    let lib = ctx.lib.borrow();
-    match root {
-        "albums" => ("Albums".into(), plural(lib.albums.len(), "album")),
-        "artists" => ("Artists".into(), plural(lib.artists.len(), "artist")),
-        "songs" => ("Songs".into(), plural(lib.visible().count(), "song")),
-        "favs" => {
-            drop(lib);
-            ("Favourites".into(), plural(ctx.fav_ids().len(), "song"))
-        }
-        _ => ("Home".into(), "Made from your downloads".into()),
-    }
-}
-
 pub struct Ui {
     pub window: adw::ApplicationWindow,
-    /// Problems you need to act on (Taara: a banner, not a toast).
+    /// Problems you need to act on (Banner).
     banner: adw::Banner,
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     search_entry: gtk::SearchEntry,
     scope: adw::ToggleGroup,
     toasts: adw::ToastOverlay,
     pub sidebar: Rc<Sidebar>,
-    pub home: Rc<Home>,
+    mixes: Rc<GridPage>,
     albums: Rc<GridPage>,
     artists: Rc<GridPage>,
     songs: Rc<ListPage>,
@@ -156,7 +168,10 @@ pub struct Ui {
     np_rev: adw::BottomSheet,
     nav: Rc<Nav>,
     search_btn: gtk::ToggleButton,
-    pub split: adw::OverlaySplitView,
+    pub split: adw::NavigationSplitView,
+    sidebar_toggle: gtk::Button,
+    /// Scanning, downloads and library tools.
+    progress: Progress,
     /// Runs the open search again (lyrics search finished building).
     search_again: RefCell<Option<Rc<dyn Fn()>>>,
     /// (compact, narrow, tiny, short) as last applied by `update_layout`.
@@ -165,8 +180,8 @@ pub struct Ui {
     dirty: RefCell<std::collections::HashSet<&'static str>>,
     /// Navigation tag → playlist id, for open playlist pages.
     playlist_tags: RefCell<std::collections::HashMap<String, i64>>,
-    /// The library section last on screen, timers that free the heavy ones
-    /// after they've been out of sight a while, and where they were scrolled.
+    /// The section last on screen, timers that free the heavy ones after
+    /// they've been out of sight a while, and where they were scrolled.
     shown_root: Cell<Option<&'static str>>,
     unload_timers: RefCell<std::collections::HashMap<&'static str, glib::SourceId>>,
     saved_scroll: RefCell<std::collections::HashMap<&'static str, f64>>,
@@ -187,58 +202,57 @@ impl Ui {
         self.add_toast(adw::Toast::new(&glib::markup_escape_text(text)));
     }
 
+    /// Toasts sit over everything, the full player included.
     pub fn add_toast(&self, toast: adw::Toast) {
-        if self.np_rev.is_open() {
-            self.np.toasts.add_toast(toast)
-        } else {
-            self.toasts.add_toast(toast)
-        }
+        self.toasts.add_toast(toast)
     }
 
-    pub fn set_scanning(&self, progress: Option<f64>) {
-        self.sidebar.set_scanning(progress);
+    /// The library scan: how far along, or `None` when it's done.
+    pub fn set_scanning(&self, ctx: &Ctx, progress: Option<f64>) {
+        self.progress.set(
+            "scan",
+            progress.map(|f| (format!("Scanning {}…", ctx.music_root_label()), Some(f))),
+        );
     }
 
-    /// The library changed: rebuild the page on screen (keeping its scroll
-    /// position) and the others only when they're next opened.
+    /// Download status: ("Downloading 3 of 12 · Title", fraction).
+    pub fn set_download(&self, status: Option<(String, f64)>) {
+        self.progress
+            .set("download", status.map(|(t, f)| (t, Some(f))));
+    }
+
+    /// A library tool's progress: ("Organizing 12 of 80", fraction).
+    pub fn set_task(&self, status: Option<(String, f64)>) {
+        self.progress.set("task", status.map(|(t, f)| (t, Some(f))));
+    }
+
+    /// Work whose end isn't known ("Adding 12 songs to your library…"),
+    /// with a pulsing bar.
+    pub fn set_busy(&self, status: Option<String>) {
+        self.progress.set("busy", status.map(|t| (t, None)));
+    }
+
+    /// The library changed: rebuild the section on screen (keeping its
+    /// scroll position) and the others only when they're next opened.
     pub fn refresh_library(&self, ctx: &Rc<Ctx>) {
-        self.dirty
-            .borrow_mut()
-            .extend(["home", "albums", "artists", "songs", "favs"]);
+        self.dirty.borrow_mut().extend(SECTIONS);
         self.refresh_visible(ctx);
         crate::debug::timed("refresh: sidebar", || self.sidebar.refresh(ctx));
         self.np.refresh_queue(ctx);
         self.nav.update_header(ctx);
     }
 
-    /// Home shows playlists among its quick picks: rebuild it now if it's
-    /// on screen, else when it's next opened.
-    pub fn refresh_home_later(&self, ctx: &Rc<Ctx>) {
-        self.dirty.borrow_mut().insert("home");
-        self.refresh_visible(ctx);
-    }
-
     fn refresh_visible(&self, ctx: &Rc<Ctx>) {
-        let page: Option<&'static str> =
-            self.nav
-                .visible_root()
-                .and_then(|name| match name.as_str() {
-                    "home" => Some("home"),
-                    "albums" => Some("albums"),
-                    "artists" => Some("artists"),
-                    "songs" => Some("songs"),
-                    "favs" => Some("favs"),
-                    _ => None,
-                });
+        let page = self.nav.visible_root();
         self.note_shown(ctx, page);
         let Some(page) = page else { return };
         if !self.dirty.borrow_mut().remove(page) {
             return;
         }
         let (scroller, refresh): (Option<gtk::ScrolledWindow>, Box<dyn Fn()>) = match page {
-            "home" => (
-                Some(self.home.root.clone()),
-                Box::new(|| self.home.refresh(ctx)),
+            "mixes" => (
+                Some(self.mixes.root.clone()),
+                Box::new(|| self.mixes.refresh(ctx)),
             ),
             "albums" => (
                 Some(self.albums.root.clone()),
@@ -248,7 +262,7 @@ impl Ui {
                 Some(self.artists.root.clone()),
                 Box::new(|| self.artists.refresh(ctx)),
             ),
-            "songs" => (self.songs.scroller(), Box::new(|| self.songs.refresh(ctx))),
+            "all" => (self.songs.scroller(), Box::new(|| self.songs.refresh(ctx))),
             _ => (self.favs.scroller(), Box::new(|| self.favs.refresh(ctx))),
         };
         let saved = self.saved_scroll.borrow_mut().remove(page);
@@ -257,9 +271,9 @@ impl Ui {
         });
     }
 
-    /// A heavy section (Albums, Artists, Songs, Favourites) left on screen
-    /// for two minutes frees its cards and covers (~100 MB with a big
-    /// library); coming back rebuilds it, scrolled where it was.
+    /// A section left out of sight for two minutes frees its cards and
+    /// covers (~100 MB with a big library); coming back rebuilds it,
+    /// scrolled where it was.
     fn note_shown(&self, ctx: &Rc<Ctx>, now: Option<&'static str>) {
         let before = self.shown_root.replace(now);
         if before == now {
@@ -270,7 +284,7 @@ impl Ui {
         {
             t.remove();
         }
-        if let Some(page) = before.filter(|p| *p != "home") {
+        if let Some(page) = before {
             let c = ctx.clone();
             let id = glib::timeout_add_seconds_local_once(120, move || c.ui().unload_page(page));
             if let Some(old) = self.unload_timers.borrow_mut().insert(page, id) {
@@ -285,9 +299,10 @@ impl Ui {
             return;
         }
         let scroller = match page {
+            "mixes" => Some(self.mixes.root.clone()),
             "albums" => Some(self.albums.root.clone()),
             "artists" => Some(self.artists.root.clone()),
-            "songs" => self.songs.scroller(),
+            "all" => self.songs.scroller(),
             _ => self.favs.scroller(),
         };
         if let Some(sw) = scroller {
@@ -296,9 +311,10 @@ impl Ui {
                 .insert(page, sw.vadjustment().value());
         }
         match page {
+            "mixes" => self.mixes.unload(),
             "albums" => self.albums.unload(),
             "artists" => self.artists.unload(),
-            "songs" => self.songs.unload(),
+            "all" => self.songs.unload(),
             _ => self.favs.unload(),
         }
         self.dirty.borrow_mut().insert(page);
@@ -308,7 +324,7 @@ impl Ui {
 
     pub fn on_favs_changed(&self, ctx: &Rc<Ctx>) {
         self.sidebar.refresh(ctx);
-        let showing = self.nav.visible_root().is_some_and(|n| n == "favs");
+        let showing = self.nav.visible_root() == Some("favs");
         // Rebuilding under the pointer would yank rows away; do it once you leave.
         if !showing {
             self.favs.refresh(ctx);
@@ -345,6 +361,17 @@ impl Ui {
         }
     }
 
+    /// Ctrl+F: search covers the whole library, so it opens on the top page.
+    pub fn toggle_search(&self) {
+        if self.search_btn.is_active() {
+            self.search_btn.set_active(false);
+        } else {
+            self.close_np();
+            self.nav.clear_history();
+            self.search_btn.set_active(true);
+        }
+    }
+
     pub fn set_modes(&self, ctx: &Ctx) {
         self.bar.set_modes(ctx);
         self.np.set_modes(ctx);
@@ -361,7 +388,6 @@ impl Ui {
         self.np_rev.set_can_open(t.is_some());
         crate::debug::timed("track: bar", || self.bar.set_track(ctx, t));
         crate::debug::timed("track: now playing", || self.np.set_track(ctx, t));
-        self.home.set_track(t);
     }
 
     pub fn set_playing(&self, playing: bool) {
@@ -411,8 +437,8 @@ impl Ui {
         format!(
             "np={} pages={} title={:?}",
             self.np_open(),
-            self.nav.history.borrow().len(),
-            self.nav.title.title()
+            self.nav.pages.borrow().len(),
+            self.nav.view.visible_page().map(|p| p.title().to_string())
         )
     }
 
@@ -422,52 +448,60 @@ impl Ui {
 
     // ---- navigation ----
 
+    /// Show a section: "all", "mixes", "albums", "artists" or "favs".
     pub fn go_root(&self, ctx: &Rc<Ctx>, key: &str) {
+        let key = section(key);
         self.close_np();
         self.search_btn.set_active(false);
         self.nav.clear_history();
-        *self.nav.root.borrow_mut() = key.to_string();
+        self.nav.root.set(key);
         show_page(&self.nav.roots, key);
         self.sidebar.select_root(key);
+        ctx.prefs.set_string("section", key);
         self.nav.update_header(ctx);
+        self.show_content();
+    }
+
+    /// On narrow windows the sidebar is a page of its own: leave it.
+    fn show_content(&self) {
         if self.split.is_collapsed() {
-            self.split.set_show_sidebar(false);
+            self.split.set_show_content(true);
         }
     }
 
+    /// Push a page with its own header (title, subtitle and a back button).
     fn push(&self, ctx: &Ctx, widget: gtk::Widget, title: String, subtitle: String) -> String {
         self.close_np();
         self.search_btn.set_active(false);
         let n = self.nav.counter.get() + 1;
         self.nav.counter.set(n);
         let name = format!("d{n}");
+        let heading = adw::WindowTitle::new(&title, &subtitle);
+        let header = adw::HeaderBar::builder().title_widget(&heading).build();
+        let tv = adw::ToolbarView::builder()
+            .content(&with_aura(ctx, &widget))
+            .top_bar_style(adw::ToolbarStyle::Raised)
+            .build();
+        tv.add_top_bar(&header);
         let page = adw::NavigationPage::builder()
-            .child(&with_aura(ctx, &widget))
+            .child(&tv)
             .title(&title)
             .tag(&name)
             .build();
-        self.nav
-            .history
-            .borrow_mut()
-            .push((name.clone(), title, subtitle));
+        self.nav.pages.borrow_mut().push((name.clone(), heading));
         self.nav.view.push(&page);
-        self.nav.update_header(ctx);
         name
     }
 
     /// Update a pushed page's header once its content has loaded.
-    fn retitle(&self, ctx: &Ctx, name: &str, title: String, subtitle: String) {
-        if let Some(entry) = self
-            .nav
-            .history
-            .borrow_mut()
-            .iter_mut()
-            .find(|(n, _, _)| n == name)
-        {
-            entry.1 = title;
-            entry.2 = subtitle;
+    fn retitle(&self, name: &str, title: String, subtitle: String) {
+        if let Some((_, heading)) = self.nav.pages.borrow().iter().find(|(n, _)| n == name) {
+            heading.set_title(&title);
+            heading.set_subtitle(&subtitle);
         }
-        self.nav.update_header(ctx);
+        if let Some(page) = self.nav.view.find_page(name) {
+            page.set_title(&title);
+        }
     }
 
     pub fn show_online_album(&self, ctx: &Rc<Ctx>, browse_id: &str) {
@@ -481,7 +515,6 @@ impl Ui {
                 pages::fill_online_collection(&c, &content, coll, "Album · YouTube Music").await
             {
                 c.ui().retitle(
-                    &c,
                     &name,
                     t,
                     if sub.is_empty() {
@@ -500,8 +533,7 @@ impl Ui {
         let (c, id) = (ctx.clone(), browse_id.to_string());
         glib::spawn_future_local(async move {
             if let Some(n) = pages::fill_online_artist(&c, &content, &id).await {
-                c.ui()
-                    .retitle(&c, &name, n, "Artist · YouTube Music".into());
+                c.ui().retitle(&name, n, "Artist · YouTube Music".into());
             }
         });
     }
@@ -530,9 +562,7 @@ impl Ui {
         );
         if from_sidebar {
             self.sidebar.select_youtube(id);
-            if self.split.is_collapsed() {
-                self.split.set_show_sidebar(false);
-            }
+            self.show_content();
         }
         let (c, id) = (ctx.clone(), id.to_string());
         glib::spawn_future_local(async move {
@@ -547,13 +577,13 @@ impl Ui {
                 "Playlist · YouTube Music"
             };
             if let Some((t, _)) = pages::fill_online_collection(&c, &content, coll, kicker).await {
-                c.ui().retitle(&c, &name, t, "YouTube Music".into());
+                c.ui().retitle(&name, t, "YouTube Music".into());
             }
         });
     }
 
-    /// The header's back button; swipes, Alt+← and the mouse back button
-    /// are handled by the navigation view itself. History follows `popped`.
+    /// Back, as the header's back button, swipes, Alt+← and the mouse's
+    /// back button do (the navigation view handles those itself).
     pub fn back(&self) {
         self.nav.view.pop();
     }
@@ -580,13 +610,11 @@ impl Ui {
         }
         if from_sidebar {
             self.sidebar.select_playlist(id);
-            if self.split.is_collapsed() {
-                self.split.set_show_sidebar(false);
-            }
+            self.show_content();
         }
     }
 
-    pub fn playlist_renamed(&self, ctx: &Ctx, id: i64, name: &str) {
+    pub fn playlist_renamed(&self, id: i64, name: &str) {
         let tags: Vec<String> = self
             .playlist_tags
             .borrow()
@@ -595,18 +623,13 @@ impl Ui {
             .map(|(t, _)| t.clone())
             .collect();
         for tag in tags {
-            self.retitle(ctx, &tag, name.to_string(), "Playlist".into());
+            self.retitle(&tag, name.to_string(), "Playlist".into());
         }
     }
 
     /// A deleted playlist's page can't stay on screen.
     pub fn playlist_deleted(&self, id: i64) {
-        let top = self
-            .nav
-            .history
-            .borrow()
-            .last()
-            .map(|(tag, _, _)| tag.clone());
+        let top = self.nav.pages.borrow().last().map(|(tag, _)| tag.clone());
         if top.is_some_and(|t| self.playlist_tags.borrow().get(&t) == Some(&id)) {
             self.back();
         }
@@ -619,60 +642,51 @@ impl Ui {
         }
     }
 
-    /// From the sidebar: the mix replaces the current section.
-    pub fn show_mix_root(&self, ctx: &Rc<Ctx>, id: &str) {
-        self.nav.clear_history();
-        self.show_mix(ctx, id);
-        self.sidebar.select_mix(id);
-        if self.split.is_collapsed() {
-            self.split.set_show_sidebar(false);
-        }
-    }
-
-    /// Width, rail and hidden sections from the "Customize Sidebar" settings.
+    /// The sections and counts chosen in "Customize Sidebar".
     pub fn apply_sidebar_prefs(&self, ctx: &Rc<Ctx>) {
-        let width = self.sidebar.apply_prefs(ctx);
+        self.sidebar.apply_prefs(ctx);
         ctx.load_youtube_sidebar();
-        self.split.set_min_sidebar_width(width.px());
-        self.split.set_max_sidebar_width(width.px());
-        self.update_sidebar_buttons(ctx);
     }
 
-    fn update_sidebar_buttons(&self, ctx: &Ctx) {
-        let _ = ctx;
-        let hidden = self.split.is_collapsed() || !self.split.shows_sidebar();
-        self.nav.toggle.set_tooltip_text(Some(if hidden {
+    /// The sidebar is collapsed into a page on narrow windows, and when
+    /// you've hidden it (F9).
+    fn apply_collapse(&self, ctx: &Ctx) {
+        let narrow = self.layout.get().is_some_and(|l| l[1]);
+        let collapsed = narrow || ctx.prefs.bool("sidebar-hidden");
+        if self.split.is_collapsed() != collapsed {
+            self.split.set_collapsed(collapsed);
+        }
+        self.split.set_show_content(true);
+        self.update_sidebar_buttons();
+    }
+
+    fn update_sidebar_buttons(&self) {
+        let hidden = self.split.is_collapsed() && self.split.shows_content();
+        self.sidebar_toggle.set_tooltip_text(Some(if hidden {
             "Show Sidebar"
         } else {
             "Hide Sidebar"
         }));
     }
 
+    /// F9 and the header's sidebar button.
     pub fn toggle_sidebar(&self, ctx: &Ctx) {
-        let show = !self.split.shows_sidebar();
-        self.split.set_show_sidebar(show);
-        // Remember it on wide windows; narrow ones always start closed.
-        if !self.split.is_collapsed() {
-            ctx.prefs.set_bool("sidebar-hidden", !show);
+        let narrow = self.layout.get().is_some_and(|l| l[1]);
+        if narrow {
+            // The sidebar is the page before this one.
+            self.split.set_show_content(!self.split.shows_content());
+            self.update_sidebar_buttons();
+        } else {
+            ctx.prefs
+                .set_bool("sidebar-hidden", !ctx.prefs.bool("sidebar-hidden"));
+            self.apply_collapse(ctx);
         }
     }
 
-    pub fn show_pin(&self, ctx: &Rc<Ctx>, pin: &sidebar::Pin) {
-        self.nav.clear_history();
-        match pin.kind.as_str() {
-            "album" => self.show_album(ctx, &pin.key),
-            _ => self.show_artist(ctx, &pin.key),
-        }
-        self.sidebar.select_pin(pin);
-        if self.split.is_collapsed() {
-            self.split.set_show_sidebar(false);
-        }
-    }
-
-    /// Fit the window, Taara's way: below 550 the sidebar collapses, below
-    /// 400 the header and bar keep only the essentials. Raag's wide player
-    /// bar and Now Playing also need a compact layout below 880. `level`
-    /// counts how many of those apply (from the window's breakpoints).
+    /// Fit the window (RaagLayout's breakpoints): below 860 Raag's player
+    /// bar and Now Playing go compact, below 550 the sidebar collapses into
+    /// a page and the switch shows icons, below 400 the bar drops previous
+    /// and next. `level` counts how many apply.
     pub fn set_width_level(&self, ctx: &Ctx, level: u8) {
         let short = self.layout.get().is_some_and(|l| l[3]);
         self.update_layout(ctx, [level >= 1, level >= 2, level >= 3, short]);
@@ -706,21 +720,37 @@ impl Ui {
             self.set_compact(compact);
         }
         if before.map(|b| b[1]) != Some(narrow) {
-            self.split.set_collapsed(narrow);
-            // Narrow windows start with the sidebar closed; wide ones as you left it.
-            self.split
-                .set_show_sidebar(!narrow && !ctx.prefs.bool("sidebar-hidden"));
+            self.apply_collapse(ctx);
+            self.set_section_icons(narrow);
+            super::widgets::set_wide(!narrow);
+            if narrow {
+                self.window.add_css_class("small-window")
+            } else {
+                self.window.remove_css_class("small-window")
+            }
         }
         self.bar.set_tiny(tiny);
-        self.nav.tiny.set(tiny);
-        self.nav.update_header(ctx);
         self.np.set_short(short);
         self.np.cover.set_visible(!compact && !short);
     }
 
+    /// Narrow windows: the switch shows icons, with the names as tooltips.
+    fn set_section_icons(&self, icons: bool) {
+        for (name, text, icon_name) in SWITCH {
+            if let Some(t) = self.nav.sections.toggle_by_name(name) {
+                if icons {
+                    t.set_label(None);
+                    t.set_icon_name(Some(icon_name));
+                } else {
+                    t.set_icon_name(None);
+                    t.set_label(Some(text));
+                }
+            }
+        }
+    }
+
     pub fn set_compact(&self, narrow: bool) {
         self.bar.set_narrow(narrow);
-        self.home.set_narrow(narrow);
         if narrow {
             self.window.add_css_class("narrow")
         } else {
@@ -754,17 +784,36 @@ impl Ui {
                 .reorder_child_after(&self.np.left, None::<&gtk::Widget>);
         }
     }
+
+    /// Remember the window's size for next time.
+    pub fn save_window_state(&self, ctx: &Ctx) {
+        let maximized = self.window.is_maximized();
+        ctx.prefs.set_bool("window-maximized", maximized);
+        if !maximized {
+            let (w, h) = self.window.default_size();
+            ctx.prefs.set_int("window-width", w);
+            ctx.prefs.set_int("window-height", h);
+        }
+    }
+}
+
+/// An object from the window's Blueprint file.
+fn object<T: IsA<glib::Object>>(b: &gtk::Builder, id: &str) -> T {
+    b.object(id).unwrap_or_else(|| panic!("{id} in window.ui"))
 }
 
 pub fn build(ctx: &Rc<Ctx>) -> Ui {
     let window = adw::ApplicationWindow::builder()
         .application(&ctx.app)
         .title(APP_NAME)
-        .default_width(900)
-        .default_height(640)
+        .default_width(ctx.prefs.int("window-width").max(360))
+        .default_height(ctx.prefs.int("window-height").max(294))
         .width_request(360)
         .height_request(294)
         .build();
+    if ctx.prefs.bool("window-maximized") {
+        window.maximize();
+    }
     // Development builds get GNOME's striped header bar.
     if crate::config::DEVEL {
         window.add_css_class("devel");
@@ -776,8 +825,29 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         window.add_css_class("album-colours");
     }
 
-    // Pages
-    let home = Home::new();
+    let b = gtk::Builder::from_resource(&format!("{}/ui/window.ui", crate::config::RESOURCES));
+    let toasts: adw::ToastOverlay = object(&b, "toasts");
+    let np_rev: adw::BottomSheet = object(&b, "sheet");
+    let split: adw::NavigationSplitView = object(&b, "split");
+    let sidebar_view: adw::ToolbarView = object(&b, "sidebar_view");
+    let view: adw::NavigationView = object(&b, "nav");
+    let root_page: adw::NavigationPage = object(&b, "root_page");
+    let root_view: adw::ToolbarView = object(&b, "root_view");
+    let sidebar_toggle: gtk::Button = object(&b, "sidebar_toggle");
+    let title_stack: gtk::Stack = object(&b, "title_stack");
+    let sections: adw::ToggleGroup = object(&b, "sections");
+    let title: adw::WindowTitle = object(&b, "title");
+    let menu_button: gtk::MenuButton = object(&b, "menu_button");
+    let search_btn: gtk::ToggleButton = object(&b, "search_button");
+    let search_bar: gtk::SearchBar = object(&b, "search_bar");
+    let search_entry: gtk::SearchEntry = object(&b, "search_entry");
+    let scope: adw::ToggleGroup = object(&b, "scope");
+    let banner: adw::Banner = object(&b, "banner");
+    let progress = Progress::new(object(&b, "progress"));
+    menu_button.set_menu_model(Some(&sidebar::main_menu()));
+
+    // The sections, in the top page.
+    let mixes = GridPage::new(ctx, GridKind::Mixes);
     let albums = GridPage::new(ctx, GridKind::Albums);
     let artists = GridPage::new(ctx, GridKind::Artists);
     let songs = ListPage::songs(ctx);
@@ -789,149 +859,43 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         .hhomogeneous(false)
         .vhomogeneous(false)
         .build();
-    roots.add_named(&home.root, Some("home"));
+    roots.add_named(&songs.root, Some("all"));
+    roots.add_named(&mixes.root, Some("mixes"));
     roots.add_named(&albums.root, Some("albums"));
     roots.add_named(&artists.root, Some("artists"));
-    roots.add_named(&songs.root, Some("songs"));
     roots.add_named(&favs.root, Some("favs"));
     hide_offscreen_pages(&roots);
-    let root_page = adw::NavigationPage::builder()
-        .child(&with_aura(ctx, &roots))
-        .title("Library")
-        .tag("root")
-        .build();
-    let view = adw::NavigationView::new();
-    view.add(&root_page);
+    // Search results take the sections' place while you search.
     let outer = gtk::Stack::builder()
         .vexpand(true)
         .hhomogeneous(false)
         .vhomogeneous(false)
         .css_classes(["cad-main"])
         .build();
-    outer.add_named(&view, Some("browse"));
+    outer.add_named(&with_aura(ctx, &roots), Some("browse"));
     hide_offscreen_pages(&outer);
+    root_view.set_content(Some(&outer));
 
-    // Main header
-    let title = adw::WindowTitle::new("Home", "Made from your downloads");
-    let header = adw::HeaderBar::builder().title_widget(&title).build();
-    let back = icon_button("back", 16, "Back", &["flat", "fb"]);
-    back.set_visible(false);
-    // Taara's places: sidebar toggle (or Back) at the start; from the right
-    // edge the primary menu, Search, then the page's own action.
-    let toggle = gtk::Button::builder()
-        .child(&icon("sidebar", 16))
-        .tooltip_text("Hide Sidebar")
-        .action_name("app.toggle-sidebar")
-        .css_classes(["flat", "fb"])
-        .build();
-    header.pack_start(&toggle);
-    header.pack_start(&back);
-    let menu = gtk::MenuButton::builder()
-        .child(&icon("menu", 16))
-        .menu_model(&sidebar::main_menu())
-        .tooltip_text("Main Menu")
-        .primary(true)
-        .css_classes(["flat", "fb"])
-        .build();
-    let search_btn = gtk::ToggleButton::builder()
-        .child(&icon("search", 16))
-        .tooltip_text("Search")
-        .css_classes(["flat", "fb"])
-        .build();
-    let customize = gtk::MenuButton::builder()
-        .child(&icon("customize", 16))
-        .tooltip_text("Customize Home")
-        .css_classes(["flat", "fb"])
-        .build();
-    customize.set_popover(Some(&customize_popover(ctx)));
-    header.pack_end(&menu);
-    header.pack_end(&search_btn);
-    header.pack_end(&customize);
-
-    let search_entry = gtk::SearchEntry::builder()
-        .placeholder_text("Search songs, albums and artists")
-        .hexpand(true)
-        .build();
-    // Search your files, or all of YouTube Music.
-    let scope = adw::ToggleGroup::builder()
-        .homogeneous(true)
-        .valign(gtk::Align::Center)
-        .visible(false)
-        .css_classes(["capsule", "small"])
-        .build();
-    scope.add(
-        adw::Toggle::builder()
-            .name("library")
-            .label("Your Library")
-            .build(),
-    );
-    scope.add(
-        adw::Toggle::builder()
-            .name("youtube")
-            .label("YouTube Music")
-            .build(),
-    );
     scope.set_active_name(Some(if ctx.prefs.string("search-scope") == "youtube" {
         "youtube"
     } else {
         "library"
     }));
-    let search_row = gtk::Box::builder().spacing(10).build();
-    search_row.append(&search_entry);
-    search_row.append(&scope);
-    let search_bar = gtk::SearchBar::builder()
-        .child(
-            &adw::Clamp::builder()
-                .maximum_size(640)
-                .child(&search_row)
-                .build(),
-        )
-        .build();
     search_bar.connect_entry(&search_entry);
     search_bar.set_key_capture_widget(Some(&window));
-    search_btn
-        .bind_property("active", &search_bar, "search-mode-enabled")
-        .bidirectional()
-        .build();
-
-    let content = adw::ToolbarView::builder()
-        .content(&outer)
-        .top_bar_style(adw::ToolbarStyle::Raised)
-        .build();
-    content.add_top_bar(&header);
-    content.add_top_bar(&search_bar);
-    let banner = adw::Banner::builder().button_label("Preferences").build();
-    banner.set_action_name(Some("app.preferences"));
-    content.add_top_bar(&banner);
 
     let sidebar = Sidebar::new(ctx);
-    let split = adw::OverlaySplitView::builder()
-        .sidebar(&sidebar.root)
-        .content(&content)
-        .min_sidebar_width(260.0)
-        .max_sidebar_width(260.0)
-        .build();
-    let toasts = adw::ToastOverlay::new();
-    toasts.set_child(Some(&split));
-    toasts.set_vexpand(true);
+    sidebar_view.set_content(Some(&sidebar.root));
 
+    // The player bar in the bottom sheet's bar slot: click it (or swipe it
+    // up) to open the full player.
     let bar = PlayerBar::new(ctx);
-    let shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    shell.append(&toasts);
-
-    // Now Playing is a bottom sheet with the player bar in its bar slot:
-    // click the bar (or swipe it up) to open the full player.
     let np = NowPlaying::new(ctx);
-    let np_rev = adw::BottomSheet::builder()
-        .content(&shell)
-        .sheet(&super::widgets::Tall::new(&np.root))
-        .bottom_bar(&bar.root)
-        .show_drag_handle(false)
-        .full_width(true)
-        .build();
+    np_rev.set_bottom_bar(Some(&bar.root));
+    np_rev.set_sheet(Some(&super::widgets::Tall::new(&np.root)));
     // The bar is drawn over the bottom of the content; keep the content
     // above it so a page's last song isn't hidden underneath.
-    let under = shell.clone();
+    let under = split.clone();
     np_rev
         .connect_bottom_bar_height_notify(move |s| under.set_margin_bottom(s.bottom_bar_height()));
     // Closed, it's hidden for real so it costs nothing (see `show`).
@@ -964,7 +928,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         .css_classes(["cad-root"])
         .overflow(gtk::Overflow::Hidden)
         .build();
-    overlay.set_child(Some(&np_rev));
+    overlay.set_child(Some(&toasts));
     let c = ctx.clone();
     let watch = super::widgets::SizeWatch::new(&overlay, move |_, h| {
         if let Some(ui) = c.ui.get() {
@@ -972,9 +936,8 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         }
     });
     window.set_content(Some(&watch));
-    // Widths go through breakpoints, so the window can shrink below the
-    // wide layout's size. Only one applies at a time: the narrowest match.
-    for (level, width) in [(1u8, 880), (2, 550), (3, 400)] {
+    // RaagLayout's breakpoints. Only one applies at a time: the narrowest.
+    for (level, width) in [(1u8, 860), (2, 550), (3, 400)] {
         let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
             width as f64,
@@ -1016,20 +979,20 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         ],
     );
 
+    let start = section(&ctx.prefs.string("section"));
     let nav = Rc::new(Nav {
         outer: outer.clone(),
         view: view.clone(),
         root_page,
         roots: roots.clone(),
+        title_stack,
         title,
-        back: back.clone(),
-        toggle: toggle.clone(),
-        tiny: Cell::new(false),
-        customize: customize.clone(),
-        root: RefCell::new("home".into()),
-        history: RefCell::default(),
+        sections: sections.clone(),
+        root: Cell::new(start),
+        pages: RefCell::default(),
         counter: Cell::new(0),
         searching: Cell::new(false),
+        syncing: Cell::new(false),
     });
 
     let ui = Ui {
@@ -1038,7 +1001,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         scope: scope.clone(),
         toasts,
         sidebar,
-        home,
+        mixes,
         albums,
         artists,
         songs,
@@ -1050,6 +1013,8 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         search_btn: search_btn.clone(),
         banner,
         split: split.clone(),
+        sidebar_toggle,
+        progress,
         layout: Cell::new(None),
         search_again: RefCell::default(),
         dirty: RefCell::default(),
@@ -1059,20 +1024,30 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         saved_scroll: RefCell::default(),
     };
     ui.update_layout(ctx, [false; 4]);
-    ui.sidebar.select_root("home");
+    show_page(&roots, start);
+    ui.sidebar.select_root(start);
+    ui.nav.update_header(ctx);
     ui.apply_sidebar_prefs(ctx);
-    if ctx.prefs.bool("sidebar-hidden") {
-        ui.split.set_show_sidebar(false);
-    }
-    // The header shows the way back to a hidden sidebar (and its menu).
-    for prop in ["collapsed", "show-sidebar"] {
+    ui.apply_collapse(ctx);
+    for prop in ["collapsed", "show-content"] {
         let c = ctx.clone();
         split.connect_notify_local(Some(prop), move |_, _| {
             if let Some(ui) = c.ui.get() {
-                ui.update_sidebar_buttons(&c);
+                ui.update_sidebar_buttons();
             }
         });
     }
+
+    // Choosing on the switch shows that section.
+    let (c, n) = (ctx.clone(), nav.clone());
+    sections.connect_active_name_notify(move |g| {
+        if n.syncing.get() {
+            return;
+        }
+        if let Some(name) = g.active_name() {
+            c.ui().go_root(&c, &name);
+        }
+    });
 
     // A page that becomes visible catches up on library changes.
     for s in [&roots, &outer] {
@@ -1087,17 +1062,16 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     let (c, n) = (ctx.clone(), nav.clone());
     view.connect_popped(move |_, page| {
         if let Some(tag) = page.tag() {
-            n.history.borrow_mut().retain(|(name, _, _)| *name != tag);
+            n.pages.borrow_mut().retain(|(name, _)| *name != tag);
         }
         n.update_header(&c);
         if let Some(ui) = c.ui.get() {
             ui.refresh_visible(&c);
         }
     });
-    let c = ctx.clone();
-    back.connect_clicked(move |_| c.ui().back());
 
-    // Search shows its own page; clearing it returns where you were.
+    // Search shows its own page on the top page; clearing it returns to
+    // the section you were on.
     let generation = Rc::new(Cell::new(0u32));
     let run_search: Rc<dyn Fn()> = {
         let (c, n, entry, scope, generation) = (
@@ -1124,9 +1098,8 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
                 n.outer.remove(&old);
             }
             n.searching.set(true);
-            n.back.set_visible(false);
-            n.customize.set_visible(false);
             n.title.set_title("Search");
+            n.update_header(&c);
             if scope.active_name().as_deref() == Some("youtube") {
                 let (sw, content) = pages::loading_page("Searching YouTube Music…");
                 n.outer.add_named(&with_aura(&c, &sw), Some("search"));
@@ -1173,7 +1146,10 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     });
 
     let c = ctx.clone();
-    window.connect_close_request(move |_| c.on_close_request());
+    window.connect_close_request(move |_| {
+        c.ui().save_window_state(&c);
+        c.on_close_request()
+    });
     // Escape closes Now Playing.
     let keys = gtk::EventControllerKey::new();
     let c = ctx.clone();
@@ -1186,7 +1162,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     });
     window.add_controller(keys);
 
-    install_actions(ctx, &search_btn);
+    install_actions(ctx);
     // Space plays and pauses, unless the focused widget (a text field, a
     // button) uses it first.
     let keys = gtk::EventControllerKey::new();
@@ -1280,66 +1256,6 @@ fn keep_scroll(
     });
 }
 
-fn customize_popover(ctx: &Rc<Ctx>) -> gtk::Popover {
-    let col = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .width_request(300)
-        .margin_top(8)
-        .margin_bottom(8)
-        .build();
-    let head = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(2)
-        .margin_start(14)
-        .margin_end(14)
-        .margin_bottom(8)
-        .build();
-    head.append(
-        &gtk::Label::builder()
-            .label("Show on Home")
-            .xalign(0.0)
-            .css_classes(["heading"])
-            .build(),
-    );
-    head.append(
-        &gtk::Label::builder()
-            .label("Pick what your Home page is made of")
-            .xalign(0.0)
-            .css_classes(["dim-label", "caption-12"])
-            .build(),
-    );
-    col.append(&head);
-    for (key, text) in HOME_SECTIONS {
-        let row = gtk::Box::builder()
-            .spacing(12)
-            .margin_start(14)
-            .margin_end(14)
-            .height_request(46)
-            .build();
-        row.append(
-            &gtk::Label::builder()
-                .label(text)
-                .xalign(0.0)
-                .hexpand(true)
-                .build(),
-        );
-        let sw = gtk::Switch::builder()
-            .active(ctx.home_section(key))
-            .valign(gtk::Align::Center)
-            .build();
-        sw.update_property(&[gtk::accessible::Property::Label(text)]);
-        let c = ctx.clone();
-        sw.connect_active_notify(move |s| {
-            c.set_pref_bool(&format!("home.{key}"), s.is_active());
-            c.ui().home.refresh(&c);
-        });
-        row.append(&sw);
-        col.append(&row);
-    }
-    gtk::Popover::builder().child(&col).build()
-}
-
-/// Ask for a name (new playlist, rename): Enter confirms, empty can't.
 fn name_dialog(
     ctx: &Rc<Ctx>,
     heading: &str,
@@ -1628,6 +1544,40 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
     });
     organize.add_suffix(&go);
     tools.add(&organize);
+    // Music sitting in ~/Downloads, moved into the library when asked.
+    let downloads = adw::ActionRow::builder()
+        .title("Music in Downloads")
+        .build();
+    let found = ctx
+        .downloads
+        .borrow()
+        .as_ref()
+        .map(|f| (f.files.len(), f.summary.clone()));
+    match found {
+        Some((n, summary)) if !ctx.importing.get() => {
+            downloads.set_subtitle(&glib::markup_escape_text(&format!(
+                "{} in ~/Downloads: {summary}",
+                plural(n, "song")
+            )));
+            let add = gtk::Button::builder()
+                .label("Add to Library")
+                .valign(gtk::Align::Center)
+                .build();
+            let (c, row) = (ctx.clone(), downloads.clone());
+            add.connect_clicked(move |b| {
+                b.set_sensitive(false);
+                row.set_subtitle(&glib::markup_escape_text(&format!(
+                    "Moving them into {}",
+                    c.music_root_label()
+                )));
+                c.import_downloads();
+            });
+            downloads.add_suffix(&add);
+        }
+        Some(_) => downloads.set_subtitle("Adding them to your library…"),
+        None => downloads.set_subtitle("No music waiting in ~/Downloads"),
+    }
+    tools.add(&downloads);
     page.add(&tools);
     page
 }
@@ -2039,36 +1989,9 @@ fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .title("Sidebar")
         .icon_name("sidebar-show-symbolic")
         .build();
-    let layout = adw::PreferencesGroup::builder().title("Layout").build();
-    let shown = adw::SwitchRow::builder()
-        .title("Show Sidebar")
-        .subtitle("Toggle anytime with F9")
-        .build();
-    ctx.ui()
-        .split
-        .bind_property("show-sidebar", &shown, "active")
-        .bidirectional()
-        .sync_create()
-        .build();
-    let c = ctx.clone();
-    shown.connect_active_notify(move |r| {
-        if !c.ui().split.is_collapsed() {
-            c.prefs.set_bool("sidebar-hidden", !r.is_active());
-        }
-    });
-    layout.add(&shown);
-    layout.add(&choice_row(
-        ctx,
-        "Width",
-        "Icons shrinks it to a slim rail",
-        sidebar::Width::CHOICE,
-        |c| c.ui().apply_sidebar_prefs(c),
-    ));
-    page.add(&layout);
-
     let parts = adw::PreferencesGroup::builder()
         .title("Show in Sidebar")
-        .description("Pin albums and artists with the pin button on their page. Right-click a pin to remove it.")
+        .description("Hide or show the sidebar itself with F9.")
         .build();
     for (key, title) in sidebar::PARTS {
         let row = adw::SwitchRow::builder()
@@ -2086,7 +2009,7 @@ fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     page
 }
 
-fn install_actions(ctx: &Rc<Ctx>, search_btn: &gtk::ToggleButton) {
+fn install_actions(ctx: &Rc<Ctx>) {
     let app = &ctx.app;
     let simple = |name: &str, f: Box<dyn Fn()>| {
         let a = gio::SimpleAction::new(name, None);
@@ -2107,8 +2030,8 @@ fn install_actions(ctx: &Rc<Ctx>, search_btn: &gtk::ToggleButton) {
     simple("raise", Box::new(move || c.raise()));
     let a = app.clone();
     simple("quit", Box::new(move || a.quit()));
-    let b = search_btn.clone();
-    simple("search", Box::new(move || b.set_active(!b.is_active())));
+    let c = ctx.clone();
+    simple("search", Box::new(move || c.ui().toggle_search()));
     let c = ctx.clone();
     simple(
         "toggle-now-playing",

@@ -375,7 +375,6 @@ impl Ctx {
                 format!("Downloading “{label}”")
             };
             self.ui()
-                .sidebar
                 .set_download(Some((text, i as f64 / total.max(1) as f64)));
             let result = match helper.download(id, &temp, self.lyrics_online()).await {
                 Ok(d) => file_download(&d, &self.download_dir()).map(|saved| (saved, d.lyrics)),

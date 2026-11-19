@@ -1,0 +1,182 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Raag's window content (design/raag/components/RaagLayout.md): toasts over
+// everything, the bottom sheet with the player bar and the full player, the
+// sidebar and the library pages. The code puts the sidebar's list, the
+// sections, the player bar and the full player into their slots.
+Adw.ToastOverlay toasts {
+  vexpand: true;
+
+  child: Adw.BottomSheet sheet {
+    full-width: true;
+    show-drag-handle: false;
+    can-open: false;
+    reveal-bottom-bar: false;
+
+    content: Adw.NavigationSplitView split {
+      min-sidebar-width: 180;
+      max-sidebar-width: 280;
+      show-content: true;
+
+      sidebar: Adw.NavigationPage {
+        title: _("Raag");
+        tag: "sidebar";
+
+        child: Adw.ToolbarView sidebar_view {
+          [top]
+          Adw.HeaderBar {
+            [end]
+            Gtk.Button new_playlist {
+              icon-name: "list-add-symbolic";
+              tooltip-text: _("New Playlist");
+              action-name: "app.playlist-new";
+              action-target: "int64 -1";
+            }
+          }
+        };
+      };
+
+      content: Adw.NavigationPage {
+        title: _("Music");
+        tag: "content";
+
+        child: Adw.NavigationView nav {
+          Adw.NavigationPage root_page {
+            title: _("Music");
+            tag: "root";
+
+            child: Adw.ToolbarView root_view {
+              top-bar-style: raised;
+
+              [top]
+              Adw.HeaderBar header {
+                // Raag shows and hides the sidebar itself (F9), also when
+                // it has collapsed into a page.
+                show-back-button: false;
+
+                [start]
+                Gtk.Button sidebar_toggle {
+                  icon-name: "sidebar-show-symbolic";
+                  tooltip-text: _("Hide Sidebar");
+                  action-name: "app.toggle-sidebar";
+                }
+
+                title-widget: Gtk.Stack title_stack {
+                  hhomogeneous: false;
+                  transition-type: crossfade;
+
+                  Gtk.StackPage {
+                    name: "sections";
+
+                    child: Adw.ToggleGroup sections {
+                      valign: center;
+
+                      styles [
+                        "round",
+                      ]
+
+                      Adw.Toggle {
+                        name: "all";
+                        label: _("All");
+                        tooltip: _("All Songs");
+                      }
+
+                      Adw.Toggle {
+                        name: "mixes";
+                        label: _("Mixes");
+                        tooltip: _("Mixes");
+                      }
+
+                      Adw.Toggle {
+                        name: "albums";
+                        label: _("Albums");
+                        tooltip: _("Albums");
+                      }
+
+                      Adw.Toggle {
+                        name: "artists";
+                        label: _("Artists");
+                        tooltip: _("Artists");
+                      }
+                    };
+                  }
+
+                  Gtk.StackPage {
+                    name: "title";
+
+                    child: Adw.WindowTitle title {};
+                  }
+                };
+
+                [end]
+                Gtk.MenuButton menu_button {
+                  icon-name: "open-menu-symbolic";
+                  tooltip-text: _("Main Menu");
+                  primary: true;
+                }
+
+                [end]
+                Gtk.ToggleButton search_button {
+                  icon-name: "system-search-symbolic";
+                  tooltip-text: _("Search");
+                }
+              }
+
+              [top]
+              Gtk.SearchBar search_bar {
+                search-mode-enabled: bind search_button.active bidirectional;
+
+                child: Adw.Clamp {
+                  maximum-size: 640;
+
+                  child: Gtk.Box {
+                    spacing: 10;
+
+                    Gtk.SearchEntry search_entry {
+                      placeholder-text: _("Search songs, albums and artists");
+                      hexpand: true;
+                    }
+
+                    // Your files, or all of YouTube Music (when it's on).
+                    Adw.ToggleGroup scope {
+                      valign: center;
+                      visible: false;
+
+                      styles [
+                        "round",
+                      ]
+
+                      Adw.Toggle {
+                        name: "library";
+                        label: _("Your Library");
+                      }
+
+                      Adw.Toggle {
+                        name: "youtube";
+                        label: _("YouTube Music");
+                      }
+                    }
+                  };
+                };
+              }
+
+              // Problems you need to act on (Banner).
+              [top]
+              Adw.Banner banner {
+                button-label: _("Preferences");
+                action-name: "app.preferences";
+              }
+
+              // Scanning, downloads and library tools (Progress).
+              [top]
+              Gtk.Box progress {
+                orientation: vertical;
+              }
+            };
+          }
+        };
+      };
+    };
+  };
+}

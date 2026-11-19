@@ -190,43 +190,43 @@
       <summary>Where search looks</summary>
     </key>
 
+    <!-- Window -->
+    <key name="section" type="s">
+      <choices>
+        <choice value="all"/>
+        <choice value="mixes"/>
+        <choice value="albums"/>
+        <choice value="artists"/>
+        <choice value="favs"/>
+      </choices>
+      <default>"all"</default>
+      <summary>Last section</summary>
+      <description>The section Raag opens on: all songs, mixes, albums, artists or favourites.</description>
+    </key>
+    <key name="window-width" type="i">
+      <default>900</default>
+      <summary>Window width</summary>
+    </key>
+    <key name="window-height" type="i">
+      <default>640</default>
+      <summary>Window height</summary>
+    </key>
+    <key name="window-maximized" type="b">
+      <default>false</default>
+      <summary>Window maximized</summary>
+    </key>
+
     <!-- Sidebar -->
     <key name="sidebar-hidden" type="b">
       <default>false</default>
       <summary>Sidebar hidden</summary>
     </key>
-    <key name="sidebar-width" type="s">
-      <choices>
-        <choice value="Icons"/>
-        <choice value="Regular"/>
-        <choice value="Wide"/>
-      </choices>
-      <default>"Regular"</default>
-      <summary>Sidebar width</summary>
-    </key>
-    <key name="sidebar-pins" type="a(sss)">
-      <default>[]</default>
-      <summary>Pinned albums and artists</summary>
-      <description>Each pin is (kind, key, title).</description>
-    </key>
     <key name="sidebar-albums" type="b"><default>true</default><summary>Show Albums in the sidebar</summary></key>
     <key name="sidebar-artists" type="b"><default>true</default><summary>Show Artists in the sidebar</summary></key>
     <key name="sidebar-songs" type="b"><default>true</default><summary>Show Songs in the sidebar</summary></key>
     <key name="sidebar-favs" type="b"><default>true</default><summary>Show Favourites in the sidebar</summary></key>
-    <key name="sidebar-pins-shown" type="b"><default>true</default><summary>Show pinned albums and artists in the sidebar</summary></key>
     <key name="sidebar-own" type="b"><default>true</default><summary>Show your playlists in the sidebar</summary></key>
-    <key name="sidebar-playlists" type="b"><default>true</default><summary>Show mixes made for you in the sidebar</summary></key>
     <key name="sidebar-youtube" type="b"><default>true</default><summary>Show YouTube Music playlists in the sidebar</summary></key>
     <key name="sidebar-counts" type="b"><default>true</default><summary>Show song counts in the sidebar</summary></key>
-
-    <!-- Home -->
-    <key name="home-downloads" type="b"><default>true</default><summary>Show new downloads on Home</summary></key>
-    <key name="home-quick" type="b"><default>true</default><summary>Show quick picks on Home</summary></key>
-    <key name="home-mixes" type="b"><default>true</default><summary>Show mixes made for you on Home</summary></key>
-    <key name="home-played" type="b"><default>true</default><summary>Show recently played on Home</summary></key>
-    <key name="home-artists" type="b"><default>true</default><summary>Show your top artists on Home</summary></key>
-    <key name="home-repeat" type="b"><default>true</default><summary>Show songs on repeat on Home</summary></key>
-    <key name="home-recent" type="b"><default>true</default><summary>Show recently added on Home</summary></key>
-    <key name="home-rediscover" type="b"><default>true</default><summary>Show Jump Back In on Home</summary></key>
   </schema>
 </schemalist>

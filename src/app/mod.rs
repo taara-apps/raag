@@ -77,18 +77,6 @@ impl ProgressStyle {
     }
 }
 
-/// Home sections the user can switch off ("Customize Home").
-pub const HOME_SECTIONS: [(&str, &str); 8] = [
-    ("downloads", "New downloads"),
-    ("quick", "Quick picks"),
-    ("mixes", "Made for you"),
-    ("played", "Recently played"),
-    ("artists", "Your top artists"),
-    ("repeat", "On repeat"),
-    ("recent", "Recently added"),
-    ("rediscover", "Jump back in"),
-];
-
 type NowFn = Box<dyn Fn(&gtk::Widget, Option<i64>, bool)>;
 type FavFn = Box<dyn Fn(&gtk::Widget, i64, bool)>;
 /// (widget, the song it shows or None for any, callback)
@@ -354,7 +342,7 @@ impl Ctx {
             }
         });
         crate::debug::timed("startup: online", || ctx.apply_online());
-        crate::debug::timed("startup: playlists", || ctx.playlists_changed_home(false));
+        crate::debug::timed("startup: playlists", || ctx.playlists_changed());
 
         crate::debug::timed("startup: downloads check", || ctx.check_downloads());
         crate::debug::timed("startup: library views", || ctx.refresh_library_views());
@@ -464,10 +452,6 @@ impl Ctx {
         if !shown {
             self.vibe.clear_spectrum();
         }
-    }
-
-    pub fn home_section(&self, key: &str) -> bool {
-        self.pref_bool(&format!("home.{key}"))
     }
 
     pub fn set_album_colours(&self, on: bool) {

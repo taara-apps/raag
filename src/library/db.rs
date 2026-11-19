@@ -246,6 +246,24 @@ impl Db {
             .max(0) as u64
     }
 
+    /// Shrink the file when more than half of it is empty pages (many rows
+    /// went away). Takes a moment on a big file; scans run off the main
+    /// thread.
+    pub fn compact_if_sparse(&self) {
+        let pragma = |name: &str| -> i64 {
+            self.conn
+                .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
+                .unwrap_or(0)
+        };
+        let (pages, free) = (pragma("page_count"), pragma("freelist_count"));
+        if pages > 1000
+            && free * 2 > pages
+            && let Err(e) = self.conn.execute_batch("VACUUM")
+        {
+            eprintln!("raag: couldn’t compact the library: {e}");
+        }
+    }
+
     pub fn delete_track(&self, id: i64) -> Result<()> {
         self.conn
             .execute("DELETE FROM tracks WHERE id = ?1", [id])?;

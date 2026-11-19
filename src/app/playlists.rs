@@ -30,12 +30,6 @@ impl Ctx {
     }
 
     pub(crate) fn playlists_changed(self: &Rc<Self>) {
-        self.playlists_changed_home(true);
-    }
-
-    /// `home`: also rebuild Home's quick picks (not at startup, where the
-    /// library refresh right after builds Home anyway).
-    pub(crate) fn playlists_changed_home(self: &Rc<Self>, home: bool) {
         let names: Vec<(i64, String)> = self
             .playlists
             .borrow()
@@ -44,9 +38,6 @@ impl Ctx {
             .collect();
         crate::ui::widgets::set_playlist_menu(names);
         self.ui().sidebar.refresh_playlists(self);
-        if home {
-            self.ui().refresh_home_later(self);
-        }
         let live: Vec<(gtk::Widget, usize)> = {
             let mut ws = self.playlist_watchers.borrow_mut();
             ws.retain(|(w, _)| w.upgrade().is_some());
@@ -192,7 +183,7 @@ impl Ctx {
         }
         self.db.rename_playlist(id, name);
         self.playlists_changed();
-        self.ui().playlist_renamed(self, id, name);
+        self.ui().playlist_renamed(id, name);
     }
 
     pub fn delete_playlist(self: &Rc<Self>, id: i64) {

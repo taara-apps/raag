@@ -20,7 +20,6 @@ pub struct NowPlaying {
     pub root: gtk::Overlay,
     pub tabs_widget: adw::ToggleGroup,
     pub controls: gtk::WindowControls,
-    pub toasts: adw::ToastOverlay,
     pub close: gtk::Button,
     pub body: gtk::Box,
     pub left: gtk::Box,
@@ -58,10 +57,8 @@ impl NowPlaying {
     pub fn new(ctx: &Rc<Ctx>) -> Rc<Self> {
         let root = gtk::Overlay::builder().css_classes(["np"]).build();
         root.set_child(Some(&Backdrop::new(ctx.vibe.clone(), Mode::Immersive)));
-        let toasts = adw::ToastOverlay::new();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        toasts.set_child(Some(&content));
-        root.add_overlay(&toasts);
+        root.add_overlay(&content);
 
         // Header: close · Lyrics / Up Next / Details · window close
         let close = icon_button("down", 16, "Close Now Playing", &["flat", "fb", "np-close"]);
@@ -275,7 +272,6 @@ impl NowPlaying {
             tabs_widget: tabs.clone(),
             controls: wcontrols,
             root,
-            toasts,
             close,
             body,
             left,

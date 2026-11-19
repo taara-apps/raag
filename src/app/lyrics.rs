@@ -110,7 +110,7 @@ impl Ctx {
             return;
         }
         let Some(job) = self.dl_queue.borrow_mut().pop_front() else {
-            self.ui().sidebar.set_download(None);
+            self.ui().set_download(None);
             return;
         };
         if self.ytm().is_none() {
@@ -122,7 +122,6 @@ impl Ctx {
             let label = job.label.clone();
             let ids = job.video_ids.clone();
             ctx.ui()
-                .sidebar
                 .set_download(Some((format!("Preparing “{label}”…"), 0.0)));
             let error = ctx.download_songs(&ids, &label).await;
             {

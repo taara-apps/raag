@@ -9,7 +9,6 @@ impl Ctx {
     pub fn set_output(self: &Rc<Self>, o: &crate::audio::Output) {
         self.prefs.set_string("audio-device", &o.node);
         self.player.set_output(Some(&o.node));
-        self.ui().sidebar.set_output(&o.name, o.kind.icon());
     }
 
     /// Which of `outputs` Raag plays through: the one picked, if it's
@@ -22,13 +21,9 @@ impl Ctx {
             .or_else(|| outputs.iter().position(|o| o.default))
     }
 
-    /// A fresh device list: keep "Playing on" in the sidebar right.
-    pub fn note_outputs(&self, outputs: &[crate::audio::Output]) {
+    /// A fresh device list arrived.
+    pub fn note_outputs(&self, _outputs: &[crate::audio::Output]) {
         self.last_output_check.set(now());
-        match self.current_output(outputs).and_then(|i| outputs.get(i)) {
-            Some(o) => self.ui().sidebar.set_output(&o.name, o.kind.icon()),
-            None => self.ui().sidebar.set_output("System default", "speaker"),
-        }
     }
 
     /// Look the outputs up in the background (startup, coming back to the

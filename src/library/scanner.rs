@@ -79,17 +79,42 @@ fn unix(t: SystemTime) -> i64 {
         .unwrap_or(0)
 }
 
+/// Whether a folder (by its real path) may be scanned: never the system's
+/// own (/proc, /sys, /dev, or /run apart from /run/media, where drives
+/// mount), which links can lead into from inside a music folder.
+fn allowed_dir(real: &Path) -> bool {
+    let system = ["/proc", "/sys", "/dev"]
+        .iter()
+        .any(|d| real.starts_with(d))
+        || (real.starts_with("/run") && !real.starts_with("/run/media"));
+    !system
+}
+
 fn collect_files(roots: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
     let mut out = Vec::new();
+    // Links are followed (a music folder can link to another drive), but
+    // each real folder is scanned once: links that loop back, or reach the
+    // same music another way, would otherwise add it again and again.
+    let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
     for root in roots {
         let walker = walkdir::WalkDir::new(root)
             .follow_links(true)
             .into_iter()
             .filter_entry(|e| {
                 let name = e.file_name().to_str().unwrap_or("");
-                e.depth() == 0
-                    || !(name.starts_with('.')
+                if e.depth() > 0
+                    && (name.starts_with('.')
                         || (e.file_type().is_dir() && SKIP_DIRS.contains(&name)))
+                {
+                    return false;
+                }
+                if !e.file_type().is_dir() {
+                    return true;
+                }
+                match e.path().canonicalize() {
+                    Ok(real) => allowed_dir(&real) && seen_dirs.insert(real),
+                    Err(_) => false,
+                }
             });
         for entry in walker.flatten() {
             let p = entry.path();
@@ -190,13 +215,15 @@ fn run(
     }
     flush(&mut batch, &mut summary)?;
 
-    // Forget files that vanished, but never wipe a root that is just unmounted.
+    // Forget files this scan didn't find: deleted ones, and ones it no
+    // longer reaches (a loop of links scanned before). Never those of a
+    // root that is just unmounted.
     let gone: Vec<i64> = known
         .iter()
         .filter(|(path, _)| !seen.contains(*path))
         .filter(|(path, _)| {
             let p = Path::new(path);
-            roots.iter().any(|r| p.starts_with(r) && r.exists()) && !p.exists()
+            roots.iter().any(|r| p.starts_with(r) && r.exists())
         })
         .map(|(_, (id, _, _))| *id)
         .collect();
@@ -208,6 +235,9 @@ fn run(
         db.commit()?;
         summary.removed = gone.len();
     }
+    // Mostly empty space (after many songs went away, maybe in an earlier
+    // version's scan): give it back.
+    db.compact_if_sparse();
     Ok(summary)
 }
 
@@ -335,4 +365,50 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
         h = h.wrapping_mul(0x100000001b3);
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A music folder with links that loop back into it and into /proc (as
+    /// a Flatpak build folder inside ~/Music has): each song is found once,
+    /// and the scan never wanders into the system's folders.
+    #[test]
+    fn links_never_add_a_song_twice() {
+        let base = std::env::temp_dir().join(format!("raag-scan-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let music = base.join("Music");
+        std::fs::create_dir_all(music.join("Artist/Album")).unwrap();
+        std::fs::write(music.join("Artist/Album/01 Song.mp3"), b"").unwrap();
+        // A link back to the music folder, one level down.
+        std::os::unix::fs::symlink(&music, music.join("Artist/again")).unwrap();
+        // Like build-dir/var/run: into the system's own folders.
+        std::fs::create_dir_all(music.join("App/build-dir/var")).unwrap();
+        std::os::unix::fs::symlink("/proc/self", music.join("App/build-dir/var/proc")).unwrap();
+        std::os::unix::fs::symlink("/run", music.join("App/build-dir/var/run")).unwrap();
+        // Another drive linked in is still scanned.
+        let other = base.join("Drive");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("Other.flac"), b"").unwrap();
+        std::os::unix::fs::symlink(&other, music.join("Drive")).unwrap();
+
+        let found = collect_files(std::slice::from_ref(&music));
+        std::fs::remove_dir_all(&base).unwrap();
+        let mut names: Vec<String> = found
+            .iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["01 Song.mp3", "Other.flac"]);
+    }
+
+    #[test]
+    fn system_folders_are_off_limits() {
+        assert!(!allowed_dir(Path::new("/proc/1/cwd")));
+        assert!(!allowed_dir(Path::new("/run/host/proc")));
+        assert!(!allowed_dir(Path::new("/sys/class")));
+        assert!(allowed_dir(Path::new("/run/media/nave/USB/Music")));
+        assert!(allowed_dir(Path::new("/home/nave/Music")));
+    }
 }

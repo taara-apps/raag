@@ -178,12 +178,12 @@ async fn scroll_test(ctx: &Rc<Ctx>) {
     if let Some(clock) = ui.window.frame_clock() {
         hook_probe(&clock);
     }
-    for page in ["home", "albums", "songs", "artists", "mix"] {
+    for page in ["all", "albums", "mixes", "artists", "mix"] {
         open_page(ctx, page);
         glib::timeout_future_seconds(2).await;
         restyle_bench(&ui.window, page).await;
     }
-    for page in ["home", "albums", "songs", "artists", "mix"] {
+    for page in ["all", "albums", "mixes", "artists", "mix"] {
         open_page(ctx, page);
         glib::timeout_future_seconds(3).await;
         PROBE.with(|p| {
@@ -194,21 +194,8 @@ async fn scroll_test(ctx: &Rc<Ctx>) {
             }))
         });
         TALLY.with(|m| m.borrow_mut().clear());
-        // How far Home actually moves (the swipe lands on a shelf).
-        let reach = Rc::new(std::cell::Cell::new(0.0f64));
-        let adj = ui.home.root.vadjustment();
-        let r = reach.clone();
-        let watch = adj.connect_value_changed(move |a| r.set(r.get().max(a.value())));
         eprintln!("scroll: ready {page}");
         glib::timeout_future(std::time::Duration::from_millis(4500)).await;
-        adj.disconnect(watch);
-        if page == "home" {
-            eprintln!(
-                "scroll: home     reached {:.0} of {:.0} px",
-                reach.get(),
-                adj.upper() - adj.page_size()
-            );
-        }
         let frames = PROBE
             .with(|p| p.take())
             .map(|p| p.frames)
@@ -574,7 +561,7 @@ async fn probe_now_playing(ctx: &Rc<Ctx>) {
     glib::timeout_future_seconds(2).await;
     probe(ctx, "idle library", 1000).await;
     // Which part of the window costs frame time?
-    for root in ["home", "albums", "songs", "favs"] {
+    for root in ["all", "albums", "mixes", "favs"] {
         ui.go_root(ctx, root);
         glib::timeout_future_seconds(1).await;
         probe(ctx, &format!("page {root} (playing)"), 1200).await;
@@ -588,7 +575,7 @@ async fn probe_now_playing(ctx: &Rc<Ctx>) {
     glib::timeout_future_seconds(1).await;
     probe(ctx, "page favs, no sidebar (playing)", 1200).await;
     ui.toggle_sidebar(ctx);
-    ui.go_root(ctx, "home");
+    ui.go_root(ctx, "all");
     for tab in ["lyrics", "queue", "details"] {
         ui.open_np(Some(tab));
         probe(ctx, &format!("open ({tab})"), 900).await;
@@ -759,18 +746,18 @@ async fn run_bench(ctx: &Rc<Ctx>) {
         .map(|t| t.id)
         .collect();
     ctx.play_ids(ids, 0, "Bench");
-    ui.go_root(ctx, "home");
+    ui.go_root(ctx, "all");
     wait(2).await;
-    measure("playing, Home", 10).await;
+    measure("playing, All", 10).await;
     ctx.player.pause();
     wait(1).await;
-    measure("paused, Home", 8).await;
+    measure("paused, All", 8).await;
     ctx.player.play();
     ui.open_np(Some("lyrics"));
     wait(2).await;
     measure("playing, Now Playing", 10).await;
     ui.close_np();
-    for root in ["albums", "artists", "songs", "favs", "home"] {
+    for root in ["albums", "artists", "all", "favs", "mixes"] {
         ui.go_root(ctx, root);
         wait(2).await;
     }
@@ -820,35 +807,38 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         let wait = |s: u32| glib::timeout_future_seconds(s);
         ctx.ui().window.set_default_size(900, 640);
         wait(6).await;
-        shot(&ctx, &format!("{dir}/01-home.png"));
+        shot(&ctx, &format!("{dir}/01-start.png")).await;
         ctx.player.set_volume(0.0);
         ctx.shuffle_all();
         ctx.player.set_volume(0.0);
         wait(4).await;
-        shot(&ctx, &format!("{dir}/02-home-playing.png"));
-        ctx.ui().go_root(&ctx, "songs");
+        shot(&ctx, &format!("{dir}/02-playing.png")).await;
+        ctx.ui().go_root(&ctx, "all");
         wait(2).await;
-        shot(&ctx, &format!("{dir}/03-songs.png"));
+        shot(&ctx, &format!("{dir}/03-songs.png")).await;
         ctx.ui().go_root(&ctx, "albums");
         wait(2).await;
-        shot(&ctx, &format!("{dir}/04-albums.png"));
+        shot(&ctx, &format!("{dir}/04-albums.png")).await;
+        ctx.ui().go_root(&ctx, "mixes");
+        wait(2).await;
+        shot(&ctx, &format!("{dir}/04-mixes.png")).await;
         let artist = ctx.lib.borrow().artists.first().map(|a| a.name.clone());
         if let Some(a) = artist {
             ctx.ui().show_artist(&ctx, &a);
         }
         wait(2).await;
-        shot(&ctx, &format!("{dir}/05-artist.png"));
+        shot(&ctx, &format!("{dir}/05-artist.png")).await;
         let mix = ctx.mixes.borrow().first().map(|m| m.id.clone());
         if let Some(m) = mix {
-            ctx.ui().show_mix_root(&ctx, &m);
+            ctx.ui().show_mix(&ctx, &m);
         }
         wait(2).await;
-        shot(&ctx, &format!("{dir}/06-mix.png"));
+        shot(&ctx, &format!("{dir}/06-mix.png")).await;
         // YouTube Music: search, stream the first song (silent sink).
         if let Some(ytm) = ctx.ytm() {
             ctx.ui().debug_search("karan aujla wavy", true);
             wait(14).await;
-            shot(&ctx, &format!("{dir}/06b-yt-search.png"));
+            shot(&ctx, &format!("{dir}/06b-yt-search.png")).await;
             if let Ok(res) = ytm.search("karan aujla wavy").await {
                 let ids = ctx
                     .online_tracks(&res.songs[..3.min(res.songs.len())])
@@ -865,36 +855,90 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         }
         ctx.ui().open_np(Some("lyrics"));
         wait(3).await;
-        shot(&ctx, &format!("{dir}/07-np-lyrics.png"));
+        shot(&ctx, &format!("{dir}/07-np-lyrics.png")).await;
         ctx.ui().np.set_tab("queue");
         wait(2).await;
-        shot(&ctx, &format!("{dir}/08-np-queue.png"));
+        shot(&ctx, &format!("{dir}/08-np-queue.png")).await;
         ctx.ui().np.set_tab("details");
         let style_before = ctx.progress_style();
         ctx.set_progress_style(crate::app::ProgressStyle::Comet);
         wait(2).await;
-        shot(&ctx, &format!("{dir}/09-np-details-comet.png"));
+        shot(&ctx, &format!("{dir}/09-np-details-comet.png")).await;
         ctx.set_progress_style(crate::app::ProgressStyle::Live);
         ctx.ui().close_np();
         ctx.ui().go_root(&ctx, "artists");
         wait(2).await;
-        shot(&ctx, &format!("{dir}/10-artists-live.png"));
+        shot(&ctx, &format!("{dir}/10-artists-live.png")).await;
+        // F9 hides the sidebar on a wide window, and brings it back.
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/15-f9-hidden.png")).await;
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
+        wait(1).await;
+        // Ctrl+F on an album page: search opens on the top page.
+        let album = ctx.lib.borrow().albums.get(3).map(|a| a.key.clone());
+        if let Some(a) = album {
+            ctx.ui().show_album(&ctx, &a);
+            wait(1).await;
+        }
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "search", None);
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/17-search-from-page.png")).await;
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "search", None);
+        wait(1).await;
         ctx.set_progress_style(style_before);
         ctx.ui().window.set_default_size(420, 820);
-        ctx.ui().go_root(&ctx, "home");
+        ctx.ui().go_root(&ctx, "all");
         wait(3).await;
-        shot(&ctx, &format!("{dir}/11-narrow.png"));
+        shot(&ctx, &format!("{dir}/11-narrow.png")).await;
+        // Narrow: the sidebar is a page of its own; its button opens it.
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/16-narrow-sidebar.png")).await;
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
+        wait(1).await;
         ctx.ui().open_np(Some("lyrics"));
         wait(3).await;
-        shot(&ctx, &format!("{dir}/12-narrow-np.png"));
+        shot(&ctx, &format!("{dir}/12-narrow-np.png")).await;
         // The smallest size Taara apps support.
         ctx.ui().close_np();
         ctx.ui().window.set_default_size(360, 294);
         wait(3).await;
-        shot(&ctx, &format!("{dir}/13-smallest.png"));
+        shot(&ctx, &format!("{dir}/13-smallest.png")).await;
+        // Every page must fit GNOME's smallest window (360 px wide).
+        {
+            let min = |c: &Rc<Ctx>| c.ui().split.measure(gtk::Orientation::Horizontal, -1).0;
+            for page in ["all", "mixes", "albums", "artists", "favs"] {
+                ctx.ui().go_root(&ctx, page);
+                wait(1).await;
+                eprintln!("width: {page} needs {} px", min(&ctx));
+            }
+            let album = ctx.lib.borrow().albums.first().map(|a| a.key.clone());
+            if let Some(a) = album {
+                ctx.ui().show_album(&ctx, &a);
+                wait(1).await;
+                eprintln!("width: album page needs {} px", min(&ctx));
+            }
+            let artist = ctx.lib.borrow().artists.first().map(|a| a.name.clone());
+            if let Some(a) = artist {
+                ctx.ui().show_artist(&ctx, &a);
+                wait(1).await;
+                eprintln!("width: artist page needs {} px", min(&ctx));
+            }
+            let mix = ctx.mixes.borrow().first().map(|m| m.id.clone());
+            if let Some(m) = mix {
+                ctx.ui().show_mix(&ctx, &m);
+                wait(1).await;
+                eprintln!("width: mix page needs {} px", min(&ctx));
+            }
+            ctx.ui().go_root(&ctx, "all");
+            wait(1).await;
+            let tall = ctx.ui().split.measure(gtk::Orientation::Vertical, 360).0;
+            eprintln!("height: the library needs {tall} px (window 294)");
+        }
         ctx.ui().open_np(Some("lyrics"));
         wait(3).await;
-        shot(&ctx, &format!("{dir}/14-smallest-np.png"));
+        shot(&ctx, &format!("{dir}/14-smallest-np.png")).await;
         // An artist page scrolled to the end: the last song must sit above
         // the player bar, not under it.
         let artist = ctx.lib.borrow().artists.first().map(|a| a.name.clone());
@@ -917,7 +961,7 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
                 }
             }
             wait(2).await;
-            shot(&ctx, &format!("{dir}/21-artist-end.png"));
+            shot(&ctx, &format!("{dir}/21-artist-end.png")).await;
             wait(2).await;
         }
         // Fuzzy search: misspelt, squashed and half-typed queries.
@@ -1020,7 +1064,7 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         }
         ctx.ui().debug_search("saade taan do", false);
         wait(2).await;
-        shot(&ctx, &format!("{dir}/25-lyrics-search.png"));
+        shot(&ctx, &format!("{dir}/25-lyrics-search.png")).await;
         wait(1).await;
         // Now Playing lyrics with Script set to Both, then Latin, on a song
         // whose lyrics are in Gurmukhi or Devanagari.
@@ -1048,7 +1092,7 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
             ctx.ui().np.lyrics.restyle(&ctx);
             ctx.ui().open_np(Some("lyrics"));
             wait(3).await;
-            shot(&ctx, &format!("{dir}/{file}.png"));
+            shot(&ctx, &format!("{dir}/{file}.png")).await;
             wait(2).await;
         }
         ctx.set_choice(crate::ui::lyrics::SCRIPT.0, "Original");
@@ -1057,7 +1101,7 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         wait(1).await;
         ctx.ui().debug_search("billie eilsh", false);
         wait(2).await;
-        shot(&ctx, &format!("{dir}/24-fuzzy-search.png"));
+        shot(&ctx, &format!("{dir}/24-fuzzy-search.png")).await;
         wait(2).await;
         ctx.ui().debug_search("", false);
         wait(1).await;
@@ -1073,7 +1117,7 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
             let d = crate::ui::window::preferences(&ctx, page);
             adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
             wait(2).await;
-            shot(&ctx, &format!("{dir}/{file}.png"));
+            shot(&ctx, &format!("{dir}/{file}.png")).await;
             wait(2).await;
             adw::prelude::AdwDialogExt::close(&d);
             wait(1).await;
@@ -1081,12 +1125,12 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         // The About window, with the app's icon.
         gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "about", None);
         wait(2).await;
-        shot(&ctx, &format!("{dir}/22-about.png"));
+        shot(&ctx, &format!("{dir}/22-about.png")).await;
         wait(2).await;
         // The shortcuts list (data/ui/shortcuts-dialog.blp).
         gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "shortcuts", None);
         wait(2).await;
-        shot(&ctx, &format!("{dir}/23-shortcuts.png"));
+        shot(&ctx, &format!("{dir}/23-shortcuts.png")).await;
         wait(1).await;
         let mut stack = vec![ctx.ui().window.clone().upcast::<gtk::Widget>()];
         while let Some(w) = stack.pop() {
@@ -1110,10 +1154,10 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         if let Some(id) = first {
             ctx.ui().show_playlist(&ctx, id, false);
             wait(3).await;
-            shot(&ctx, &format!("{dir}/15-playlist.png"));
+            shot(&ctx, &format!("{dir}/15-playlist.png")).await;
             let dialog = crate::ui::pages::add_songs_dialog(&ctx, id, ctx.ui().window.upcast_ref());
             wait(3).await;
-            shot(&ctx, &format!("{dir}/16-add-songs.png"));
+            shot(&ctx, &format!("{dir}/16-add-songs.png")).await;
             wait(2).await;
             // Press + on the first song: it joins the playlist and shows a check.
             let before = ctx.playlist(id).map_or(0, |p| p.paths.len());
@@ -1145,7 +1189,7 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
             let after = ctx.playlist(id).map_or(0, |p| p.paths.len());
             eprintln!("add-songs: playlist had {before} songs, now {after}");
             wait(2).await;
-            shot(&ctx, &format!("{dir}/17-added.png"));
+            shot(&ctx, &format!("{dir}/17-added.png")).await;
             wait(2).await;
             if let Some(d) = dialog {
                 adw::prelude::AdwDialogExt::close(&d);
@@ -1168,11 +1212,14 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
 
 /// Capture right after a frame is painted, while the render tree is fresh
 /// (the backdrop invalidates it every frame).
-fn shot(ctx: &Ctx, path: &str) {
+/// Save the window as a PNG at the next repaint, and wait until it's saved,
+/// so the tour's next step doesn't land in the picture.
+async fn shot(ctx: &Ctx, path: &str) {
     let win = ctx.ui().window.clone();
     let Some(clock) = win.frame_clock() else {
         return;
     };
+    let (tx, rx) = async_channel::bounded::<()>(1);
     let path = path.to_string();
     let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
     let h = handler.clone();
@@ -1192,7 +1239,35 @@ fn shot(ctx: &Ctx, path: &str) {
         if let Some(id) = h.borrow_mut().take() {
             clock.disconnect(id);
         }
+        let _ = tx.try_send(());
     });
     handler.replace(Some(id));
     ctx.ui().window.queue_draw();
+    let timeout = glib::timeout_future(std::time::Duration::from_secs(3));
+    first_of(rx.recv(), timeout).await;
+}
+
+/// Whichever finishes first: the shot being saved, or the timeout.
+async fn first_of(
+    saved: impl std::future::Future<Output = Result<(), async_channel::RecvError>>,
+    timeout: impl std::future::Future<Output = ()>,
+) {
+    let saved = std::pin::pin!(saved);
+    let timeout = std::pin::pin!(timeout);
+    let mut saved = Some(saved);
+    let mut timeout = Some(timeout);
+    std::future::poll_fn(move |cx| {
+        if let Some(f) = saved.as_mut()
+            && f.as_mut().poll(cx).is_ready()
+        {
+            return std::task::Poll::Ready(());
+        }
+        if let Some(f) = timeout.as_mut()
+            && f.as_mut().poll(cx).is_ready()
+        {
+            return std::task::Poll::Ready(());
+        }
+        std::task::Poll::Pending
+    })
+    .await
 }

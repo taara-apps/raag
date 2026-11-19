@@ -222,19 +222,6 @@ impl<'a> Brain<'a> {
         }
     }
 
-    pub fn greeting(&self) -> &'static str {
-        let hour = gtk::glib::DateTime::now_local()
-            .map(|d| d.hour())
-            .unwrap_or(12);
-        match hour {
-            0..=4 => "Up late",
-            5..=11 => "Good morning",
-            12..=16 => "Good afternoon",
-            17..=21 => "Good evening",
-            _ => "Up late",
-        }
-    }
-
     fn artists_of(&self, ids: &[i64]) -> String {
         let mut names: Vec<&str> = Vec::new();
         for id in ids {

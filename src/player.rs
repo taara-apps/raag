@@ -27,11 +27,22 @@ pub enum Repeat {
 pub enum PlayerEvent {
     TrackChanged(Option<i64>),
     State(PlayState),
-    Position { pos_ms: u64, dur_ms: u64 },
+    Position {
+        pos_ms: u64,
+        dur_ms: u64,
+    },
     QueueChanged,
     /// A track stopped playing, naturally or because the user moved on.
-    Finished { id: i64, listened_ms: u64, completed: bool, skipped: bool },
-    Spectrum { running_time: u64, magnitudes: Vec<f32> },
+    Finished {
+        id: i64,
+        listened_ms: u64,
+        completed: bool,
+        skipped: bool,
+    },
+    Spectrum {
+        running_time: u64,
+        magnitudes: Vec<f32>,
+    },
     Seeked(u64),
     /// The stream volume changed (our slider, GNOME's sound settings, or
     /// PipeWire restoring a saved level).
@@ -107,28 +118,45 @@ impl Player {
         // Our own chain, so Mono and Balance only touch Raag's sound:
         // everything becomes stereo, an optional mono mix, balance, the L/R
         // meter (silent until the output panel shows it), then the spectrum.
-        let mono = gst::ElementFactory::make("audioconvert").name("mono").build()?;
-        let balance = gst::ElementFactory::make("audiopanorama").name("balance").build()?;
+        let mono = gst::ElementFactory::make("audioconvert")
+            .name("mono")
+            .build()?;
+        let balance = gst::ElementFactory::make("audiopanorama")
+            .name("balance")
+            .build()?;
         balance.set_property_from_str("method", "simple");
         let meter = gst::ElementFactory::make("level")
             .name("meter")
             .property("interval", 50_000_000u64)
             .property("post-messages", false)
             .build()?;
-        let stereo = gst::ElementFactory::make("capsfilter").property("caps", gst::Caps::builder("audio/x-raw").field("channels", 2).build()).build()?;
+        let stereo = gst::ElementFactory::make("capsfilter")
+            .property(
+                "caps",
+                gst::Caps::builder("audio/x-raw")
+                    .field("channels", 2)
+                    .build(),
+            )
+            .build()?;
         let upmix = gst::ElementFactory::make("audioconvert").build()?;
         let filter = gst::Bin::with_name("channels");
         let chain = [&upmix, &stereo, &mono, &balance, &meter, &spectrum];
         filter.add_many(chain)?;
         gst::Element::link_many(chain)?;
-        filter.add_pad(&gst::GhostPad::with_target(&upmix.static_pad("sink").expect("sink pad"))?)?;
-        filter.add_pad(&gst::GhostPad::with_target(&spectrum.static_pad("src").expect("src pad"))?)?;
+        filter.add_pad(&gst::GhostPad::with_target(
+            &upmix.static_pad("sink").expect("sink pad"),
+        )?)?;
+        filter.add_pad(&gst::GhostPad::with_target(
+            &spectrum.static_pad("src").expect("src pad"),
+        )?)?;
         playbin.set_property("audio-filter", &filter);
         // Screenshot runs must stay silent without touching the real
         // stream volume, which PipeWire remembers per app.
         let mut audio_sink = None;
         if crate::debug::active() {
-            let sink = gst::ElementFactory::make("fakesink").property("sync", true).build()?;
+            let sink = gst::ElementFactory::make("fakesink")
+                .property("sync", true)
+                .build()?;
             playbin.set_property("audio-sink", &sink);
         } else if let Ok(sink) = gst::ElementFactory::make("pulsesink").build() {
             // Music-sized buffering: 10 ms chunks (the default) keep Bluetooth
@@ -219,7 +247,9 @@ impl Player {
         let weak: Weak<Inner> = Rc::downgrade(&inner);
         // 10× a second: lyrics should change on the beat, not a quarter-second late.
         glib::timeout_add_local(Duration::from_millis(100), move || {
-            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let Some(inner) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
             let p = Player(inner);
             if p.state() == PlayState::Playing {
                 p.poll_position();
@@ -248,7 +278,10 @@ impl Player {
     }
 
     pub fn current(&self) -> Option<i64> {
-        self.0.index.get().and_then(|i| self.0.queue.borrow().get(i).copied())
+        self.0
+            .index
+            .get()
+            .and_then(|i| self.0.queue.borrow().get(i).copied())
     }
 
     pub fn queue(&self) -> (Vec<i64>, Option<usize>) {
@@ -279,7 +312,12 @@ impl Player {
     /// Running time of the audio being heard now (minus output latency).
     pub fn running_time_ns(&self) -> Option<u64> {
         let rt = self.0.playbin.current_running_time()?.nseconds();
-        let latency = self.0.playbin.downcast_ref::<gst::Pipeline>().map(|p| p.latency().map(|l| l.nseconds()).unwrap_or(0)).unwrap_or(0);
+        let latency = self
+            .0
+            .playbin
+            .downcast_ref::<gst::Pipeline>()
+            .map(|p| p.latency().map(|l| l.nseconds()).unwrap_or(0))
+            .unwrap_or(0);
         Some(rt.saturating_sub(latency))
     }
 
@@ -295,7 +333,11 @@ impl Player {
             let first = ids[start];
             let rest: Vec<i64> = ids.iter().copied().filter(|i| *i != first).collect();
             let mut q = vec![first];
-            q.extend((self.0.shuffler)(&rest, None).into_iter().filter(|i| *i != first));
+            q.extend(
+                (self.0.shuffler)(&rest, None)
+                    .into_iter()
+                    .filter(|i| *i != first),
+            );
             self.0.unshuffled.replace(Some(ids));
             self.0.queue.replace(q);
             self.load(0, true);
@@ -356,7 +398,11 @@ impl Player {
     }
 
     pub fn play_pause(&self) {
-        if self.state() == PlayState::Playing { self.pause() } else { self.play() }
+        if self.state() == PlayState::Playing {
+            self.pause()
+        } else {
+            self.play()
+        }
     }
 
     pub fn next(&self) {
@@ -396,9 +442,17 @@ impl Player {
 
     pub fn seek_ms(&self, ms: u64) {
         let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE;
-        if self.0.playbin.seek_simple(flags, gst::ClockTime::from_mseconds(ms)).is_ok() {
+        if self
+            .0
+            .playbin
+            .seek_simple(flags, gst::ClockTime::from_mseconds(ms))
+            .is_ok()
+        {
             self.0.last_pos.set(ms);
-            self.emit(PlayerEvent::Position { pos_ms: ms, dur_ms: self.0.last_dur.get() });
+            self.emit(PlayerEvent::Position {
+                pos_ms: ms,
+                dur_ms: self.0.last_dur.get(),
+            });
             self.emit(PlayerEvent::Seeked(ms));
         }
     }
@@ -471,9 +525,10 @@ impl Player {
             self.0.index.set(Some(cur - 1));
         }
         if let Some(orig) = self.0.unshuffled.borrow_mut().as_mut()
-            && let Some(p) = orig.iter().position(|x| *x == id) {
-                orig.remove(p);
-            }
+            && let Some(p) = orig.iter().position(|x| *x == id)
+        {
+            orig.remove(p);
+        }
         self.prepare_gapless();
         self.emit(PlayerEvent::QueueChanged);
         Some(id)
@@ -485,9 +540,10 @@ impl Player {
             let at = index.min(q.len());
             q.insert(at, id);
             if let Some(cur) = self.0.index.get()
-                && at <= cur {
-                    self.0.index.set(Some(cur + 1));
-                }
+                && at <= cur
+            {
+                self.0.index.set(Some(cur + 1));
+            }
         }
         self.prepare_gapless();
         self.emit(PlayerEvent::QueueChanged);
@@ -526,7 +582,9 @@ impl Player {
 
     /// -1 (left only) … 0 (centre) … 1 (right only).
     pub fn set_balance(&self, v: f64) {
-        self.0.balance.set_property("panorama", v.clamp(-1.0, 1.0) as f32);
+        self.0
+            .balance
+            .set_property("panorama", v.clamp(-1.0, 1.0) as f32);
     }
 
     /// L/R levels for the output panel, 20 a second, only while it's open.
@@ -563,20 +621,22 @@ impl Player {
     /// and use it for gapless playback if it's next.
     pub fn resolved(&self, id: i64) {
         if let Some((idx, start)) = self.0.waiting.get()
-            && self.0.queue.borrow().get(idx) == Some(&id) {
-                self.load(idx, start);
-                return;
-            }
+            && self.0.queue.borrow().get(idx) == Some(&id)
+        {
+            self.load(idx, start);
+            return;
+        }
         self.prepare_gapless();
     }
 
     /// A stream couldn't be found; move on if we were waiting for it.
     pub fn resolve_failed(&self, id: i64) {
         if let Some((idx, _)) = self.0.waiting.get()
-            && self.0.queue.borrow().get(idx) == Some(&id) {
-                self.0.waiting.set(None);
-                self.skip_broken();
-            }
+            && self.0.queue.borrow().get(idx) == Some(&id)
+        {
+            self.0.waiting.set(None);
+            self.skip_broken();
+        }
     }
 
     pub fn shutdown(&self) {
@@ -600,11 +660,16 @@ impl Player {
         if let Some(dur) = pb.query_duration::<gst::ClockTime>() {
             self.0.last_dur.set(dur.mseconds());
         }
-        self.emit(PlayerEvent::Position { pos_ms: self.0.last_pos.get(), dur_ms: self.0.last_dur.get() });
+        self.emit(PlayerEvent::Position {
+            pos_ms: self.0.last_pos.get(),
+            dur_ms: self.0.last_dur.get(),
+        });
     }
 
     fn load(&self, idx: usize, start: bool) {
-        let Some(id) = self.0.queue.borrow().get(idx).copied() else { return };
+        let Some(id) = self.0.queue.borrow().get(idx).copied() else {
+            return;
+        };
         self.0.index.set(Some(idx));
         self.0.waiting.set(None);
         let uri = match (self.0.resolve)(id) {
@@ -614,12 +679,18 @@ impl Player {
                 let _ = self.0.playbin.set_state(gst::State::Ready);
                 self.0.waiting.set(Some((idx, start)));
                 self.0.last_pos.set(0);
-                self.set_state(if start { PlayState::Playing } else { PlayState::Paused });
+                self.set_state(if start {
+                    PlayState::Playing
+                } else {
+                    PlayState::Paused
+                });
                 self.after_track_change();
                 return;
             }
             Resolve::Missing => {
-                self.emit(PlayerEvent::Error("This song is no longer in your library".into()));
+                self.emit(PlayerEvent::Error(
+                    "This song is no longer in your library".into(),
+                ));
                 self.skip_broken();
                 return;
             }
@@ -631,13 +702,21 @@ impl Player {
         pb.set_property("uri", &uri);
         self.0.last_pos.set(0);
         self.0.last_dur.set(0);
-        let target = if start { gst::State::Playing } else { gst::State::Paused };
+        let target = if start {
+            gst::State::Playing
+        } else {
+            gst::State::Paused
+        };
         if pb.set_state(target).is_err() {
             self.emit(PlayerEvent::Error("Could not play this file".into()));
             self.skip_broken();
             return;
         }
-        self.set_state(if start { PlayState::Playing } else { PlayState::Paused });
+        self.set_state(if start {
+            PlayState::Playing
+        } else {
+            PlayState::Paused
+        });
         self.after_track_change();
     }
 
@@ -719,7 +798,12 @@ impl Player {
         }
         let completed = natural || (dur > 0 && pos * 100 >= dur * 85);
         let skipped = !completed && (dur == 0 || pos * 2 < dur);
-        self.emit(PlayerEvent::Finished { id, listened_ms: pos, completed, skipped });
+        self.emit(PlayerEvent::Finished {
+            id,
+            listened_ms: pos,
+            completed,
+            skipped,
+        });
     }
 
     fn handle(&self, msg: &gst::Message) {
@@ -777,7 +861,12 @@ impl Player {
                     // Peak in dB → 0–1 over a 60 dB range.
                     let peaks: Vec<f32> = s
                         .get::<gst::glib::ValueArray>("peak")
-                        .map(|a| a.iter().filter_map(|v| v.get::<f64>().ok()).map(|db| ((db + 60.0) / 60.0).clamp(0.0, 1.0) as f32).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.get::<f64>().ok())
+                                .map(|db| ((db + 60.0) / 60.0).clamp(0.0, 1.0) as f32)
+                                .collect()
+                        })
                         .unwrap_or_default();
                     if let [l, r, ..] = peaks[..] {
                         self.emit(PlayerEvent::Level(l, r));
@@ -789,8 +878,12 @@ impl Player {
                 }
                 let running_time = s.get::<u64>("running-time").unwrap_or(0);
                 if let Ok(list) = s.get::<gst::List>("magnitude") {
-                    let magnitudes: Vec<f32> = list.iter().filter_map(|v| v.get::<f32>().ok()).collect();
-                    self.emit(PlayerEvent::Spectrum { running_time, magnitudes });
+                    let magnitudes: Vec<f32> =
+                        list.iter().filter_map(|v| v.get::<f32>().ok()).collect();
+                    self.emit(PlayerEvent::Spectrum {
+                        running_time,
+                        magnitudes,
+                    });
                 }
             }
             _ => {}
@@ -801,8 +894,13 @@ impl Player {
 /// A 2×2 mix matrix on an audioconvert: both channels averaged into each
 /// ear, or straight through.
 fn set_mono(convert: &gst::Element, on: bool) {
-    let row = |a: f32, b: f32| gst::Array::new([a.to_send_value(), b.to_send_value()]).to_send_value();
-    let m = if on { [row(0.5, 0.5), row(0.5, 0.5)] } else { [row(1.0, 0.0), row(0.0, 1.0)] };
+    let row =
+        |a: f32, b: f32| gst::Array::new([a.to_send_value(), b.to_send_value()]).to_send_value();
+    let m = if on {
+        [row(0.5, 0.5), row(0.5, 0.5)]
+    } else {
+        [row(1.0, 0.0), row(0.0, 1.0)]
+    };
     convert.set_property("mix-matrix", gst::Array::new(m));
 }
 
@@ -863,9 +961,10 @@ mod channel_tests {
                 if let Some(msg) = bus.timed_pop(gst::ClockTime::from_mseconds(100))
                     && let gst::MessageView::Element(e) = msg.view()
                     && let Some(s) = e.structure()
-                    && let Ok(rms) = s.get::<gst::glib::ValueArray>("rms") {
-                        last = rms.get(1).and_then(|v| v.get::<f64>().ok()).unwrap_or(last);
-                    }
+                    && let Ok(rms) = s.get::<gst::glib::ValueArray>("rms")
+                {
+                    last = rms.get(1).and_then(|v| v.get::<f64>().ok()).unwrap_or(last);
+                }
             }
             last
         };
@@ -875,6 +974,9 @@ mod channel_tests {
         let after = right(&p, 800);
         p.set_state(gst::State::Null).unwrap();
         assert!(before < -100.0, "right starts silent ({before} dB)");
-        assert!(after > -20.0, "right plays after switching to mono ({after} dB)");
+        assert!(
+            after > -20.0,
+            "right plays after switching to mono ({after} dB)"
+        );
     }
 }

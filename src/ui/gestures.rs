@@ -56,10 +56,18 @@ struct State {
 
 pub fn add_swipes(area: &impl IsA<gtk::Widget>, zones: Vec<Zone>) {
     let area = area.upcast_ref::<gtk::Widget>().clone();
-    let c = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::KINETIC);
+    let c = gtk::EventControllerScroll::new(
+        gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::KINETIC,
+    );
     c.set_propagation_phase(gtk::PropagationPhase::Capture);
     let zones = Rc::new(zones);
-    let st = Rc::new(RefCell::new(State { zone: None, axis: Axis::Ignored, acc: (0.0, 0.0), velocity: 0.0, skipped: false }));
+    let st = Rc::new(RefCell::new(State {
+        zone: None,
+        axis: Axis::Ignored,
+        acc: (0.0, 0.0),
+        velocity: 0.0,
+        skipped: false,
+    }));
 
     // Scroll events carry no position, so follow the pointer separately.
     let pointer = Rc::new(std::cell::Cell::new(None::<(f64, f64)>));
@@ -74,10 +82,20 @@ pub fn add_swipes(area: &impl IsA<gtk::Widget>, zones: Vec<Zone>) {
     let (s, z, a, p) = (st.clone(), zones.clone(), area.clone(), pointer.clone());
     c.connect_scroll_begin(move |_| {
         let mut s = s.borrow_mut();
-        *s = State { zone: None, axis: Axis::Ignored, acc: (0.0, 0.0), velocity: 0.0, skipped: false };
+        *s = State {
+            zone: None,
+            axis: Axis::Ignored,
+            acc: (0.0, 0.0),
+            velocity: 0.0,
+            skipped: false,
+        };
         let Some((x, y)) = p.get() else { return };
-        let Some(target) = a.pick(x, y, gtk::PickFlags::DEFAULT) else { return };
-        s.zone = z.iter().position(|zone| zone.widget.is_mapped() && is_inside(&target, &zone.widget));
+        let Some(target) = a.pick(x, y, gtk::PickFlags::DEFAULT) else {
+            return;
+        };
+        s.zone = z
+            .iter()
+            .position(|zone| zone.widget.is_mapped() && is_inside(&target, &zone.widget));
         if s.zone.is_some() {
             s.axis = Axis::Undecided;
         }
@@ -86,7 +104,9 @@ pub fn add_swipes(area: &impl IsA<gtk::Widget>, zones: Vec<Zone>) {
     let (s, z) = (st.clone(), zones.clone());
     c.connect_scroll(move |c, dx, dy| {
         let mut s = s.borrow_mut();
-        let Some(zone) = s.zone.map(|i| &z[i]) else { return glib::Propagation::Proceed };
+        let Some(zone) = s.zone.map(|i| &z[i]) else {
+            return glib::Propagation::Proceed;
+        };
         match s.axis {
             Axis::Ignored => glib::Propagation::Proceed,
             Axis::Undecided => {

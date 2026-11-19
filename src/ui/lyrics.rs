@@ -86,7 +86,9 @@ impl LyricsView {
         let me = Self::build(vibe.clone());
         let weak = Rc::downgrade(&me);
         vibe.on_wake(move || {
-            let Some(me) = weak.upgrade() else { return false };
+            let Some(me) = weak.upgrade() else {
+                return false;
+            };
             if let Some(g) = me.groove.borrow().as_ref() {
                 g.ensure_tick();
             }
@@ -96,7 +98,11 @@ impl LyricsView {
     }
 
     fn build(vibe: Rc<Vibe>) -> Rc<Self> {
-        let lines_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(160).margin_bottom(380).build();
+        let lines_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .margin_top(160)
+            .margin_bottom(380)
+            .build();
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::External)
@@ -105,20 +111,42 @@ impl LyricsView {
             .css_classes(["lyr"])
             .build();
         let source = label("", &["dim-label", "caption-12"]);
-        let foot = gtk::Box::builder().spacing(8).margin_start(16).css_classes(["dim-label"]).build();
+        let foot = gtk::Box::builder()
+            .spacing(8)
+            .margin_start(16)
+            .css_classes(["dim-label"])
+            .build();
         foot.append(&icon("folder", 14));
         foot.append(&source);
         let with = gtk::Box::new(gtk::Orientation::Vertical, 0);
         with.append(&scroller);
         with.append(&foot);
 
-        let none_title = gtk::Label::builder().label("No lyrics yet").xalign(0.0).css_classes(["ly-text", "cur"]).build();
-        let none_text = gtk::Label::builder().xalign(0.0).wrap(true).max_width_chars(46).css_classes(["np-dim", "body-17"]).build();
-        let none = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).valign(gtk::Align::Center).margin_start(16).margin_end(16).build();
+        let none_title = gtk::Label::builder()
+            .label("No lyrics yet")
+            .xalign(0.0)
+            .css_classes(["ly-text", "cur"])
+            .build();
+        let none_text = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(46)
+            .css_classes(["np-dim", "body-17"])
+            .build();
+        let none = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(14)
+            .valign(gtk::Align::Center)
+            .margin_start(16)
+            .margin_end(16)
+            .build();
         none.append(&none_title);
         none.append(&none_text);
 
-        let root = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).vexpand(true).build();
+        let root = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .vexpand(true)
+            .build();
         root.add_named(&with, Some("lyrics"));
         root.add_named(&none, Some("none"));
 
@@ -149,7 +177,10 @@ impl LyricsView {
 
     /// Redraw the current song's lyrics after a style change.
     pub fn restyle(&self, ctx: &Rc<Ctx>) {
-        let t = ctx.player.current().and_then(|id| ctx.lib.borrow().get(id).cloned());
+        let t = ctx
+            .player
+            .current()
+            .and_then(|id| ctx.lib.borrow().get(id).cloned());
         self.set_track(ctx, t.as_ref());
     }
 
@@ -162,7 +193,8 @@ impl LyricsView {
         self.groove.replace(None);
         let Some(t) = t else {
             self.root.set_visible_child_name("none");
-            self.none_text.set_label("Play something to see its lyrics here.");
+            self.none_text
+                .set_label("Play something to see its lyrics here.");
             return;
         };
         let cached = t.path.to_str().and_then(|p| ctx.db.cached_lyrics(p));
@@ -170,7 +202,9 @@ impl LyricsView {
         // Nothing timed yet: look online (once a week at most once asked).
         let looking = lyr.as_ref().is_none_or(|l| !l.is_synced())
             && ctx.lyrics_online()
-            && cached.as_ref().is_none_or(|c| now() - c.checked_at > 7 * 86_400)
+            && cached
+                .as_ref()
+                .is_none_or(|c| now() - c.checked_at > 7 * 86_400)
             && ctx.lookup_lyrics(t);
         let Some(lyr) = lyr else {
             self.root.set_visible_child_name("none");
@@ -204,11 +238,28 @@ impl LyricsView {
         let mut lines = Vec::new();
         for (i, line) in lyr.lines.iter().enumerate() {
             let widget: gtk::Widget = if line.text.is_empty() {
-                let dots = gtk::Box::builder().spacing(12).css_classes(["dots"]).halign(halign).margin_start(16).margin_end(16).margin_top(12).margin_bottom(12).build();
+                let dots = gtk::Box::builder()
+                    .spacing(12)
+                    .css_classes(["dots"])
+                    .halign(halign)
+                    .margin_start(16)
+                    .margin_end(16)
+                    .margin_top(12)
+                    .margin_bottom(12)
+                    .build();
                 for i in 0..3 {
-                    dots.append(&gtk::Box::builder().css_classes(["dot", &format!("d{i}")]).build());
+                    dots.append(
+                        &gtk::Box::builder()
+                            .css_classes(["dot", &format!("d{i}")])
+                            .build(),
+                    );
                 }
-                gtk::Revealer::builder().child(&dots).transition_type(gtk::RevealerTransitionType::SlideDown).transition_duration(500).build().upcast()
+                gtk::Revealer::builder()
+                    .child(&dots)
+                    .transition_type(gtk::RevealerTransitionType::SlideDown)
+                    .transition_duration(500)
+                    .build()
+                    .upcast()
             } else {
                 // Punjabi and Hindi in Latin letters, instead or underneath.
                 let indic = crate::smart::translit::has_indic(&line.text);
@@ -218,21 +269,46 @@ impl LyricsView {
                     _ => line.text.as_str(),
                 };
                 let markup = if style.story {
-                    story_markup(main, crate::library::scanner::fnv1a(line.text.as_bytes()) ^ i as u64)
+                    story_markup(
+                        main,
+                        crate::library::scanner::fnv1a(line.text.as_bytes()) ^ i as u64,
+                    )
                 } else {
                     glib::markup_escape_text(main).to_string()
                 };
-                let l = gtk::Label::builder().label(markup).use_markup(true).wrap(true).xalign(xalign).justify(justify).css_classes(["ly-text"]).build();
+                let l = gtk::Label::builder()
+                    .label(markup)
+                    .use_markup(true)
+                    .wrap(true)
+                    .xalign(xalign)
+                    .justify(justify)
+                    .css_classes(["ly-text"])
+                    .build();
                 let child: gtk::Widget = match (&latin, style.script) {
                     (Some(lat), "Both") => {
-                        let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+                        let col = gtk::Box::builder()
+                            .orientation(gtk::Orientation::Vertical)
+                            .spacing(2)
+                            .build();
                         col.append(&l);
-                        col.append(&gtk::Label::builder().label(lat).wrap(true).xalign(xalign).justify(justify).css_classes(["ly-latin"]).build());
+                        col.append(
+                            &gtk::Label::builder()
+                                .label(lat)
+                                .wrap(true)
+                                .xalign(xalign)
+                                .justify(justify)
+                                .css_classes(["ly-latin"])
+                                .build(),
+                        );
                         col.upcast()
                     }
                     _ => l.upcast(),
                 };
-                let b = gtk::Button::builder().child(&child).css_classes(["ly", "flat", "far"]).halign(halign).build();
+                let b = gtk::Button::builder()
+                    .child(&child)
+                    .css_classes(["ly", "flat", "far"])
+                    .halign(halign)
+                    .build();
                 let (c, ms) = (ctx.clone(), line.ms);
                 b.connect_clicked(move |_| {
                     c.player.seek_ms(ms);
@@ -296,9 +372,12 @@ impl LyricsView {
     }
 
     fn glide_to(&self, w: &gtk::Widget) {
-        let Some(p) = w.compute_point(&self.lines_box, &graphene::Point::new(0.0, 0.0)) else { return };
+        let Some(p) = w.compute_point(&self.lines_box, &graphene::Point::new(0.0, 0.0)) else {
+            return;
+        };
         let adj = self.scroller.vadjustment();
-        let target = (p.y() as f64 + self.lines_box.margin_top() as f64 - self.scroller.height() as f64 * 0.32)
+        let target = (p.y() as f64 + self.lines_box.margin_top() as f64
+            - self.scroller.height() as f64 * 0.32)
             .clamp(0.0, (adj.upper() - adj.page_size()).max(0.0));
         if let Some(a) = self.anim.take() {
             a.pause();
@@ -306,12 +385,22 @@ impl LyricsView {
         let a2 = adj.clone();
         let target_cb = adw::CallbackAnimationTarget::new(move |v| a2.set_value(v));
         // Mix it up: sometimes smooth, sometimes a little overshoot, sometimes a spring.
-        let pick = if self.motion.get() == Motion::Funky { fastrand::u8(0..4) } else { 3 };
+        let pick = if self.motion.get() == Motion::Funky {
+            fastrand::u8(0..4)
+        } else {
+            3
+        };
         let anim: adw::Animation = match pick {
             0 => {
                 let damping = 0.55 + fastrand::f64() * 0.3;
                 let spring = adw::SpringParams::new(damping, 1.0, 120.0 + fastrand::f64() * 80.0);
-                let a = adw::SpringAnimation::new(&self.scroller, adj.value(), target, spring, target_cb);
+                let a = adw::SpringAnimation::new(
+                    &self.scroller,
+                    adj.value(),
+                    target,
+                    spring,
+                    target_cb,
+                );
                 a.upcast()
             }
             pick => {
@@ -320,7 +409,13 @@ impl LyricsView {
                     2 => (adw::Easing::EaseOutQuint, 900),
                     _ => (adw::Easing::EaseOutCubic, 700),
                 };
-                let a = adw::TimedAnimation::new(&self.scroller, adj.value(), target, ms + fastrand::u32(0..200), target_cb);
+                let a = adw::TimedAnimation::new(
+                    &self.scroller,
+                    adj.value(),
+                    target,
+                    ms + fastrand::u32(0..200),
+                    target_cb,
+                );
                 a.set_easing(easing);
                 a.upcast()
             }
@@ -361,7 +456,9 @@ fn story_markup(text: &str, seed: u64) -> String {
         .map(|(w, &b)| {
             let w = glib::markup_escape_text(w);
             match (b, any_big) {
-                (true, _) => format!("<span size=\"150%\" weight=\"900\" letter_spacing=\"-2048\">{w}</span>"),
+                (true, _) => format!(
+                    "<span size=\"150%\" weight=\"900\" letter_spacing=\"-2048\">{w}</span>"
+                ),
                 (false, true) => format!("<span size=\"88%\">{w}</span>"),
                 _ => w.to_string(),
             }
@@ -400,7 +497,13 @@ impl Moves {
         match motion {
             Motion::Funky => Self::funky(),
             // A small, steady pop and a gentle pulse.
-            Motion::Smooth => Moves { pop: -0.06, freq: 1.2, damp: 6.0, throb: 0.015, ..Default::default() },
+            Motion::Smooth => Moves {
+                pop: -0.06,
+                freq: 1.2,
+                damp: 6.0,
+                throb: 0.015,
+                ..Default::default()
+            },
             Motion::Still => Moves::default(),
         }
     }
@@ -423,7 +526,9 @@ impl Moves {
             last.set(k);
             k
         });
-        let extra = fastrand::bool().then(|| fastrand::u8(0..5)).filter(|&k| k != main);
+        let extra = fastrand::bool()
+            .then(|| fastrand::u8(0..5))
+            .filter(|&k| k != main);
         for (k, strength) in [(Some(main), 1.0), (extra, 0.45)] {
             let Some(k) = k else { continue };
             let amp = strength * (0.7 + fastrand::f32() * 0.6);
@@ -454,7 +559,10 @@ mod tests {
         assert!(a.contains("&amp;") && a.contains("&lt;roll&gt;"));
         assert!(gtk::pango::parse_markup(&a, '\0').is_ok());
         for seed in 0..50 {
-            assert!(gtk::pango::parse_markup(&story_markup("one two three four five", seed), '\0').is_ok());
+            assert!(
+                gtk::pango::parse_markup(&story_markup("one two three four five", seed), '\0')
+                    .is_ok()
+            );
         }
     }
 }
@@ -498,7 +606,9 @@ mod groove_imp {
     impl WidgetImpl for Groove {
         fn snapshot(&self, s: &gtk::Snapshot) {
             let obj = self.obj();
-            let Some(child) = obj.first_child() else { return };
+            let Some(child) = obj.first_child() else {
+                return;
+            };
             let vibe = self.vibe.borrow().clone();
             let Some((kick, bass, time)) = vibe.filter(|v| v.motion.get()).and_then(|v| {
                 let t = self.elapsed()?;
@@ -509,17 +619,28 @@ mod groove_imp {
                 return;
             };
             let m = self.moves.get();
-            let sway = if self.active.get() { (time * m.sway + m.phase).sin() } else { 0.0 };
+            let sway = if self.active.get() {
+                (time * m.sway + m.phase).sin()
+            } else {
+                0.0
+            };
             let scale = 1.0 + m.pop * kick + m.throb * bass;
             let rot = m.tilt * kick + m.lean * (bass + sway * 0.3);
             let (dx, dy) = (m.dx * kick, m.dy * kick - m.bob * bass);
             let h = child.height() as f32 / 2.0;
             // Pivot where the text starts: the left edge, or the middle when centred.
-            let px = if self.centre.get() { child.width() as f32 / 2.0 } else { 16.0 };
+            let px = if self.centre.get() {
+                child.width() as f32 / 2.0
+            } else {
+                16.0
+            };
             s.save();
             s.translate(&graphene::Point::new(px + dx, h + dy));
             s.rotate(rot);
-            s.scale(scale * (1.0 + m.stretch * kick), scale * (1.0 - m.stretch * kick));
+            s.scale(
+                scale * (1.0 + m.stretch * kick),
+                scale * (1.0 - m.stretch * kick),
+            );
             s.translate(&graphene::Point::new(-px, -h));
             obj.snapshot_child(&child, s);
             s.restore();
@@ -557,7 +678,11 @@ impl Groove {
         obj.imp().vibe.replace(Some(vibe.clone()));
         obj.imp().motion.set(motion);
         obj.imp().centre.set(centre);
-        obj.set_halign(if centre { gtk::Align::Center } else { gtk::Align::Start });
+        obj.set_halign(if centre {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Start
+        });
         child.set_parent(&obj);
         obj.connect_map(|g| g.ensure_tick());
         obj
@@ -568,7 +693,8 @@ impl Groove {
         imp.active.set(on);
         if on {
             imp.moves.set(Moves::roll(imp.motion.get()));
-            imp.start.set(self.frame_clock().map_or(0, |c| c.frame_time()));
+            imp.start
+                .set(self.frame_clock().map_or(0, |c| c.frame_time()));
         }
         self.ensure_tick();
         self.queue_draw();
@@ -583,10 +709,15 @@ impl Groove {
         }
         let id = self.add_tick_callback(|w, clock| {
             let imp = w.imp();
-            let (playing, due) = imp.vibe.borrow().as_ref().map(|v| {
-                v.tick(clock.frame_time());
-                (v.playing.get(), v.frame_due(clock.frame_time()))
-            }).unwrap_or((false, true));
+            let (playing, due) = imp
+                .vibe
+                .borrow()
+                .as_ref()
+                .map(|v| {
+                    v.tick(clock.frame_time());
+                    (v.playing.get(), v.frame_due(clock.frame_time()))
+                })
+                .unwrap_or((false, true));
             if due {
                 w.queue_draw();
             }

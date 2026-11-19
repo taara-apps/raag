@@ -58,7 +58,8 @@ impl Covers {
                 cache.insert(key.clone(), (tex.clone(), u.get()));
                 if cache.len() > KEEP {
                     // Forget the least recently used quarter.
-                    let mut ages: Vec<(u64, String)> = cache.iter().map(|(k, v)| (v.1, k.clone())).collect();
+                    let mut ages: Vec<(u64, String)> =
+                        cache.iter().map(|(k, v)| (v.1, k.clone())).collect();
                     ages.sort_unstable();
                     for (_, k) in ages.into_iter().take(KEEP / 4) {
                         cache.remove(&k);
@@ -71,7 +72,13 @@ impl Covers {
                 }
             }
         });
-        Covers { dir, thumbs, uses, waiting, requests: req_tx }
+        Covers {
+            dir,
+            thumbs,
+            uses,
+            waiting,
+            requests: req_tx,
+        }
     }
 
     pub fn path(&self, key: &str, size: u32) -> PathBuf {
@@ -80,7 +87,9 @@ impl Covers {
 
     pub fn art_uri(&self, t: &Track) -> Option<String> {
         let key = t.cover_key.as_ref()?;
-        glib::filename_to_uri(self.path(key, 512), None).ok().map(|u| u.to_string())
+        glib::filename_to_uri(self.path(key, 512), None)
+            .ok()
+            .map(|u| u.to_string())
     }
 
     fn lookup(&self, cache_key: &str) -> Option<Option<gdk::Texture>> {
@@ -93,11 +102,17 @@ impl Covers {
 
     /// Already-decoded thumbnail, if any (never blocks).
     pub fn cached(&self, t: &Track, small: bool) -> Option<gdk::Texture> {
-        self.lookup(&cache_key(t.cover_key.as_ref()?, small)).flatten()
+        self.lookup(&cache_key(t.cover_key.as_ref()?, small))
+            .flatten()
     }
 
     /// Hand the thumbnail to `f` now if decoded, or as soon as it is.
-    pub fn with_thumb(&self, t: &Track, small: bool, f: impl FnOnce(Option<&gdk::Texture>) + 'static) {
+    pub fn with_thumb(
+        &self,
+        t: &Track,
+        small: bool,
+        f: impl FnOnce(Option<&gdk::Texture>) + 'static,
+    ) {
         match &t.cover_key {
             Some(key) => self.with_key(key, small, f),
             None => f(None),
@@ -105,7 +120,12 @@ impl Covers {
     }
 
     /// Like `with_thumb`, for a cover-cache key (online album/artist art).
-    pub fn with_key(&self, key: &str, small: bool, f: impl FnOnce(Option<&gdk::Texture>) + 'static) {
+    pub fn with_key(
+        &self,
+        key: &str,
+        small: bool,
+        f: impl FnOnce(Option<&gdk::Texture>) + 'static,
+    ) {
         let ck = cache_key(key, small);
         if let Some(tex) = self.lookup(&ck) {
             return f(tex.as_ref());
@@ -120,11 +140,17 @@ impl Covers {
 
     /// The big cover and the pre-blurred backdrop for a track, decoded on
     /// a worker thread: (full resolution, tiny blurred).
-    pub fn now_playing(&self, t: &Track) -> async_channel::Receiver<(Option<gdk::Texture>, Option<gdk::Texture>)> {
+    pub fn now_playing(
+        &self,
+        t: &Track,
+    ) -> async_channel::Receiver<(Option<gdk::Texture>, Option<gdk::Texture>)> {
         let (tx, rx) = async_channel::bounded(1);
         let path = t.path.clone();
         let key = t.cover_key.clone();
-        let (big, small) = (key.as_ref().map(|k| self.path(k, 512)), key.as_ref().map(|k| self.path(k, 256)));
+        let (big, small) = (
+            key.as_ref().map(|k| self.path(k, 512)),
+            key.as_ref().map(|k| self.path(k, 256)),
+        );
         std::thread::spawn(move || {
             let embedded = lofty::read_from_path(&path).ok().and_then(|f| {
                 let tag = f.primary_tag().or_else(|| f.first_tag())?;
@@ -140,7 +166,11 @@ impl Covers {
 }
 
 fn cache_key(key: &str, small: bool) -> String {
-    if small { format!("{key}@small") } else { key.to_string() }
+    if small {
+        format!("{key}@small")
+    } else {
+        key.to_string()
+    }
 }
 
 /// Decode a cover (worker thread). The 128 px version is made from the
@@ -152,10 +182,16 @@ fn decode(dir: &std::path::Path, key: &str, small: bool) -> Option<gdk::Texture>
     }
     let little = dir.join(format!("{key}-128.jpg"));
     if !little.exists()
-        && let Ok(img) = image::open(&card) {
-            let _ = img.resize(128, 128, image::imageops::FilterType::Triangle).to_rgb8().save(&little);
-        }
-    gdk::Texture::from_filename(&little).or_else(|_| gdk::Texture::from_filename(&card)).ok()
+        && let Ok(img) = image::open(&card)
+    {
+        let _ = img
+            .resize(128, 128, image::imageops::FilterType::Triangle)
+            .to_rgb8()
+            .save(&little);
+    }
+    gdk::Texture::from_filename(&little)
+        .or_else(|_| gdk::Texture::from_filename(&card))
+        .ok()
 }
 
 /// A tiny pre-blurred version; scaled up it becomes a soft backdrop that
@@ -166,7 +202,16 @@ fn blurred(path: &std::path::Path) -> Option<gdk::Texture> {
     let blurred = small.blur(4.0).to_rgba8();
     let (w, h) = blurred.dimensions();
     let bytes = glib::Bytes::from_owned(blurred.into_raw());
-    Some(gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, (w * 4) as usize).upcast())
+    Some(
+        gdk::MemoryTexture::new(
+            w as i32,
+            h as i32,
+            gdk::MemoryFormat::R8g8b8a8,
+            &bytes,
+            (w * 4) as usize,
+        )
+        .upcast(),
+    )
 }
 
 /// Set a label's text only when it differs: an unchanged text still costs a
@@ -204,7 +249,12 @@ impl CoverThumb {
         }
         let image = gtk::Image::builder().pixel_size(size).build();
         frame.append(&image);
-        CoverThumb { frame, image, small: size <= 64, ticket: Rc::default() }
+        CoverThumb {
+            frame,
+            image,
+            small: size <= 64,
+            ticket: Rc::default(),
+        }
     }
 
     /// Show the cover for a cache key once decoded.
@@ -231,13 +281,24 @@ impl CoverThumb {
     fn later(&self) -> impl FnOnce(Option<&gdk::Texture>) + 'static {
         let mine = self.ticket.get() + 1;
         self.ticket.set(mine);
-        let (frame, image, small, ticket) = (self.frame.downgrade(), self.image.downgrade(), self.small, self.ticket.clone());
+        let (frame, image, small, ticket) = (
+            self.frame.downgrade(),
+            self.image.downgrade(),
+            self.small,
+            self.ticket.clone(),
+        );
         move |tex| {
             if ticket.get() != mine {
                 return;
             }
             if let (Some(frame), Some(image)) = (frame.upgrade(), image.upgrade()) {
-                CoverThumb { frame, image, small, ticket }.set(tex);
+                CoverThumb {
+                    frame,
+                    image,
+                    small,
+                    ticket,
+                }
+                .set(tex);
             }
         }
     }
@@ -262,10 +323,13 @@ pub fn fmt_time(ms: u64) -> String {
 }
 
 pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
-    let l = gtk::Label::builder().label(text).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    let l = gtk::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
     for c in classes {
         l.add_css_class(c);
     }
     l
 }
-

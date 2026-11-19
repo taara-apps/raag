@@ -45,7 +45,8 @@ pub enum Width {
 
 impl Width {
     pub const ALL: [Width; 3] = [Width::Rail, Width::Regular, Width::Wide];
-    pub const CHOICE: super::lyrics::Choice<3> = ("sidebar.width", ["Icons", "Regular", "Wide"], "Regular");
+    pub const CHOICE: super::lyrics::Choice<3> =
+        ("sidebar.width", ["Icons", "Regular", "Wide"], "Regular");
 
     pub fn name(self) -> &'static str {
         match self {
@@ -66,7 +67,10 @@ impl Width {
     pub fn get(ctx: &Ctx) -> Width {
         let (key, options, default) = Self::CHOICE;
         let v = ctx.choice(key, &options, default);
-        Width::ALL.into_iter().find(|w| w.name() == v).unwrap_or(Width::Regular)
+        Width::ALL
+            .into_iter()
+            .find(|w| w.name() == v)
+            .unwrap_or(Width::Regular)
     }
 }
 
@@ -83,7 +87,11 @@ pub struct Pin {
 }
 
 pub fn pins(ctx: &Ctx) -> Vec<Pin> {
-    ctx.prefs.pins().into_iter().map(|(kind, key, title)| Pin { kind, key, title }).collect()
+    ctx.prefs
+        .pins()
+        .into_iter()
+        .map(|(kind, key, title)| Pin { kind, key, title })
+        .collect()
 }
 
 pub fn is_pinned(ctx: &Ctx, kind: &str, key: &str) -> bool {
@@ -93,14 +101,19 @@ pub fn is_pinned(ctx: &Ctx, kind: &str, key: &str) -> bool {
 /// Pin or unpin; returns whether it's pinned now.
 pub fn toggle_pin(ctx: &Rc<Ctx>, pin: Pin) -> bool {
     let mut all = pins(ctx);
-    let was = all.iter().position(|p| p.kind == pin.kind && p.key == pin.key);
+    let was = all
+        .iter()
+        .position(|p| p.kind == pin.kind && p.key == pin.key);
     match was {
         Some(i) => {
             all.remove(i);
         }
         None => all.push(pin),
     }
-    let list: Vec<_> = all.iter().map(|p| (p.kind.clone(), p.key.clone(), p.title.clone())).collect();
+    let list: Vec<_> = all
+        .iter()
+        .map(|p| (p.kind.clone(), p.key.clone(), p.title.clone()))
+        .collect();
     ctx.prefs.set_pins(&list);
     ctx.ui().sidebar.refresh_pins(ctx);
     was.is_none()
@@ -117,18 +130,11 @@ pub fn app_icon(size: i32) -> gtk::Image {
     img
 }
 
-pub fn main_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    let a = gio::Menu::new();
-    a.append(Some("Rescan Library"), Some("app.rescan"));
-    a.append(Some("Customize Sidebar…"), Some("app.customize-sidebar"));
-    menu.append_section(None, &a);
-    let b = gio::Menu::new();
-    b.append(Some("Preferences"), Some("app.preferences"));
-    b.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
-    b.append(Some("About Raag"), Some("app.about"));
-    menu.append_section(None, &b);
-    menu
+/// The primary menu, from data/ui/menus.blp.
+pub fn main_menu() -> gio::MenuModel {
+    gtk::Builder::from_resource(&format!("{}/ui/menus.ui", crate::config::RESOURCES))
+        .object("primary_menu")
+        .expect("primary_menu in menus.ui")
 }
 
 pub struct Sidebar {
@@ -173,7 +179,10 @@ pub struct Sidebar {
 
 impl Sidebar {
     pub fn new(ctx: &Rc<Ctx>) -> Rc<Self> {
-        let header = adw::HeaderBar::builder().show_end_title_buttons(false).show_start_title_buttons(false).build();
+        let header = adw::HeaderBar::builder()
+            .show_end_title_buttons(false)
+            .show_start_title_buttons(false)
+            .build();
         let brand = gtk::Box::builder().spacing(10).margin_start(10).build();
         brand.append(&app_icon(22));
         brand.append(&label("Raag", &["brand"]));
@@ -190,17 +199,30 @@ impl Sidebar {
             .build();
         header.pack_end(&menu);
 
-        let nav = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
-        let pins = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
+        let nav = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .build();
+        let pins = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .build();
         let pin_head = label("Pinned", &["sidebar-heading", "dim-label"]);
-        let playlists = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
+        let playlists = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .build();
         let pl_head = label("Made for You", &["sidebar-heading", "dim-label"]);
-        let own = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
-        let own_head = gtk::Box::builder().css_classes(["sidebar-heading-row"]).build();
+        let own = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .build();
+        let own_head = gtk::Box::builder()
+            .css_classes(["sidebar-heading-row"])
+            .build();
         let own_label = label("Your Playlists", &["sidebar-heading", "dim-label"]);
         own_label.set_hexpand(true);
         own_head.append(&own_label);
-        let youtube = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).visible(false).build();
+        let youtube = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .visible(false)
+            .build();
         let yt_head = label("YouTube Music", &["sidebar-heading", "dim-label"]);
         yt_head.set_visible(false);
 
@@ -218,12 +240,21 @@ impl Sidebar {
         ] {
             col.append(w);
         }
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&col).build();
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&col)
+            .build();
 
         // Footer: scanning / download progress, or where Raag is playing
         // (click for the Audio Output panel).
-        let scan_bar = gtk::ProgressBar::builder().css_classes(["thin-progress"]).build();
-        let scanning = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(9).build();
+        let scan_bar = gtk::ProgressBar::builder()
+            .css_classes(["thin-progress"])
+            .build();
+        let scanning = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(9)
+            .build();
         let srow = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         srow.append(&adw::Spinner::new());
         let scan_label = label("", &["caption-13", "heading"]);
@@ -232,30 +263,53 @@ impl Sidebar {
         scanning.append(&scan_bar);
         let out_box = gtk::Box::builder().spacing(12).build();
         // Not hexpand: the centred icon inside would otherwise stretch it.
-        let disc = gtk::Box::builder().css_classes(["output-icon", "small"]).valign(gtk::Align::Center).halign(gtk::Align::Start).hexpand(false).width_request(36).height_request(36).build();
+        let disc = gtk::Box::builder()
+            .css_classes(["output-icon", "small"])
+            .valign(gtk::Align::Center)
+            .halign(gtk::Align::Start)
+            .hexpand(false)
+            .width_request(36)
+            .height_request(36)
+            .build();
         let out_icon = icon("speaker", 16);
         out_icon.set_hexpand(true);
         out_icon.set_halign(gtk::Align::Center);
         disc.append(&out_icon);
         out_box.append(&disc);
-        let otext = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).hexpand(true).build();
+        let otext = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .build();
         otext.append(&label("PLAYING ON", &["playing-on"]));
         let out_name = label("This computer", &["heading", "caption-13"]);
         out_name.set_max_width_chars(1);
         otext.append(&out_name);
         out_box.append(&otext);
-        let info = gtk::Button::builder().child(&out_box).css_classes(["flat", "playing-on-btn"]).tooltip_text("Audio output").build();
+        let info = gtk::Button::builder()
+            .child(&out_box)
+            .css_classes(["flat", "playing-on-btn"])
+            .tooltip_text("Audio output")
+            .build();
         let c = ctx.clone();
         info.connect_clicked(move |b| {
             super::output::show(&c, b);
         });
-        let footer = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).css_classes(["sidebar-footer"]).build();
+        let footer = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .css_classes(["sidebar-footer"])
+            .build();
         footer.add_named(&info, Some("info"));
         footer.add_named(&scanning, Some("scan"));
         let progress_page = |ic: &str| {
             let text = label("", &["caption-13", "heading"]);
-            let bar = gtk::ProgressBar::builder().css_classes(["thin-progress"]).build();
-            let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(9).build();
+            let bar = gtk::ProgressBar::builder()
+                .css_classes(["thin-progress"])
+                .build();
+            let page = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(9)
+                .build();
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             row.append(&icon(ic, 16));
             row.append(&text);
@@ -350,7 +404,11 @@ impl Sidebar {
         sb.pins.connect_row_activated(move |_, row| {
             let Some(s) = s.upgrade() else { return };
             s.unselect_except(&s.pins);
-            let pin = s.pin_list.borrow().get(row.index().max(0) as usize).cloned();
+            let pin = s
+                .pin_list
+                .borrow()
+                .get(row.index().max(0) as usize)
+                .cloned();
             if let Some(pin) = pin {
                 c.ui().show_pin(&c, &pin);
             }
@@ -380,7 +438,10 @@ impl Sidebar {
             b.append(n);
         }
         self.rows.borrow_mut().push(b.downgrade());
-        let row = gtk::ListBoxRow::builder().child(&b).tooltip_text(text).build();
+        let row = gtk::ListBoxRow::builder()
+            .child(&b)
+            .tooltip_text(text)
+            .build();
         self.apply_rail_to(&b);
         row
     }
@@ -388,7 +449,11 @@ impl Sidebar {
     /// In the rail only the icon or art shows, centred.
     fn apply_rail_to(&self, b: &gtk::Box) {
         let rail = self.rail.get();
-        b.set_halign(if rail { gtk::Align::Center } else { gtk::Align::Fill });
+        b.set_halign(if rail {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Fill
+        });
         let mut child = b.first_child().and_then(|c| c.next_sibling());
         while let Some(c) = child {
             if c.is::<gtk::Label>() {
@@ -399,7 +464,13 @@ impl Sidebar {
     }
 
     fn unselect_except(&self, keep: &gtk::ListBox) {
-        for l in [&self.nav, &self.pins, &self.own, &self.playlists, &self.youtube] {
+        for l in [
+            &self.nav,
+            &self.pins,
+            &self.own,
+            &self.playlists,
+            &self.youtube,
+        ] {
             if l != keep {
                 l.unselect_all();
             }
@@ -433,7 +504,8 @@ impl Sidebar {
         self.pin_head.set_visible(pins && !rail);
         let own = shows(ctx, "own");
         self.own_head.set_visible(own && !rail);
-        self.own.set_visible(own && !self.own_ids.borrow().is_empty());
+        self.own
+            .set_visible(own && !self.own_ids.borrow().is_empty());
         let pl = shows(ctx, "playlists");
         self.playlists.set_visible(pl);
         self.pl_head.set_visible(pl && !rail);
@@ -460,7 +532,11 @@ impl Sidebar {
         let mixes = ctx.mixes.borrow().clone();
         *self.mix_ids.borrow_mut() = mixes.iter().map(|m| m.id.clone()).collect();
         for m in &mixes {
-            let row = self.row(mosaic(ctx, &m.tracks, 28, &["tiny"]).upcast(), &m.name, None);
+            let row = self.row(
+                mosaic(ctx, &m.tracks, 28, &["tiny"]).upcast(),
+                &m.name,
+                None,
+            );
             let b = row.child().and_downcast::<gtk::Box>().expect("row box");
             let e = eq();
             e.add_css_class("accent-eq");
@@ -484,14 +560,23 @@ impl Sidebar {
         let mut shown = Vec::new();
         for p in all {
             let (first, round) = match p.kind.as_str() {
-                "album" => (lib.album(&p.key).and_then(|a| a.tracks.first().copied()), false),
-                "artist" => (lib.artist(&p.key).and_then(|a| a.tracks.first().copied()), true),
+                "album" => (
+                    lib.album(&p.key).and_then(|a| a.tracks.first().copied()),
+                    false,
+                ),
+                "artist" => (
+                    lib.artist(&p.key).and_then(|a| a.tracks.first().copied()),
+                    true,
+                ),
                 _ => continue,
             };
             // Gone from the library (deleted or renamed): leave it out quietly.
-            let Some(t) = first.and_then(|id| lib.get(id)) else { continue };
+            let Some(t) = first.and_then(|id| lib.get(id)) else {
+                continue;
+            };
             let art = CoverThumb::new(28);
-            art.frame.add_css_class(if round { "round" } else { "tiny" });
+            art.frame
+                .add_css_class(if round { "round" } else { "tiny" });
             art.load(ctx, t);
             let row = self.row(art.frame.upcast(), &p.title, None);
             // Right-click to unpin.
@@ -647,10 +732,12 @@ impl Sidebar {
     pub fn set_youtube(&self, ctx: &Rc<Ctx>, playlists: &[crate::online::PlaylistRef]) {
         self.youtube.remove_all();
         let mut ids = vec!["LM".to_string()];
-        self.youtube.append(&self.row(icon("heart", 16).upcast(), "Liked Songs", None));
+        self.youtube
+            .append(&self.row(icon("heart", 16).upcast(), "Liked Songs", None));
         for p in playlists {
             ids.push(p.id.clone());
-            self.youtube.append(&self.row(icon("queue", 16).upcast(), &p.title, None));
+            self.youtube
+                .append(&self.row(icon("queue", 16).upcast(), &p.title, None));
         }
         *self.yt_ids.borrow_mut() = ids;
         self.has_youtube.set(true);

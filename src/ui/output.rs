@@ -39,17 +39,32 @@ impl Panel {
 /// Open the panel under `anchor`; it's built fresh each time (the device
 /// list changes) and torn down on close.
 pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
-    let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).width_request(500).css_classes(["output-panel"]).build();
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .width_request(500)
+        .css_classes(["output-panel"])
+        .build();
 
     let head = gtk::Box::builder().spacing(12).build();
-    let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    let titles = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .build();
     titles.append(&label("Audio Output", &["output-title"]));
     titles.append(&label("Choose where Raag plays", &["dim-label"]));
     head.append(&titles);
     if glib::find_program_in_path("gnome-control-center").is_some() {
-        let settings = gtk::Button::builder().label("Sound Settings").valign(gtk::Align::Start).css_classes(["output-settings"]).build();
+        let settings = gtk::Button::builder()
+            .label("Sound Settings")
+            .valign(gtk::Align::Start)
+            .css_classes(["output-settings"])
+            .build();
         settings.connect_clicked(|_| {
-            let _ = std::process::Command::new("gnome-control-center").arg("sound").spawn();
+            let _ = crate::host::command("gnome-control-center")
+                .arg("sound")
+                .spawn();
         });
         head.append(&settings);
     }
@@ -64,31 +79,65 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
         .row_spacing(10)
         .css_classes(["output-cards"])
         .build();
-    let looking = gtk::Box::builder().spacing(10).halign(gtk::Align::Center).margin_top(24).margin_bottom(24).build();
+    let looking = gtk::Box::builder()
+        .spacing(10)
+        .halign(gtk::Align::Center)
+        .margin_top(24)
+        .margin_bottom(24)
+        .build();
     looking.append(&adw::Spinner::new());
     looking.append(&label("Looking for outputs…", &["dim-label"]));
     cards.append(&looking);
     root.append(&cards);
 
     // Channels: stereo/mono, meters, balance, volume.
-    let channels = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).css_classes(["channels-card"]).build();
+    let channels = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(14)
+        .css_classes(["channels-card"])
+        .build();
     let chead = gtk::Box::builder().spacing(8).build();
     let ctitle = label("Channels", &["channels-title"]);
     ctitle.set_hexpand(true);
     chead.append(&ctitle);
-    let stereo = gtk::ToggleButton::builder().label("Stereo").css_classes(["chip"]).build();
-    let mono = gtk::ToggleButton::builder().label("Mono").css_classes(["chip"]).group(&stereo).build();
-    if ctx.pref_bool("audio.mono") { mono.set_active(true) } else { stereo.set_active(true) }
+    let stereo = gtk::ToggleButton::builder()
+        .label("Stereo")
+        .css_classes(["chip"])
+        .build();
+    let mono = gtk::ToggleButton::builder()
+        .label("Mono")
+        .css_classes(["chip"])
+        .group(&stereo)
+        .build();
+    if ctx.pref_bool("audio.mono") {
+        mono.set_active(true)
+    } else {
+        stereo.set_active(true)
+    }
     let c = ctx.clone();
     mono.connect_toggled(move |b| c.set_mono(b.is_active()));
     chead.append(&stereo);
     chead.append(&mono);
     channels.append(&chead);
 
-    let meters = gtk::Box::builder().spacing(26).halign(gtk::Align::Center).build();
+    let meters = gtk::Box::builder()
+        .spacing(26)
+        .halign(gtk::Align::Center)
+        .build();
     let meter = |name: &str| {
-        let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-        let bar = gtk::LevelBar::builder().orientation(gtk::Orientation::Vertical).inverted(true).min_value(0.0).max_value(1.0).height_request(96).width_request(22).css_classes(["meter"]).build();
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .build();
+        let bar = gtk::LevelBar::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .inverted(true)
+            .min_value(0.0)
+            .max_value(1.0)
+            .height_request(96)
+            .width_request(22)
+            .css_classes(["meter"])
+            .build();
         // No colour zones: one calm fill.
         for name in ["low", "high", "full"] {
             bar.remove_offset_value(Some(name));
@@ -121,7 +170,11 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
     let c = ctx.clone();
     balance.connect_value_changed(move |s| {
         // Snap to the middle so "centred" is easy to hit.
-        let v = if s.value().abs() < 0.06 { 0.0 } else { s.value() };
+        let v = if s.value().abs() < 0.06 {
+            0.0
+        } else {
+            s.value()
+        };
         c.set_balance(v);
     });
     bal_row.append(&balance);
@@ -133,7 +186,10 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
     volume.set_hexpand(true);
     volume.set_value(ctx.player.volume());
     volume.update_property(&[gtk::accessible::Property::Label("Volume")]);
-    let percent = label(&format!("{:.0}%", ctx.player.volume() * 100.0), &["dim-label", "numeric"]);
+    let percent = label(
+        &format!("{:.0}%", ctx.player.volume() * 100.0),
+        &["dim-label", "numeric"],
+    );
     percent.set_width_chars(4);
     percent.set_xalign(1.0);
     let (c, p) = (ctx.clone(), percent.clone());
@@ -146,9 +202,18 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
     channels.append(&vol_row);
     root.append(&channels);
 
-    let pop = gtk::Popover::builder().child(&root).position(gtk::PositionType::Top).css_classes(["output-popover"]).build();
+    let pop = gtk::Popover::builder()
+        .child(&root)
+        .position(gtk::PositionType::Top)
+        .css_classes(["output-popover"])
+        .build();
     pop.set_parent(anchor);
-    let panel = Rc::new(Panel { left, right, volume, percent });
+    let panel = Rc::new(Panel {
+        left,
+        right,
+        volume,
+        percent,
+    });
     ctx.output_panel.replace(Some(panel));
     ctx.player.set_meter(true);
     let c = ctx.clone();
@@ -188,8 +253,22 @@ fn show_cards(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, outputs: Vec<Output>) {
     let playing = ctx.player.state() == crate::player::PlayState::Playing;
     let shared = Rc::new(RefCell::new(outputs.clone()));
     for (i, o) in outputs.iter().enumerate() {
-        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_start(18).margin_end(14).margin_top(16).margin_bottom(16).build();
-        let disc = gtk::Box::builder().css_classes(["output-icon"]).halign(gtk::Align::Start).hexpand(false).width_request(52).height_request(52).margin_bottom(10).build();
+        let body = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .margin_start(18)
+            .margin_end(14)
+            .margin_top(16)
+            .margin_bottom(16)
+            .build();
+        let disc = gtk::Box::builder()
+            .css_classes(["output-icon"])
+            .halign(gtk::Align::Start)
+            .hexpand(false)
+            .width_request(52)
+            .height_request(52)
+            .margin_bottom(10)
+            .build();
         let i_ = icon(o.kind.icon(), 20);
         i_.set_hexpand(true);
         i_.set_halign(gtk::Align::Center);
@@ -214,7 +293,11 @@ fn show_cards(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, outputs: Vec<Output>) {
             set_eq_running(&bars, playing);
             over.add_overlay(&bars);
         }
-        let card = gtk::Button::builder().child(&over).css_classes(["output-card", "flat"]).tooltip_text(&o.name).build();
+        let card = gtk::Button::builder()
+            .child(&over)
+            .css_classes(["output-card", "flat"])
+            .tooltip_text(&o.name)
+            .build();
         if is_current {
             card.add_css_class("current");
         }
@@ -223,8 +306,12 @@ fn show_cards(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, outputs: Vec<Output>) {
         }
         let (c, list, cards_w) = (ctx.clone(), shared.clone(), cards.downgrade());
         card.connect_clicked(move |_| {
-            let Some(o) = list.borrow().get(i).cloned() else { return };
-            let Some(cards) = cards_w.upgrade() else { return };
+            let Some(o) = list.borrow().get(i).cloned() else {
+                return;
+            };
+            let Some(cards) = cards_w.upgrade() else {
+                return;
+            };
             match o.connect {
                 Some(path) => connect_then_play(&c, &cards, path, o.name),
                 None => {
@@ -241,7 +328,12 @@ fn show_cards(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, outputs: Vec<Output>) {
 /// Wake a paired Bluetooth device, then play there once it shows up.
 fn connect_then_play(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, path: String, name: String) {
     cards.remove_all();
-    let waiting = gtk::Box::builder().spacing(10).halign(gtk::Align::Center).margin_top(24).margin_bottom(24).build();
+    let waiting = gtk::Box::builder()
+        .spacing(10)
+        .halign(gtk::Align::Center)
+        .margin_top(24)
+        .margin_bottom(24)
+        .build();
     waiting.append(&adw::Spinner::new());
     waiting.append(&label(&format!("Connecting to {name}…"), &["dim-label"]));
     cards.append(&waiting);
@@ -261,12 +353,21 @@ fn connect_then_play(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, path: String, name: St
     });
     let (c, cards) = (ctx.clone(), cards.downgrade());
     glib::spawn_future_local(async move {
-        let Ok((result, outputs, name)) = rx.recv().await else { return };
+        let Ok((result, outputs, name)) = rx.recv().await else {
+            return;
+        };
         let Some(cards) = cards.upgrade() else { return };
-        match (result, outputs.iter().find(|o| o.name == name && o.connect.is_none())) {
+        match (
+            result,
+            outputs
+                .iter()
+                .find(|o| o.name == name && o.connect.is_none()),
+        ) {
             (Ok(()), Some(o)) => c.set_output(o),
             (Err(e), _) => c.ui().toast(&format!("Couldn’t connect to {name}: {e}")),
-            _ => c.ui().toast(&format!("{name} connected, but isn’t ready to play yet")),
+            _ => c
+                .ui()
+                .toast(&format!("{name} connected, but isn’t ready to play yet")),
         }
         c.note_outputs(&outputs);
         show_cards(&c, &cards, outputs);

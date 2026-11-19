@@ -12,7 +12,7 @@ Taara (तारा) is Hindi for "star". Each app in the family is one star: sm
 
 **One job per app.** An app does one thing completely. If a feature needs a paragraph to explain, it probably belongs in another app.
 
-**Yours, on your machine.** Data stays local by default. Any smart features run on-device, and the app says so plainly.
+**Yours, on your machine.** Data stays local by default. Nothing is sent anywhere unless the person connects an account themselves.
 
 **Warm, not loud.** Night and gold, generous space, round shapes. Never gradients, glows or sparkles.
 
@@ -90,12 +90,15 @@ App IDs use reverse DNS. Without a domain, use a GitHub organisation: `io.github
 | Raag | Play your music | `raag-icon.svg` | First app, in development |
 | Yaad | Keep your photos close | `yaad-icon.svg` | Planned |
 | Din | Plan your days | `din-icon.svg` | Planned |
+| Panna | Write, sketch and plan in one place | `panna-icon.svg` | Planned |
 
 **Raag** (राग) is the melodic framework of Indian classical music. Its icon is two beamed notes whose heads are a star and an ember star, on a Dark 3 body with the rising star in the corner.
 
 **Yaad** (याद) means memory in Hindi and Urdu. Its icon is two stacked photos of a night landscape where the star is the moon, on a Blue 3 body with the rising star in the corner. App ID: `io.github.taara_apps.Yaad`.
 
 **Din** (दिन) means day in Hindi and Urdu. Its icon is a month page whose days are small grey stars, with today marked as a gold star on a night disc, on a Purple 3 body with the rising star in the corner. App ID: `io.github.taara_apps.Din`.
+
+**Panna** (पन्ना) means page in Hindi and Urdu. Its icon is a page holding a heading, text lines, a small table and an ember hand-drawn mark, on a Green 5 body with the rising star in the corner. App ID: `io.github.taara_apps.Panna`.
 
 ## Voice
 

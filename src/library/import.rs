@@ -43,22 +43,43 @@ pub fn find(dir: &Path) -> Found {
         0 => String::new(),
         1 => titles[0].clone(),
         2 => format!("{} and {}", titles[0], titles[1]),
-        _ => format!("{}, {} and {} more", titles[0], titles[1], files.len().saturating_sub(2)),
+        _ => format!(
+            "{}, {} and {} more",
+            titles[0],
+            titles[1],
+            files.len().saturating_sub(2)
+        ),
     };
     Found { files, summary }
 }
 
 fn tags(p: &Path) -> (String, Option<String>) {
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Unknown").to_string();
-    let Ok(f) = lofty::read_from_path(p) else { return (stem, None) };
-    let Some(tag) = f.primary_tag().or_else(|| f.first_tag()) else { return (stem, None) };
+    let stem = p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Unknown")
+        .to_string();
+    let Ok(f) = lofty::read_from_path(p) else {
+        return (stem, None);
+    };
+    let Some(tag) = f.primary_tag().or_else(|| f.first_tag()) else {
+        return (stem, None);
+    };
     let title = tag.title().map(|t| t.to_string()).unwrap_or(stem);
-    let artist = tag.artist().map(|a| names::split_artists(&a).into_iter().next().unwrap_or_default());
+    let artist = tag.artist().map(|a| {
+        names::split_artists(&a)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    });
     (title, artist)
 }
 
 fn safe(s: &str) -> String {
-    let cleaned: String = s.chars().map(|c| if c == '/' || c == '\0' { '_' } else { c }).collect();
+    let cleaned: String = s
+        .chars()
+        .map(|c| if c == '/' || c == '\0' { '_' } else { c })
+        .collect();
     let t = cleaned.trim().trim_start_matches('.').to_string();
     if t.is_empty() { "Unknown".into() } else { t }
 }
@@ -86,11 +107,15 @@ pub fn import(files: &[PathBuf], root: &Path) -> (usize, Vec<String>) {
         let Some(name) = f.file_name() else { continue };
         let target = dir.join(name);
         if target.exists() {
-            errors.push(format!("{} is already in your library", name.to_string_lossy()));
+            errors.push(format!(
+                "{} is already in your library",
+                name.to_string_lossy()
+            ));
             continue;
         }
         let result = std::fs::create_dir_all(&dir).and_then(|_| {
-            std::fs::rename(f, &target).or_else(|_| std::fs::copy(f, &target).and_then(|_| std::fs::remove_file(f)))
+            std::fs::rename(f, &target)
+                .or_else(|_| std::fs::copy(f, &target).and_then(|_| std::fs::remove_file(f)))
         });
         match result {
             Ok(()) => {

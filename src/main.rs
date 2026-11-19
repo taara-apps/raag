@@ -3,6 +3,9 @@ mod audio;
 mod color;
 mod config;
 mod debug;
+#[cfg(feature = "devtools")]
+mod devtools;
+mod host;
 mod library;
 mod mpris;
 mod online;
@@ -15,7 +18,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 fn main() -> glib::ExitCode {
     debug::mark_start();
@@ -24,17 +27,26 @@ fn main() -> glib::ExitCode {
     // of LLVM: ~27 MB resident and startup time for a driver a real GPU never
     // uses. Without a hardware driver GTK simply falls back to OpenGL.
     // Left alone if the user chose drivers themselves.
-    if std::env::var_os("VK_LOADER_DRIVERS_DISABLE").is_none() && std::env::var_os("VK_DRIVER_FILES").is_none() && std::env::var_os("VK_ICD_FILENAMES").is_none() {
+    if std::env::var_os("VK_LOADER_DRIVERS_DISABLE").is_none()
+        && std::env::var_os("VK_DRIVER_FILES").is_none()
+        && std::env::var_os("VK_ICD_FILENAMES").is_none()
+    {
         // SAFETY: first thing in main, before any other thread exists.
         unsafe { std::env::set_var("VK_LOADER_DRIVERS_DISABLE", "*lvp*") };
     }
     gst::init().expect("GStreamer failed to initialize");
+    // The interface files (compiled from data/ui/*.blp) and other resources.
+    gio::resources_register_include!("raag.gresource").expect("Raag's resources are missing");
     debug::mark("GStreamer ready");
     glib::set_application_name(config::APP_NAME);
 
     // Snapshot runs get their own ID so they never hand off to (or disturb)
     // a Raag window that is already open.
-    let id = if debug::active() { format!("{}.Snapshot", config::APP_ID) } else { config::APP_ID.to_string() };
+    let id = if debug::active() {
+        format!("{}.Snapshot", config::APP_ID)
+    } else {
+        config::APP_ID.to_string()
+    };
     let app = adw::Application::builder().application_id(id).build();
     debug::mark("application created");
     let ctx: Rc<RefCell<Option<Rc<app::Ctx>>>> = Rc::default();
@@ -44,7 +56,11 @@ fn main() -> glib::ExitCode {
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("../data/style.css"));
         if let Some(display) = gtk::gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &css,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
             // The app icon (About, notifications) even before it's installed:
             // also look in this build's own icon folder.
             let icons = concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons");

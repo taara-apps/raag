@@ -50,7 +50,13 @@ impl<'a> Brain<'a> {
         for v in love.values_mut() {
             *v = (*v / max).clamp(0.0, 1.0);
         }
-        Brain { lib, stats, now, slot: hour_slot(now), artist_love: love }
+        Brain {
+            lib,
+            stats,
+            now,
+            slot: hour_slot(now),
+            artist_love: love,
+        }
     }
 
     pub fn is_fresh(&self, t: &Track) -> bool {
@@ -58,7 +64,10 @@ impl<'a> Brain<'a> {
     }
 
     fn artist_score(&self, t: &Track) -> f32 {
-        t.artists.iter().map(|a| self.artist_love.get(&names::key(a)).copied().unwrap_or(0.0)).fold(0.0, f32::max)
+        t.artists
+            .iter()
+            .map(|a| self.artist_love.get(&names::key(a)).copied().unwrap_or(0.0))
+            .fold(0.0, f32::max)
     }
 
     /// How likely you are to enjoy this right now.
@@ -83,7 +92,12 @@ impl<'a> Brain<'a> {
 
     /// Weighted shuffle that avoids back-to-back artists and versions of
     /// the same song, and favors what you like.
-    pub fn smart_shuffle(&self, ids: &[i64], first: Option<i64>, rng: &mut fastrand::Rng) -> Vec<i64> {
+    pub fn smart_shuffle(
+        &self,
+        ids: &[i64],
+        first: Option<i64>,
+        rng: &mut fastrand::Rng,
+    ) -> Vec<i64> {
         let mut pool: Vec<(&Track, f32)> = ids
             .iter()
             .filter(|id| Some(**id) != first)
@@ -112,7 +126,10 @@ impl<'a> Brain<'a> {
                 .iter()
                 .map(|(t, w)| {
                     let mut w = *w;
-                    if recent_artists.back().is_some_and(|a| a == t.primary_artist()) {
+                    if recent_artists
+                        .back()
+                        .is_some_and(|a| a == t.primary_artist())
+                    {
                         w *= 0.15;
                     } else if recent_artists.contains(&t.primary_artist().to_string()) {
                         w *= 0.5;
@@ -142,8 +159,16 @@ impl<'a> Brain<'a> {
 
     /// Songs that sound like they belong after `seed`: same artists, then
     /// their collaborators, weighted by affinity.
-    pub fn radio(&self, seed: i64, n: usize, exclude: &HashSet<i64>, rng: &mut fastrand::Rng) -> Vec<i64> {
-        let Some(seed_t) = self.lib.get(seed) else { return vec![] };
+    pub fn radio(
+        &self,
+        seed: i64,
+        n: usize,
+        exclude: &HashSet<i64>,
+        rng: &mut fastrand::Rng,
+    ) -> Vec<i64> {
+        let Some(seed_t) = self.lib.get(seed) else {
+            return vec![];
+        };
         let seed_artists: HashSet<&str> = seed_t.artists.iter().map(String::as_str).collect();
         let mut collaborators: HashSet<String> = HashSet::new();
         for a in &seed_t.artists {
@@ -156,10 +181,28 @@ impl<'a> Brain<'a> {
             .visible()
             .filter(|t| t.id != seed && !exclude.contains(&t.id) && t.group != seed_t.group)
             .map(|t| {
-                let shared = t.artists.iter().filter(|a| seed_artists.contains(a.as_str())).count() as f32;
-                let near = t.artists.iter().filter(|a| collaborators.contains(*a)).count() as f32;
-                let mood = if seed_t.is_chill() == t.is_chill() { 1.3 } else { 0.8 };
-                (t.id, self.affinity(t) * (1.0 + 3.0 * shared + 1.5 * near) * mood * (0.75 + rng.f32() * 0.5))
+                let shared = t
+                    .artists
+                    .iter()
+                    .filter(|a| seed_artists.contains(a.as_str()))
+                    .count() as f32;
+                let near = t
+                    .artists
+                    .iter()
+                    .filter(|a| collaborators.contains(*a))
+                    .count() as f32;
+                let mood = if seed_t.is_chill() == t.is_chill() {
+                    1.3
+                } else {
+                    0.8
+                };
+                (
+                    t.id,
+                    self.affinity(t)
+                        * (1.0 + 3.0 * shared + 1.5 * near)
+                        * mood
+                        * (0.75 + rng.f32() * 0.5),
+                )
             })
             .collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -168,7 +211,6 @@ impl<'a> Brain<'a> {
         mix.truncate(n);
         mix
     }
-
 
     fn slot_mix_title(&self) -> &'static str {
         match self.slot {
@@ -181,7 +223,9 @@ impl<'a> Brain<'a> {
     }
 
     pub fn greeting(&self) -> &'static str {
-        let hour = gtk::glib::DateTime::now_local().map(|d| d.hour()).unwrap_or(12);
+        let hour = gtk::glib::DateTime::now_local()
+            .map(|d| d.hour())
+            .unwrap_or(12);
         match hour {
             0..=4 => "Up late",
             5..=11 => "Good morning",
@@ -195,9 +239,10 @@ impl<'a> Brain<'a> {
         let mut names: Vec<&str> = Vec::new();
         for id in ids {
             if let Some(t) = self.lib.get(*id)
-                && !names.contains(&t.primary_artist()) {
-                    names.push(t.primary_artist());
-                }
+                && !names.contains(&t.primary_artist())
+            {
+                names.push(t.primary_artist());
+            }
         }
         match names.len() {
             0 => String::new(),
@@ -223,7 +268,13 @@ impl<'a> Brain<'a> {
             if shelf.tracks.len() < 3 {
                 continue;
             }
-            out.push(Mix { id, name, artists: self.artists_of(&shelf.tracks), tracks: shelf.tracks, now_label: now });
+            out.push(Mix {
+                id,
+                name,
+                artists: self.artists_of(&shelf.tracks),
+                tracks: shelf.tracks,
+                now_label: now,
+            });
         }
         out
     }
@@ -272,13 +323,19 @@ impl<'a> Brain<'a> {
             .iter()
             .filter(|a| a.tracks.len() >= 3)
             .map(|a| {
-                let love = self.artist_love.get(&names::key(&a.name)).copied().unwrap_or(0.0);
+                let love = self
+                    .artist_love
+                    .get(&names::key(&a.name))
+                    .copied()
+                    .unwrap_or(0.0);
                 (a.name.as_str(), love * 10.0 + a.tracks.len() as f32 * 0.1)
             })
             .collect();
         top.sort_by(|a, b| b.1.total_cmp(&a.1));
         for (name, _) in top.into_iter().take(2) {
-            let Some(artist) = self.lib.artist(name) else { continue };
+            let Some(artist) = self.lib.artist(name) else {
+                continue;
+            };
             let seed = artist.tracks[rng.usize(..artist.tracks.len())];
             let mut ids = vec![seed];
             ids.extend(self.radio(seed, 24, &HashSet::new(), &mut rng));
@@ -288,7 +345,11 @@ impl<'a> Brain<'a> {
             });
         }
 
-        let chill: Vec<i64> = visible.iter().filter(|t| t.is_chill()).map(|t| t.id).collect();
+        let chill: Vec<i64> = visible
+            .iter()
+            .filter(|t| t.is_chill())
+            .map(|t| t.id)
+            .collect();
         if chill.len() >= 3 {
             shelves.push(Shelf {
                 title: "Lofi & chill".into(),
@@ -296,7 +357,11 @@ impl<'a> Brain<'a> {
             });
         }
 
-        let remixes: Vec<i64> = visible.iter().filter(|t| t.is_remix()).map(|t| t.id).collect();
+        let remixes: Vec<i64> = visible
+            .iter()
+            .filter(|t| t.is_remix())
+            .map(|t| t.id)
+            .collect();
         if remixes.len() >= 3 {
             shelves.push(Shelf {
                 title: "Mashups & remixes".into(),
@@ -305,7 +370,11 @@ impl<'a> Brain<'a> {
         }
 
         if !self.stats.is_empty() {
-            let unplayed: Vec<i64> = visible.iter().filter(|t| self.stats.get(t.id).is_none()).map(|t| t.id).collect();
+            let unplayed: Vec<i64> = visible
+                .iter()
+                .filter(|t| self.stats.get(t.id).is_none())
+                .map(|t| t.id)
+                .collect();
             if unplayed.len() >= 5 {
                 shelves.push(Shelf {
                     title: "Not played yet".into(),

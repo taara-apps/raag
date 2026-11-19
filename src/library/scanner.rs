@@ -13,11 +13,16 @@ use super::db::{Db, TrackRow};
 use crate::color;
 use crate::smart::names;
 
-const AUDIO_EXT: &[&str] = &["mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "webm", "mka", "wma", "alac"];
+const AUDIO_EXT: &[&str] = &[
+    "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "webm", "mka", "wma", "alac",
+];
 const SKIP_DIRS: &[&str] = &["target", "node_modules", "__pycache__"];
 
 pub enum ScanEvent {
-    Progress { done: usize, total: usize },
+    Progress {
+        done: usize,
+        total: usize,
+    },
     /// A batch of changes was committed; the UI can show them already.
     Batch,
     Done(ScanSummary),
@@ -52,7 +57,11 @@ pub fn is_partial(path: &Path) -> bool {
         || lower.starts_with('.')
 }
 
-pub fn spawn(db_path: PathBuf, roots: Vec<PathBuf>, cover_dir: PathBuf) -> async_channel::Receiver<ScanEvent> {
+pub fn spawn(
+    db_path: PathBuf,
+    roots: Vec<PathBuf>,
+    cover_dir: PathBuf,
+) -> async_channel::Receiver<ScanEvent> {
     let (tx, rx) = async_channel::unbounded();
     std::thread::spawn(move || {
         let ev = match run(&db_path, &roots, &cover_dir, &tx) {
@@ -65,16 +74,23 @@ pub fn spawn(db_path: PathBuf, roots: Vec<PathBuf>, cover_dir: PathBuf) -> async
 }
 
 fn unix(t: SystemTime) -> i64 {
-    t.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    t.duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn collect_files(roots: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
     let mut out = Vec::new();
     for root in roots {
-        let walker = walkdir::WalkDir::new(root).follow_links(true).into_iter().filter_entry(|e| {
-            let name = e.file_name().to_str().unwrap_or("");
-            e.depth() == 0 || !(name.starts_with('.') || (e.file_type().is_dir() && SKIP_DIRS.contains(&name)))
-        });
+        let walker = walkdir::WalkDir::new(root)
+            .follow_links(true)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_str().unwrap_or("");
+                e.depth() == 0
+                    || !(name.starts_with('.')
+                        || (e.file_type().is_dir() && SKIP_DIRS.contains(&name)))
+            });
         for entry in walker.flatten() {
             let p = entry.path();
             if entry.file_type().is_file() && is_audio(p) && !is_partial(p) {
@@ -85,7 +101,12 @@ fn collect_files(roots: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
     out
 }
 
-fn run(db_path: &Path, roots: &[PathBuf], cover_dir: &Path, tx: &async_channel::Sender<ScanEvent>) -> Result<ScanSummary> {
+fn run(
+    db_path: &Path,
+    roots: &[PathBuf],
+    cover_dir: &Path,
+    tx: &async_channel::Sender<ScanEvent>,
+) -> Result<ScanSummary> {
     let db = Db::open(db_path)?;
     let known = db.file_index()?;
     let files = collect_files(roots);
@@ -123,16 +144,22 @@ fn run(db_path: &Path, roots: &[PathBuf], cover_dir: &Path, tx: &async_channel::
         if batch.len() >= 40 {
             flush(&mut batch, &mut summary)?;
         }
-        let Some(path_str) = path.to_str().map(str::to_string) else { continue };
-        let Ok(meta) = std::fs::metadata(path) else { continue };
+        let Some(path_str) = path.to_str().map(str::to_string) else {
+            continue;
+        };
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
         let mtime = meta.modified().map(unix).unwrap_or(0);
         let size = meta.len() as i64;
 
         if let Some(&(_, k_mtime, k_size)) = known.get(&path_str)
-            && k_mtime == mtime && k_size == size {
-                seen.insert(path_str);
-                continue;
-            }
+            && k_mtime == mtime
+            && k_size == size
+        {
+            seen.insert(path_str);
+            continue;
+        }
         // Still being written? The folder watcher will bring us back.
         if now - mtime < 3 {
             summary.pending += 1;
@@ -195,7 +222,10 @@ fn read_track(
     let props = tagged.properties();
     let mut row = TrackRow {
         duration_ms: props.duration().as_millis() as u64,
-        bitrate: props.audio_bitrate().or(props.overall_bitrate()).unwrap_or(0),
+        bitrate: props
+            .audio_bitrate()
+            .or(props.overall_bitrate())
+            .unwrap_or(0),
         ..Default::default()
     };
 
@@ -219,7 +249,9 @@ fn read_track(
             .or_else(|| tag.get_string(ItemKey::UnsyncLyrics))
             .map(str::to_string)
             .filter(|l| !l.trim().is_empty());
-        row.source_id = tag.items().find_map(|it| it.value().text().and_then(names::youtube_id));
+        row.source_id = tag
+            .items()
+            .find_map(|it| it.value().text().and_then(names::youtube_id));
         picture = tag
             .pictures()
             .iter()
@@ -247,7 +279,9 @@ fn read_track(
         let palette = match palettes.get(&key) {
             Some(p) => p.clone(),
             None => {
-                let p = db.palette_for_cover(&key).or_else(|| cache_cover(&bytes, &key, cover_dir));
+                let p = db
+                    .palette_for_cover(&key)
+                    .or_else(|| cache_cover(&bytes, &key, cover_dir));
                 palettes.insert(key.clone(), p.clone());
                 p
             }
@@ -288,7 +322,9 @@ pub fn cache_cover(bytes: &[u8], key: &str, cover_dir: &Path) -> Option<String> 
             }
         }
     }
-    let small = img.resize_exact(40, 40, image::imageops::FilterType::Triangle).to_rgb8();
+    let small = img
+        .resize_exact(40, 40, image::imageops::FilterType::Triangle)
+        .to_rgb8();
     Some(color::extract(small.as_raw()).encode())
 }
 

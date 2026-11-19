@@ -45,7 +45,9 @@ mod imp {
 
     impl WidgetImpl for Backdrop {
         fn snapshot(&self, s: &gtk::Snapshot) {
-            let Some(vibe) = self.vibe.borrow().clone() else { return };
+            let Some(vibe) = self.vibe.borrow().clone() else {
+                return;
+            };
             let obj = self.obj();
             let (w, h) = (obj.width() as f32, obj.height() as f32);
             // Plain look: the window's own background shows through.
@@ -59,7 +61,15 @@ mod imp {
         }
     }
 
-    fn glow(s: &gtk::Snapshot, full: &graphene::Rect, x: f32, y: f32, rx: f32, ry: f32, c: gdk::RGBA) {
+    fn glow(
+        s: &gtk::Snapshot,
+        full: &graphene::Rect,
+        x: f32,
+        y: f32,
+        rx: f32,
+        ry: f32,
+        c: gdk::RGBA,
+    ) {
         let clear = gdk::RGBA::new(c.red(), c.green(), c.blue(), 0.0);
         s.append_radial_gradient(
             full,
@@ -76,10 +86,18 @@ mod imp {
     fn drifting_cover(s: &gtk::Snapshot, vibe: &Vibe, w: f32, h: f32, alpha: f32, zoom_base: f32) {
         let t = vibe.time.get() as f32;
         let motion = vibe.motion.get();
-        let zoom = zoom_base + if motion { 0.1 * (t * 0.157).sin().abs() + vibe.bass.get() * 0.05 } else { 0.0 };
+        let zoom = zoom_base
+            + if motion {
+                0.1 * (t * 0.157).sin().abs() + vibe.bass.get() * 0.05
+            } else {
+                0.0
+            };
         let side = w.max(h) * zoom;
         let (cx, cy) = if motion {
-            (w / 2.0 - (t * 0.157).sin() * w * 0.04, h / 2.0 + (t * 0.121).cos() * h * 0.03)
+            (
+                w / 2.0 - (t * 0.157).sin() * w * 0.04,
+                h / 2.0 + (t * 0.121).cos() * h * 0.03,
+            )
         } else {
             (w / 2.0, h / 2.0)
         };
@@ -117,11 +135,39 @@ mod imp {
 
         // Three wandering blobs (the design's d1/d2/d3 drifts).
         let m = |a: f32, b: f32| if motion { (t * a).sin() * b } else { 0.0 };
-        let c3 = [(p.accent[0] + p.second[0]) / 2.0, (p.accent[1] + p.second[1]) / 2.0, (p.accent[2] + p.second[2]) / 2.0];
+        let c3 = [
+            (p.accent[0] + p.second[0]) / 2.0,
+            (p.accent[1] + p.second[1]) / 2.0,
+            (p.accent[2] + p.second[2]) / 2.0,
+        ];
         let blob = 0.5 + bass * 0.25;
-        glow(s, &full, 140.0 + m(0.29, 140.0), 100.0 + m(0.21, 90.0), 520.0, 520.0, rgba(p.accent, blob));
-        glow(s, &full, w - 130.0 + m(0.24, -180.0), h - 70.0 + m(0.19, -90.0), 480.0, 480.0, rgba(p.second, blob));
-        glow(s, &full, w * 0.36 + 190.0 + m(0.35, 110.0), h * 0.28 + 190.0 + m(0.33, -130.0), 330.0, 330.0, rgba(c3, blob * 0.9));
+        glow(
+            s,
+            &full,
+            140.0 + m(0.29, 140.0),
+            100.0 + m(0.21, 90.0),
+            520.0,
+            520.0,
+            rgba(p.accent, blob),
+        );
+        glow(
+            s,
+            &full,
+            w - 130.0 + m(0.24, -180.0),
+            h - 70.0 + m(0.19, -90.0),
+            480.0,
+            480.0,
+            rgba(p.second, blob),
+        );
+        glow(
+            s,
+            &full,
+            w * 0.36 + 190.0 + m(0.35, 110.0),
+            h * 0.28 + 190.0 + m(0.33, -130.0),
+            330.0,
+            330.0,
+            rgba(c3, blob * 0.9),
+        );
 
         // radial-gradient(ellipse at 70% 45%, rgba(10,10,14,.25), rgba(10,10,14,.62))
         s.append_radial_gradient(
@@ -148,8 +194,24 @@ mod imp {
         s.append_color(&rgba(color::tint(p.accent, 0.18, 0.03), 1.0), &full);
         let band = 460.0f32.min(h);
         let top = graphene::Rect::new(0.0, 0.0, w, band);
-        glow(s, &top, w * 0.88, 0.0, w * 0.55 * 0.7, band * 0.75 * 0.7, rgba(color::tint(p.accent, 0.62, 0.18), 0.30));
-        glow(s, &top, w * 0.08, 0.0, w * 0.45 * 0.7, band * 0.6 * 0.7, rgba(color::tint(p.second, 0.6, 0.16), 0.22));
+        glow(
+            s,
+            &top,
+            w * 0.88,
+            0.0,
+            w * 0.55 * 0.7,
+            band * 0.75 * 0.7,
+            rgba(color::tint(p.accent, 0.62, 0.18), 0.30),
+        );
+        glow(
+            s,
+            &top,
+            w * 0.08,
+            0.0,
+            w * 0.45 * 0.7,
+            band * 0.6 * 0.7,
+            rgba(color::tint(p.second, 0.6, 0.16), 0.22),
+        );
     }
 }
 
@@ -168,11 +230,18 @@ impl Backdrop {
         obj.imp().vibe.replace(Some(vibe));
         obj.imp().mode.set(mode);
         let weak = obj.downgrade();
-        obj.imp().vibe.borrow().as_ref().expect("vibe").on_wake(move || {
-            let Some(w) = weak.upgrade() else { return false };
-            w.ensure_tick();
-            true
-        });
+        obj.imp()
+            .vibe
+            .borrow()
+            .as_ref()
+            .expect("vibe")
+            .on_wake(move || {
+                let Some(w) = weak.upgrade() else {
+                    return false;
+                };
+                w.ensure_tick();
+                true
+            });
         obj.connect_map(|w| w.ensure_tick());
         obj
     }
@@ -185,12 +254,20 @@ impl Backdrop {
             return;
         }
         // Sound and play/pause don't move the aura; only a colour fade does.
-        if imp.mode.get() == Mode::Aura && !imp.vibe.borrow().as_ref().is_some_and(|v| v.palette_changing()) {
+        if imp.mode.get() == Mode::Aura
+            && !imp
+                .vibe
+                .borrow()
+                .as_ref()
+                .is_some_and(|v| v.palette_changing())
+        {
             return;
         }
         let id = self.add_tick_callback(|w, clock| {
             let imp = w.imp();
-            let Some(vibe) = imp.vibe.borrow().clone() else { return glib::ControlFlow::Break };
+            let Some(vibe) = imp.vibe.borrow().clone() else {
+                return glib::ControlFlow::Break;
+            };
             let moved = vibe.tick(clock.frame_time());
             // The library aura sits behind everything: repainting it each frame
             // would repaint the whole window, so it only moves on track change.
@@ -242,30 +319,70 @@ mod cover_imp {
         }
 
         fn snapshot(&self, s: &gtk::Snapshot) {
-            let Some(vibe) = self.vibe.borrow().clone() else { return };
+            let Some(vibe) = self.vibe.borrow().clone() else {
+                return;
+            };
             let obj = self.obj();
             let (w, h) = (obj.width() as f32, obj.height() as f32);
             let base = (self.size.get() as f32).min(w.min(h) - 40.0).max(1.0);
             let motion = vibe.motion.get();
             // breath runs 0.92 (paused) → 1.0 (playing); the design uses .86 → 1.
             let scale = 0.86 + (vibe.breath.get() - 0.92) / 0.08 * 0.14;
-            let scale = scale * if motion { 1.0 + vibe.bass.get() * 0.02 } else { 1.0 };
+            let scale = scale
+                * if motion {
+                    1.0 + vibe.bass.get() * 0.02
+                } else {
+                    1.0
+                };
             let t = vibe.time.get() as f32;
-            let float = if motion { -(t * std::f32::consts::TAU / 7.0).sin().abs() * 10.0 } else { 0.0 };
+            let float = if motion {
+                -(t * std::f32::consts::TAU / 7.0).sin().abs() * 10.0
+            } else {
+                0.0
+            };
             let side = base * scale;
             let rect = graphene::Rect::new((w - side) / 2.0, (h - side) / 2.0 + float, side, side);
             let rr = gsk::RoundedRect::from_rect(rect, 18.0 * scale);
             let p = vibe.palette();
             let playing = vibe.playing.get();
-            let glow_c = color::tint([(p.accent[0] + p.second[0]) / 2.0, (p.accent[1] + p.second[1]) / 2.0, (p.accent[2] + p.second[2]) / 2.0], 0.6, 0.15);
+            let glow_c = color::tint(
+                [
+                    (p.accent[0] + p.second[0]) / 2.0,
+                    (p.accent[1] + p.second[1]) / 2.0,
+                    (p.accent[2] + p.second[2]) / 2.0,
+                ],
+                0.6,
+                0.15,
+            );
             let album = crate::ui::album_colours();
             if playing && album {
                 s.append_outset_shadow(&rr, &rgba(glow_c, 0.8), 0.0, 34.0, -22.0, 70.0);
-                s.append_outset_shadow(&rr, &gdk::RGBA::new(0.0, 0.0, 0.0, 0.28), 0.0, 8.0, 0.0, 22.0);
+                s.append_outset_shadow(
+                    &rr,
+                    &gdk::RGBA::new(0.0, 0.0, 0.0, 0.28),
+                    0.0,
+                    8.0,
+                    0.0,
+                    22.0,
+                );
             } else if playing {
-                s.append_outset_shadow(&rr, &gdk::RGBA::new(0.0, 0.0, 0.0, 0.3), 0.0, 10.0, -8.0, 30.0);
+                s.append_outset_shadow(
+                    &rr,
+                    &gdk::RGBA::new(0.0, 0.0, 0.0, 0.3),
+                    0.0,
+                    10.0,
+                    -8.0,
+                    30.0,
+                );
             } else {
-                s.append_outset_shadow(&rr, &gdk::RGBA::new(0.0, 0.0, 0.0, 0.45), 0.0, 10.0, -14.0, 30.0);
+                s.append_outset_shadow(
+                    &rr,
+                    &gdk::RGBA::new(0.0, 0.0, 0.0, 0.45),
+                    0.0,
+                    10.0,
+                    -14.0,
+                    30.0,
+                );
             }
             s.push_rounded_clip(&rr);
             match vibe.cover.borrow().as_ref() {
@@ -278,7 +395,10 @@ mod cover_imp {
                     &rect,
                     &graphene::Point::new(rect.x(), rect.y()),
                     &graphene::Point::new(rect.x() + side, rect.y() + side),
-                    &[gsk::ColorStop::new(0.0, rgba(p.accent, 1.0)), gsk::ColorStop::new(1.0, rgba(p.second, 1.0))],
+                    &[
+                        gsk::ColorStop::new(0.0, rgba(p.accent, 1.0)),
+                        gsk::ColorStop::new(1.0, rgba(p.second, 1.0)),
+                    ],
                 ),
             }
             s.pop();
@@ -299,11 +419,18 @@ impl FloatingCover {
         obj.imp().size.set(size);
         obj.set_halign(gtk::Align::Center);
         let weak = obj.downgrade();
-        obj.imp().vibe.borrow().as_ref().expect("vibe").on_wake(move || {
-            let Some(w) = weak.upgrade() else { return false };
-            w.ensure_tick();
-            true
-        });
+        obj.imp()
+            .vibe
+            .borrow()
+            .as_ref()
+            .expect("vibe")
+            .on_wake(move || {
+                let Some(w) = weak.upgrade() else {
+                    return false;
+                };
+                w.ensure_tick();
+                true
+            });
         obj.connect_map(|w| w.ensure_tick());
         obj
     }
@@ -316,7 +443,12 @@ impl FloatingCover {
         }
         let id = self.add_tick_callback(|w, clock| {
             let imp = w.imp();
-            let (moved, due) = imp.vibe.borrow().as_ref().map(|v| (v.tick(clock.frame_time()), v.frame_due(clock.frame_time()))).unwrap_or((false, true));
+            let (moved, due) = imp
+                .vibe
+                .borrow()
+                .as_ref()
+                .map(|v| (v.tick(clock.frame_time()), v.frame_due(clock.frame_time())))
+                .unwrap_or((false, true));
             if due || !moved {
                 w.queue_draw();
             }
@@ -351,7 +483,9 @@ mod ring_imp {
 
     impl WidgetImpl for PulseRing {
         fn snapshot(&self, s: &gtk::Snapshot) {
-            let Some(vibe) = self.vibe.borrow().clone() else { return };
+            let Some(vibe) = self.vibe.borrow().clone() else {
+                return;
+            };
             if !vibe.playing.get() || !crate::ui::album_colours() {
                 return;
             }
@@ -364,7 +498,11 @@ mod ring_imp {
             let rect = graphene::Rect::new(w / 2.0 - r, h / 2.0 - r, r * 2.0, r * 2.0);
             let b = gsk::PathBuilder::new();
             b.add_rounded_rect(&gsk::RoundedRect::from_rect(rect, r));
-            s.append_stroke(&b.to_path(), &gsk::Stroke::new(2.0), &gdk::RGBA::new(c.red(), c.green(), c.blue(), 0.6 * (1.0 - t)));
+            s.append_stroke(
+                &b.to_path(),
+                &gsk::Stroke::new(2.0),
+                &gdk::RGBA::new(c.red(), c.green(), c.blue(), 0.6 * (1.0 - t)),
+            );
         }
     }
 }
@@ -384,11 +522,18 @@ impl PulseRing {
         obj.add_css_class("pulse-ring");
         obj.imp().vibe.replace(Some(vibe));
         let weak = obj.downgrade();
-        obj.imp().vibe.borrow().as_ref().expect("vibe").on_wake(move || {
-            let Some(w) = weak.upgrade() else { return false };
-            w.ensure_tick();
-            true
-        });
+        obj.imp()
+            .vibe
+            .borrow()
+            .as_ref()
+            .expect("vibe")
+            .on_wake(move || {
+                let Some(w) = weak.upgrade() else {
+                    return false;
+                };
+                w.ensure_tick();
+                true
+            });
         obj.connect_map(|w| w.ensure_tick());
         obj
     }
@@ -400,10 +545,15 @@ impl PulseRing {
         }
         let id = self.add_tick_callback(|w, clock| {
             let imp = w.imp();
-            let (playing, due) = imp.vibe.borrow().as_ref().map(|v| {
-                v.tick(clock.frame_time());
-                (v.playing.get(), v.frame_due(clock.frame_time()))
-            }).unwrap_or((false, true));
+            let (playing, due) = imp
+                .vibe
+                .borrow()
+                .as_ref()
+                .map(|v| {
+                    v.tick(clock.frame_time());
+                    (v.playing.get(), v.frame_due(clock.frame_time()))
+                })
+                .unwrap_or((false, true));
             if due || !playing {
                 w.queue_draw();
             }

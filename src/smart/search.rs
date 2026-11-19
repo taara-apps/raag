@@ -19,7 +19,9 @@ const TYPO: f32 = 0.45;
 
 impl Query {
     pub fn new(q: &str) -> Query {
-        Query { words: words(q).into_iter().map(|w| w.chars().collect()).collect() }
+        Query {
+            words: words(q).into_iter().map(|w| w.chars().collect()).collect(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -37,7 +39,11 @@ impl Query {
             .map(|(text, weight)| {
                 let ws = words(text);
                 let joined: Vec<char> = ws.concat().chars().collect();
-                (ws.into_iter().map(|w| w.chars().collect()).collect(), joined, *weight)
+                (
+                    ws.into_iter().map(|w| w.chars().collect()).collect(),
+                    joined,
+                    *weight,
+                )
             })
             .collect();
         let mut total = 0.0;
@@ -109,7 +115,9 @@ fn within(a: &[char], b: &[char], max: usize) -> bool {
         let mut row_min = usize::MAX;
         for j in 1..=m {
             let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut v = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            let mut v = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
             if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
                 v = v.min(d[i - 2][j - 2] + 1);
             }
@@ -181,12 +189,24 @@ mod tests {
     #[test]
     fn forgives_typos_spaces_accents_and_half_words() {
         assert!(s("softly", "Softly", "Karan Aujla").is_some());
-        assert!(s("softyl", "Softly", "Karan Aujla").is_some(), "swapped letters");
-        assert!(s("karan aujal", "Softly", "Karan Aujla").is_some(), "a typo");
-        assert!(s("karanaujla", "Softly", "Karan Aujla").is_some(), "no space");
+        assert!(
+            s("softyl", "Softly", "Karan Aujla").is_some(),
+            "swapped letters"
+        );
+        assert!(
+            s("karan aujal", "Softly", "Karan Aujla").is_some(),
+            "a typo"
+        );
+        assert!(
+            s("karanaujla", "Softly", "Karan Aujla").is_some(),
+            "no space"
+        );
         assert!(s("beyonce", "Halo", "Beyoncé").is_some(), "accents");
         assert!(s("auj", "Softly", "Karan Aujla").is_some(), "half a word");
-        assert!(s("SOFTLY karan", "Softly", "Karan Aujla").is_some(), "case, any order");
+        assert!(
+            s("SOFTLY karan", "Softly", "Karan Aujla").is_some(),
+            "case, any order"
+        );
     }
 
     #[test]

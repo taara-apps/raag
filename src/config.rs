@@ -5,6 +5,8 @@ use gtk::{gio, glib};
 
 pub const APP_ID: &str = "io.github.taara_apps.Raag";
 pub const APP_NAME: &str = "Raag";
+/// Where build.rs puts the interface files and other resources.
+pub const RESOURCES: &str = "/io/github/taara_apps/Raag";
 
 pub struct Paths {
     pub db: PathBuf,
@@ -19,7 +21,10 @@ impl Paths {
         let covers = cache.join("covers");
         let _ = std::fs::create_dir_all(&data);
         let _ = std::fs::create_dir_all(&covers);
-        Paths { db: data.join("library.db"), covers }
+        Paths {
+            db: data.join("library.db"),
+            covers,
+        }
     }
 }
 
@@ -40,14 +45,20 @@ fn renamed(base: &Path, may_move: &mut Option<bool>) -> PathBuf {
     match std::fs::rename(&old, &new) {
         Ok(()) => new,
         Err(e) => {
-            eprintln!("raag: couldn’t move {} to {}: {e}", old.display(), new.display());
+            eprintln!(
+                "raag: couldn’t move {} to {}: {e}",
+                old.display(),
+                new.display()
+            );
             old
         }
     }
 }
 
 fn cadence_running() -> bool {
-    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return false };
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return false;
+    };
     bus.call_sync(
         Some("org.freedesktop.DBus"),
         "/org/freedesktop/DBus",
@@ -87,7 +98,10 @@ mod tests {
 
         // Free to move: everything ends up under the new name.
         assert_eq!(renamed(&base, &mut Some(true)), base.join("raag"));
-        assert_eq!(std::fs::read_to_string(base.join("raag/library.db")).unwrap(), "songs");
+        assert_eq!(
+            std::fs::read_to_string(base.join("raag/library.db")).unwrap(),
+            "songs"
+        );
         assert!(!base.join("cadence").exists());
 
         // Afterwards (or on a fresh install) it's always the new folder.

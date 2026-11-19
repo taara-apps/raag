@@ -174,6 +174,9 @@ meson test -C _build          # Cargo's tests, plus checks of the data files
 meson install -C _build
 ```
 
+`-Dprofile=development` builds the development version
+(`io.github.taara_apps.Raag.Devel`) instead.
+
 `install-local.sh` puts Raag in `~/.local`: the app in `~/.local/bin`, plus
 its launcher, icon and settings schema, so it shows up in the app grid and in
 GNOME's media controls. Nothing is installed system-wide and it needs no
@@ -214,11 +217,12 @@ and runs on any distro with Flatpak:
 
 ```sh
 flatpak-builder --user --install --force-clean build-dir build-aux/io.github.taara_apps.Raag.Devel.json
-flatpak run io.github.taara_apps.Raag
+flatpak run io.github.taara_apps.Raag.Devel
 ```
 
-It keeps its own library and settings, separate from an install in
-`~/.local`. Inside it, Raag starts gytmdl's Python, `pw-dump` and Settings
+It's a development build, `io.github.taara_apps.Raag.Devel`, with a striped
+header bar, so it installs next to a release and shows up separately in the
+app grid. It keeps its own library and settings. Inside it, Raag starts gytmdl's Python, `pw-dump` and Settings
 on your computer through `flatpak-spawn --host`, so YouTube Music and the
 list of outputs work and the sandbox itself never reads your browser's
 login. That needs host access (`--talk-name=org.freedesktop.Flatpak`),

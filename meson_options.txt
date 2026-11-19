@@ -1,0 +1,7 @@
+option(
+  'profile',
+  type: 'combo',
+  choices: ['default', 'development'],
+  value: 'default',
+  description: 'development builds use the app ID io.github.taara_apps.Raag.Devel, so they can be installed next to a release',
+)

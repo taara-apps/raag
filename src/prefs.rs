@@ -6,7 +6,7 @@ use gtk::gio;
 use gtk::glib::{self, prelude::ToVariant};
 use gtk::prelude::*;
 
-use crate::config::APP_ID;
+use crate::config::SCHEMA_ID;
 use crate::library::db::Db;
 
 pub struct Prefs {
@@ -167,9 +167,9 @@ fn schema() -> gio::SettingsSchema {
     [built, installed]
         .iter()
         .flatten()
-        .find_map(|s| s.lookup(APP_ID, true))
+        .find_map(|s| s.lookup(SCHEMA_ID, true))
         .unwrap_or_else(|| {
-            panic!("the {APP_ID} settings schema isn't installed: run scripts/install-local.sh")
+            panic!("the {SCHEMA_ID} settings schema isn't installed: run scripts/install-local.sh")
         })
 }
 

@@ -67,6 +67,7 @@ sed "s|^Exec=raag|Exec=\"$bin\"|" "$here/share/applications/$id.desktop" > "$sha
 chmod 644 "$share/applications/$id.desktop"
 install -Dm644 "$here/share/metainfo/$id.metainfo.xml" "$share/metainfo/$id.metainfo.xml"
 install -Dm644 "$here/share/icons/hicolor/scalable/apps/$id.svg" "$share/icons/hicolor/scalable/apps/$id.svg"
+install -Dm644 "$here/share/icons/hicolor/symbolic/apps/$id-symbolic.svg" "$share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 install -Dm644 "$here/share/glib-2.0/schemas/$id.gschema.xml" "$share/glib-2.0/schemas/$id.gschema.xml"
 glib-compile-schemas "$share/glib-2.0/schemas"
 gtk-update-icon-cache -q -t "$share/icons/hicolor" 2>/dev/null || true

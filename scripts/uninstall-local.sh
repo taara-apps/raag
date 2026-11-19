@@ -67,6 +67,7 @@ remove "$HOME/.local/bin/raag"
 remove "$local_share/applications/$id.desktop"
 remove "$local_share/metainfo/$id.metainfo.xml"
 remove "$local_share/icons/hicolor/scalable/apps/$id.svg"
+remove "$local_share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 remove "$schemas/$id.gschema.xml"
 
 # Recompile the other apps' schemas. With none left, glib-compile-schemas

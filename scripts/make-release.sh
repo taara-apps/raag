@@ -25,8 +25,8 @@ if [ -n "$(git status --porcelain)" ]; then
   echo "Commit your changes first: the source tarball is made from the last commit." >&2
   exit 1
 fi
-if ! grep -q "<release version=\"$version\"" "data/$id.metainfo.xml"; then
-  echo "Add <release version=\"$version\" date=\"…\"> to data/$id.metainfo.xml first." >&2
+if ! grep -q "<release version=\"$version\"" "data/$id.metainfo.xml.in"; then
+  echo "Add <release version=\"$version\" date=\"…\"> to data/$id.metainfo.xml.in first." >&2
   exit 1
 fi
 if [ -e "$out" ]; then
@@ -74,9 +74,12 @@ echo "Packing the app…"
 name="raag-$version-$(uname -m)-linux"
 d="$stage/$name"
 install -Dm755 "$app" "$d/raag"
-install -Dm644 "data/$id.desktop" "$d/share/applications/$id.desktop"
-install -Dm644 "data/$id.metainfo.xml" "$d/share/metainfo/$id.metainfo.xml"
+mkdir -p "$d/share/applications" "$d/share/metainfo"
+sed "s|@APP_ID@|$id|g" "data/$id.desktop.in" > "$d/share/applications/$id.desktop"
+sed "s|@APP_ID@|$id|g" "data/$id.metainfo.xml.in" > "$d/share/metainfo/$id.metainfo.xml"
+chmod 644 "$d/share/applications/$id.desktop" "$d/share/metainfo/$id.metainfo.xml"
 install -Dm644 "data/icons/hicolor/scalable/apps/$id.svg" "$d/share/icons/hicolor/scalable/apps/$id.svg"
+install -Dm644 "data/icons/hicolor/symbolic/apps/$id-symbolic.svg" "$d/share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 install -Dm644 "data/$id.gschema.xml" "$d/share/glib-2.0/schemas/$id.gschema.xml"
 install -Dm755 scripts/release-install.sh "$d/install.sh"
 install -Dm755 scripts/uninstall-local.sh "$d/uninstall.sh"

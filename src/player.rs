@@ -153,7 +153,7 @@ impl Player {
         // Screenshot runs must stay silent without touching the real
         // stream volume, which PipeWire remembers per app.
         let mut audio_sink = None;
-        if crate::debug::active() {
+        if crate::debug::active() || crate::debug::silent() {
             let sink = gst::ElementFactory::make("fakesink")
                 .property("sync", true)
                 .build()?;

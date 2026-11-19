@@ -1,5 +1,5 @@
 {
-  "id": "io.github.taara_apps.Raag",
+  "id": "io.github.taara_apps.Raag.Devel",
   "runtime": "org.gnome.Platform",
   "runtime-version": "51",
   "sdk": "org.gnome.Sdk",
@@ -14,7 +14,7 @@
     "--share=network",
     "--filesystem=xdg-music",
     "--filesystem=xdg-download",
-    "--own-name=org.mpris.MediaPlayer2.io.github.taara_apps.Raag",
+    "--own-name=org.mpris.MediaPlayer2.io.github.taara_apps.Raag.Devel",
     "--system-talk-name=org.bluez",
     "--talk-name=org.freedesktop.Flatpak"
   ],
@@ -30,7 +30,7 @@
     {
       "name": "raag",
       "buildsystem": "meson",
-      "config-opts": ["--buildtype=release"],
+      "config-opts": ["--buildtype=release", "-Dprofile=development"],
       "sources": [
         {
           "type": "dir",

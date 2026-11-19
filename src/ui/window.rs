@@ -765,6 +765,10 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         .width_request(360)
         .height_request(294)
         .build();
+    // Development builds get GNOME's striped header bar.
+    if crate::config::DEVEL {
+        window.add_css_class("devel");
+    }
     // add, don't replace: libadwaita needs its own "background"/"csd" classes
     // (they're what round the corners).
     window.add_css_class("raag");
@@ -1592,6 +1596,19 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
     let c = ctx.clone();
     watch.connect_active_notify(move |r| c.set_watch(r.is_active()));
     library.add(&watch);
+    // Rescan Library lives here (LibrarySources), not in the primary menu.
+    let rescan = adw::ActionRow::builder()
+        .title("Rescan Library")
+        .subtitle("Look for songs added, changed or removed in the folder")
+        .build();
+    let again = gtk::Button::builder()
+        .label("Rescan")
+        .valign(gtk::Align::Center)
+        .action_name("app.rescan")
+        .build();
+    rescan.add_suffix(&again);
+    rescan.set_activatable_widget(Some(&again));
+    library.add(&rescan);
     page.add(&library);
 
     let tools = adw::PreferencesGroup::builder().title("Tidy Up").build();
@@ -2123,16 +2140,25 @@ fn install_actions(ctx: &Rc<Ctx>, search_btn: &gtk::ToggleButton) {
     simple(
         "about",
         Box::new(move || {
-            adw::AboutDialog::builder()
-                .application_name(APP_NAME)
-                .application_icon(APP_ID)
-                .developer_name("Taara")
-                .developers(["Naveen"])
-                .version(env!("CARGO_PKG_VERSION"))
-                .comments("Play your music")
-                .license_type(gtk::License::Gpl30)
-                .build()
-                .present(Some(&c.ui().window));
+            // Name, developer, version, website, issues, licence and the
+            // release notes come from the AppStream metainfo, so About and
+            // Flathub always say the same.
+            let about = adw::AboutDialog::from_appdata(
+                &format!("{}/metainfo.xml", crate::config::RESOURCES),
+                Some(env!("CARGO_PKG_VERSION")),
+            );
+            // The installed icon carries this build's ID (…Raag.Devel too);
+            // a development build run from Cargo only has the normal one.
+            let theme =
+                gtk::IconTheme::for_display(&gtk::prelude::WidgetExt::display(&c.ui().window));
+            let icon = if theme.has_icon(APP_ID) {
+                APP_ID
+            } else {
+                crate::config::SCHEMA_ID
+            };
+            about.set_application_icon(icon);
+            about.set_developers(&["Naveen"]);
+            about.present(Some(&c.ui().window));
         }),
     );
     let c = ctx.clone();

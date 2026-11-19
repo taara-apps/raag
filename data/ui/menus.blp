@@ -1,0 +1,33 @@
+using Gtk 4.0;
+
+// The primary menu, in the sidebar's header.
+menu primary_menu {
+  section {
+    item {
+      label: _("Rescan Library");
+      action: "app.rescan";
+    }
+
+    item {
+      label: _("Customize Sidebar…");
+      action: "app.customize-sidebar";
+    }
+  }
+
+  section {
+    item {
+      label: _("Preferences");
+      action: "app.preferences";
+    }
+
+    item {
+      label: _("Keyboard Shortcuts");
+      action: "app.shortcuts";
+    }
+
+    item {
+      label: _("About Raag");
+      action: "app.about";
+    }
+  }
+}

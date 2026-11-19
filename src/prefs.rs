@@ -92,20 +92,32 @@ impl Prefs {
                     Err(_) => true,
                 },
                 "shuffle" | "sidebar.hidden" => self.adopt(&key(&k), bool_of(&v)),
-                "roots" => self.adopt("library-folders", v.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>().to_variant()),
+                "roots" => self.adopt(
+                    "library-folders",
+                    v.lines()
+                        .filter(|l| !l.is_empty())
+                        .collect::<Vec<_>>()
+                        .to_variant(),
+                ),
                 "sidebar.pins" => {
                     let json: serde_json::Value = serde_json::from_str(&v).unwrap_or_default();
                     let pins: Vec<(String, String, String)> = json
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter_map(|p| Some((p.get("kind")?.as_str()?.into(), p.get("key")?.as_str()?.into(), p.get("title")?.as_str()?.into())))
+                        .filter_map(|p| {
+                            Some((
+                                p.get("kind")?.as_str()?.into(),
+                                p.get("key")?.as_str()?.into(),
+                                p.get("title")?.as_str()?.into(),
+                            ))
+                        })
                         .collect();
                     self.adopt("sidebar-pins", pins.to_variant())
                 }
-                "repeat" | "search.scope" | "youtube.browser" | "audio.device" | "lyrics.look" | "lyrics.motion" | "lyrics.size" | "lyrics.align" | "sidebar.width" | "organize.layout" => {
-                    self.adopt(&key(&k), v.to_variant())
-                }
+                "repeat" | "search.scope" | "youtube.browser" | "audio.device" | "lyrics.look"
+                | "lyrics.motion" | "lyrics.size" | "lyrics.align" | "sidebar.width"
+                | "organize.layout" => self.adopt(&key(&k), v.to_variant()),
                 _ => false,
             };
             if moved {
@@ -143,13 +155,22 @@ fn schema() -> gio::SettingsSchema {
     let installed = gio::SettingsSchemaSource::default();
     let built = std::path::Path::new(env!("RAAG_SCHEMA_DIR"))
         .exists()
-        .then(|| gio::SettingsSchemaSource::from_directory(env!("RAAG_SCHEMA_DIR"), installed.as_ref(), false).ok())
+        .then(|| {
+            gio::SettingsSchemaSource::from_directory(
+                env!("RAAG_SCHEMA_DIR"),
+                installed.as_ref(),
+                false,
+            )
+            .ok()
+        })
         .flatten();
     [built, installed]
         .iter()
         .flatten()
         .find_map(|s| s.lookup(APP_ID, true))
-        .unwrap_or_else(|| panic!("the {APP_ID} settings schema isn't installed: run scripts/install-local.sh"))
+        .unwrap_or_else(|| {
+            panic!("the {APP_ID} settings schema isn't installed: run scripts/install-local.sh")
+        })
 }
 
 #[cfg(test)]
@@ -168,13 +189,51 @@ mod tests {
     #[test]
     fn schema_has_every_key() {
         let schema = schema();
-        let mut names: Vec<String> = ["youtube-account", "album-colours", "audio.mono", "autoplay", "background", "gapless", "lyrics-online", "lyrics-save-files", "notify", "offline", "watch", "youtube"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        names.extend(crate::app::HOME_SECTIONS.iter().map(|(k, _)| format!("home.{k}")));
-        names.extend(crate::ui::sidebar::PARTS.iter().map(|(k, _)| format!("sidebar.{k}")));
-        for n in ["style", "lyrics.script", "lyrics.look", "lyrics.motion", "lyrics.size", "lyrics.align", "sidebar.width", "organize.layout", "volume", "audio.balance", "audio.device", "shuffle", "repeat", "sidebar.hidden", "search.scope", "youtube.browser"] {
+        let mut names: Vec<String> = [
+            "youtube-account",
+            "album-colours",
+            "audio.mono",
+            "autoplay",
+            "background",
+            "gapless",
+            "lyrics-online",
+            "lyrics-save-files",
+            "notify",
+            "offline",
+            "watch",
+            "youtube",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        names.extend(
+            crate::app::HOME_SECTIONS
+                .iter()
+                .map(|(k, _)| format!("home.{k}")),
+        );
+        names.extend(
+            crate::ui::sidebar::PARTS
+                .iter()
+                .map(|(k, _)| format!("sidebar.{k}")),
+        );
+        for n in [
+            "style",
+            "lyrics.script",
+            "lyrics.look",
+            "lyrics.motion",
+            "lyrics.size",
+            "lyrics.align",
+            "sidebar.width",
+            "organize.layout",
+            "volume",
+            "audio.balance",
+            "audio.device",
+            "shuffle",
+            "repeat",
+            "sidebar.hidden",
+            "search.scope",
+            "youtube.browser",
+        ] {
             names.push(n.into());
         }
         for n in names {
@@ -196,14 +255,20 @@ mod tests {
             ("lyrics.size", "Large"),
             ("volume", "0.486"),
             ("roots", "/music/a\n/music/b"),
-            ("sidebar.pins", r#"[{"kind":"artist","key":"Jxggi","title":"Jxggi"}]"#),
+            (
+                "sidebar.pins",
+                r#"[{"kind":"artist","key":"Jxggi","title":"Jxggi"}]"#,
+            ),
             ("repeat", "sideways"),
             ("session.queue", "1,2,3"),
         ] {
             db.set_setting(k, v);
         }
         let schema = schema();
-        let p = Prefs { s: gio::Settings::new_full(&schema, Some(&gio::memory_settings_backend_new()), None), schema };
+        let p = Prefs {
+            s: gio::Settings::new_full(&schema, Some(&gio::memory_settings_backend_new()), None),
+            schema,
+        };
         p.migrate_from(&db);
         assert!(p.bool("audio-mono"));
         assert!(!p.bool("sidebar-pins-shown"));
@@ -211,13 +276,23 @@ mod tests {
         assert_eq!(p.string("lyrics-size"), "Large");
         assert!((p.double("volume") - 0.486).abs() < 1e-9);
         assert_eq!(p.strv("library-folders"), ["/music/a", "/music/b"]);
-        assert_eq!(p.pins(), [("artist".to_string(), "Jxggi".to_string(), "Jxggi".to_string())]);
+        assert_eq!(
+            p.pins(),
+            [(
+                "artist".to_string(),
+                "Jxggi".to_string(),
+                "Jxggi".to_string()
+            )]
+        );
         // Nothing connects until it's turned off.
         assert!(p.bool("offline"));
         // Not a valid choice: dropped, the default stays.
         assert_eq!(p.string("repeat"), "off");
         // The queue stays in the library; everything else moved.
-        assert_eq!(db.settings(), [("session.queue".to_string(), "1,2,3".to_string())]);
+        assert_eq!(
+            db.settings(),
+            [("session.queue".to_string(), "1,2,3".to_string())]
+        );
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }

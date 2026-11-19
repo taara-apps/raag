@@ -30,7 +30,12 @@ enum Kind {
     Artists,
 }
 
-const CHIPS: [(&str, Option<Kind>); 4] = [("All", None), ("Mixes", Some(Kind::Mixes)), ("Albums", Some(Kind::Albums)), ("Artists", Some(Kind::Artists))];
+const CHIPS: [(&str, Option<Kind>); 4] = [
+    ("All", None),
+    ("Mixes", Some(Kind::Mixes)),
+    ("Albums", Some(Kind::Albums)),
+    ("Artists", Some(Kind::Artists)),
+];
 
 pub struct Home {
     pub root: gtk::ScrolledWindow,
@@ -57,13 +62,21 @@ impl Home {
             .margin_start(28)
             .margin_end(28)
             .build();
-        let clamp = adw::Clamp::builder().maximum_size(1500).tightening_threshold(1500).child(&content).build();
+        let clamp = adw::Clamp::builder()
+            .maximum_size(1500)
+            .tightening_threshold(1500)
+            .child(&content)
+            .build();
         let glow = Glow::new();
         let stack = gtk::Overlay::new();
         stack.set_child(Some(&glow));
         stack.add_overlay(&clamp);
         stack.set_measure_overlay(&clamp, true);
-        let root = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&stack).build();
+        let root = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&stack)
+            .build();
         let rest = color::tint(color::Palette::default().accent, 0.42, 0.1);
         glow.set_color(rest, false);
         Rc::new(Home {
@@ -90,16 +103,25 @@ impl Home {
 
         self.content.append(&self.chips(ctx));
         let greet = ctx.with_brain(|b| b.greeting());
-        let g = gtk::Label::builder().label(greet).xalign(0.0).css_classes(["home-greet", "disp"]).build();
+        let g = gtk::Label::builder()
+            .label(greet)
+            .xalign(0.0)
+            .css_classes(["home-greet", "disp"])
+            .build();
         self.add(Kind::Overview, &g);
 
         if ctx.home_section("downloads")
-            && let Some(found) = ctx.downloads.borrow().as_ref() {
-                let b = downloads_banner(ctx, found);
-                b.set_orientation(if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
-                self.add(Kind::Always, &b);
-                self.banner.replace(Some(b));
-            }
+            && let Some(found) = ctx.downloads.borrow().as_ref()
+        {
+            let b = downloads_banner(ctx, found);
+            b.set_orientation(if narrow {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+            self.add(Kind::Always, &b);
+            self.banner.replace(Some(b));
+        }
 
         if ctx.home_section("quick") {
             let picks = quick_picks(ctx);
@@ -130,16 +152,28 @@ impl Home {
         if ctx.home_section("played") {
             let albums = recently_played(ctx);
             if !albums.is_empty() {
-                let cards = albums.iter().map(|(a, _)| album_card(ctx, a, card)).collect();
-                self.add(Kind::Albums, &self.shelf(ctx, "Recently played", None, cards));
+                let cards = albums
+                    .iter()
+                    .map(|(a, _)| album_card(ctx, a, card))
+                    .collect();
+                self.add(
+                    Kind::Albums,
+                    &self.shelf(ctx, "Recently played", None, cards),
+                );
             }
         }
 
         if ctx.home_section("artists") {
             let artists = top_artists(ctx);
             if !artists.is_empty() {
-                let cards = artists.iter().map(|(n, ids)| artist_card(ctx, n, ids, card)).collect();
-                self.add(Kind::Artists, &self.shelf(ctx, "Your top artists", Some("artists"), cards));
+                let cards = artists
+                    .iter()
+                    .map(|(n, ids)| artist_card(ctx, n, ids, card))
+                    .collect();
+                self.add(
+                    Kind::Artists,
+                    &self.shelf(ctx, "Your top artists", Some("artists"), cards),
+                );
             }
         }
 
@@ -147,7 +181,11 @@ impl Home {
             let songs = on_repeat(ctx);
             if !songs.is_empty() {
                 let ids: Rc<Vec<i64>> = Rc::new(songs.iter().map(|t| t.id).collect());
-                let cards = songs.iter().enumerate().map(|(i, t)| song_card(ctx, t, i, ids.clone(), card)).collect();
+                let cards = songs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| song_card(ctx, t, i, ids.clone(), card))
+                    .collect();
                 self.add(Kind::Overview, &self.shelf(ctx, "On repeat", None, cards));
             }
         }
@@ -156,7 +194,10 @@ impl Home {
             let albums = recently_added(ctx);
             if !albums.is_empty() {
                 let cards = albums.iter().map(|a| album_card(ctx, a, card)).collect();
-                self.add(Kind::Albums, &self.shelf(ctx, "Recently added", Some("albums"), cards));
+                self.add(
+                    Kind::Albums,
+                    &self.shelf(ctx, "Recently added", Some("albums"), cards),
+                );
             }
         }
 
@@ -170,9 +211,24 @@ impl Home {
 
         // Only the greeting: everything else is switched off.
         if self.sections.borrow().len() <= 1 {
-            let empty = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(48).halign(gtk::Align::Center).build();
-            empty.append(&gtk::Label::builder().label("Your Home is empty").css_classes(["title-2"]).build());
-            empty.append(&gtk::Label::builder().label("Turn sections back on with the Customize button in the header.").css_classes(["dim-label"]).build());
+            let empty = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(10)
+                .margin_top(48)
+                .halign(gtk::Align::Center)
+                .build();
+            empty.append(
+                &gtk::Label::builder()
+                    .label("Your Home is empty")
+                    .css_classes(["title-2"])
+                    .build(),
+            );
+            empty.append(
+                &gtk::Label::builder()
+                    .label("Turn sections back on with the Customize button in the header.")
+                    .css_classes(["dim-label"])
+                    .build(),
+            );
             self.add(Kind::Always, &empty);
         }
         self.apply_filter();
@@ -194,9 +250,15 @@ impl Home {
     }
 
     fn chips(self: &Rc<Self>, ctx: &Rc<Ctx>) -> gtk::Box {
-        let row = gtk::Box::builder().spacing(8).css_classes(["chips"]).build();
+        let row = gtk::Box::builder()
+            .spacing(8)
+            .css_classes(["chips"])
+            .build();
         // Switching how Home is shown: a toggle group (Taara ViewSwitcher card).
-        let group = adw::ToggleGroup::builder().valign(gtk::Align::Center).css_classes(["capsule", "small"]).build();
+        let group = adw::ToggleGroup::builder()
+            .valign(gtk::Align::Center)
+            .css_classes(["capsule", "small"])
+            .build();
         let key = |i: usize| ["all", "mixes", "albums", "artists"][i];
         for (i, (name, kind)) in CHIPS.into_iter().enumerate() {
             group.add(adw::Toggle::builder().name(key(i)).label(name).build());
@@ -216,10 +278,16 @@ impl Home {
         row.append(&group);
         let spacer = gtk::Box::builder().hexpand(true).build();
         row.append(&spacer);
-        let shuffle = gtk::Button::builder().css_classes(["flat"]).tooltip_text("Shuffle your whole library").build();
+        let shuffle = gtk::Button::builder()
+            .css_classes(["flat"])
+            .tooltip_text("Shuffle your whole library")
+            .build();
         let inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         inner.append(&icon("shuffle", 14));
-        let text = gtk::Label::builder().label("Shuffle All").visible(!self.narrow.get()).build();
+        let text = gtk::Label::builder()
+            .label("Shuffle All")
+            .visible(!self.narrow.get())
+            .build();
         inner.append(&text);
         self.shuffle_label.replace(Some(text));
         shuffle.set_child(Some(&inner));
@@ -231,20 +299,40 @@ impl Home {
 
     /// A titled row of cards that scrolls sideways, with arrows and maybe
     /// "Show all" (which opens that library section).
-    fn shelf(&self, ctx: &Rc<Ctx>, title: &str, show_all: Option<&'static str>, cards: Vec<gtk::Widget>) -> gtk::Box {
+    fn shelf(
+        &self,
+        ctx: &Rc<Ctx>,
+        title: &str,
+        show_all: Option<&'static str>,
+        cards: Vec<gtk::Widget>,
+    ) -> gtk::Box {
         let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
         let head = gtk::Box::builder().spacing(6).build();
         let t = label(title, &["shelf-title"]);
         t.set_hexpand(true);
         head.append(&t);
         if let Some(root) = show_all {
-            let b = gtk::Button::builder().label("Show all").css_classes(["flat", "show-all"]).valign(gtk::Align::Center).build();
+            let b = gtk::Button::builder()
+                .label("Show all")
+                .css_classes(["flat", "show-all"])
+                .valign(gtk::Align::Center)
+                .build();
             let c = ctx.clone();
             b.connect_clicked(move |_| c.ui().go_root(&c, root));
             head.append(&b);
         }
-        let back = icon_button("back", 14, "Scroll back", &["flat", "circular", "shelf-arrow"]);
-        let fwd = icon_button("forward", 14, "Scroll forward", &["flat", "circular", "shelf-arrow"]);
+        let back = icon_button(
+            "back",
+            14,
+            "Scroll back",
+            &["flat", "circular", "shelf-arrow"],
+        );
+        let fwd = icon_button(
+            "forward",
+            14,
+            "Scroll forward",
+            &["flat", "circular", "shelf-arrow"],
+        );
         head.append(&back);
         head.append(&fwd);
         sec.append(&head);
@@ -278,7 +366,8 @@ impl Home {
         for (b, dir) in [(&back, -1.0), (&fwd, 1.0)] {
             let (adj, strip) = (adj.clone(), strip.clone());
             b.connect_clicked(move |_| {
-                let to = (adj.value() + dir * adj.page_size() * 0.85).clamp(0.0, adj.upper() - adj.page_size());
+                let to = (adj.value() + dir * adj.page_size() * 0.85)
+                    .clamp(0.0, adj.upper() - adj.page_size());
                 let a2 = adj.clone();
                 let target = adw::CallbackAnimationTarget::new(move |v| a2.set_value(v));
                 let anim = adw::TimedAnimation::new(&strip, adj.value(), to, 450, target);
@@ -304,14 +393,27 @@ impl Home {
             .css_classes(["quick-title"])
             .build();
         body.append(&name);
-        let open = gtk::Button::builder().child(&body).css_classes(["quick-body", "flat"]).tooltip_text(&p.title).build();
+        let open = gtk::Button::builder()
+            .child(&body)
+            .css_classes(["quick-body", "flat"])
+            .tooltip_text(&p.title)
+            .build();
         let c = ctx.clone();
         let action = p.open;
         open.connect_clicked(move |_| action(&c));
-        let tile = gtk::Overlay::builder().css_classes(["quick-tile"]).width_request(176).build();
+        let tile = gtk::Overlay::builder()
+            .css_classes(["quick-tile"])
+            .width_request(176)
+            .build();
         tile.set_child(Some(&open));
         if !p.ids.is_empty() {
-            let play = live_play_button(ctx, Rc::new(p.ids), p.source, 36, &["osd", "circular", "hp", "quick-play"]);
+            let play = live_play_button(
+                ctx,
+                Rc::new(p.ids),
+                p.source,
+                36,
+                &["osd", "circular", "hp", "quick-play"],
+            );
             play.set_halign(gtk::Align::End);
             play.set_valign(gtk::Align::Center);
             play.set_margin_end(10);
@@ -337,7 +439,9 @@ impl Home {
 
     /// The song changed: the wash settles on its colour.
     pub fn set_track(&self, t: Option<&Track>) {
-        let c = t.map(|t| t.palette.accent).unwrap_or(color::Palette::default().accent);
+        let c = t
+            .map(|t| t.palette.accent)
+            .unwrap_or(color::Palette::default().accent);
         let c = color::tint(c, 0.42, 0.1);
         self.rest.set(c);
         self.glow.set_color(c, true);
@@ -353,7 +457,11 @@ impl Home {
             l.set_visible(!narrow);
         }
         if let Some(b) = self.banner.borrow().as_ref() {
-            b.set_orientation(if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+            b.set_orientation(if narrow {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
         }
     }
 }
@@ -379,10 +487,21 @@ const QUICK_ART: i32 = 56;
 /// been played much yet.
 fn quick_picks(ctx: &Rc<Ctx>) -> Vec<Pick> {
     let mut out = Vec::new();
-    let tinted = |t: Option<&Track>| color::tint(t.map(|t| t.palette.accent).unwrap_or(color::Palette::default().accent), 0.42, 0.1);
+    let tinted = |t: Option<&Track>| {
+        color::tint(
+            t.map(|t| t.palette.accent)
+                .unwrap_or(color::Palette::default().accent),
+            0.42,
+            0.1,
+        )
+    };
     let favs = ctx.fav_ids();
     if !favs.is_empty() {
-        let art = gtk::Box::builder().css_classes(["quick-art", "fav-art"]).width_request(QUICK_ART).height_request(QUICK_ART).build();
+        let art = gtk::Box::builder()
+            .css_classes(["quick-art", "fav-art"])
+            .width_request(QUICK_ART)
+            .height_request(QUICK_ART)
+            .build();
         let heart = icon("heart-filled", 22);
         heart.set_hexpand(true);
         heart.set_halign(gtk::Align::Center);
@@ -468,7 +587,13 @@ fn recently_played(ctx: &Ctx) -> Vec<(Album, i64)> {
         .albums
         .iter()
         .filter_map(|a| {
-            let last = a.tracks.iter().filter_map(|id| stats.get(*id)).map(|s| s.last_played).max().filter(|t| *t > 0)?;
+            let last = a
+                .tracks
+                .iter()
+                .filter_map(|id| stats.get(*id))
+                .map(|s| s.last_played)
+                .max()
+                .filter(|t| *t > 0)?;
             Some((a.clone(), last))
         })
         .collect();
@@ -493,12 +618,20 @@ fn top_artists(ctx: &Ctx) -> Vec<(String, Vec<i64>)> {
         .artists
         .iter()
         .map(|a| {
-            let heat: f32 = a.tracks.iter().filter_map(|id| stats.get(*id)).map(|s| s.heat + s.plays as f32 * 0.02).sum();
+            let heat: f32 = a
+                .tracks
+                .iter()
+                .filter_map(|id| stats.get(*id))
+                .map(|s| s.heat + s.plays as f32 * 0.02)
+                .sum();
             (heat + a.tracks.len() as f32 * 0.001, a)
         })
         .collect();
     v.sort_by(|a, b| b.0.total_cmp(&a.0));
-    v.into_iter().take(14).map(|(_, a)| (a.name.clone(), a.tracks.clone())).collect()
+    v.into_iter()
+        .take(14)
+        .map(|(_, a)| (a.name.clone(), a.tracks.clone()))
+        .collect()
 }
 
 /// Songs played at least twice, hottest first.
@@ -507,7 +640,12 @@ fn on_repeat(ctx: &Ctx) -> Vec<Track> {
     let stats = ctx.stats.borrow();
     let mut v: Vec<(f32, &Track)> = lib
         .visible()
-        .filter_map(|t| stats.get(t.id).filter(|s| s.plays >= 2).map(|s| (s.heat + s.completes as f32 * 0.05, t)))
+        .filter_map(|t| {
+            stats
+                .get(t.id)
+                .filter(|s| s.plays >= 2)
+                .map(|s| (s.heat + s.completes as f32 * 0.05, t))
+        })
         .collect();
     v.sort_by(|a, b| b.0.total_cmp(&a.0));
     v.into_iter().take(14).map(|(_, t)| t.clone()).collect()
@@ -521,7 +659,13 @@ fn rediscover(ctx: &Ctx) -> Vec<Album> {
         .albums
         .iter()
         .filter_map(|a| {
-            let last = a.tracks.iter().filter_map(|id| stats.get(*id)).filter(|s| s.completes > 0).map(|s| s.last_played).max()?;
+            let last = a
+                .tracks
+                .iter()
+                .filter_map(|id| stats.get(*id))
+                .filter(|s| s.completes > 0)
+                .map(|s| s.last_played)
+                .max()?;
             (now() - last > 14 * 86_400).then_some((last, a))
         })
         .collect();
@@ -533,8 +677,19 @@ fn rediscover(ctx: &Ctx) -> Vec<Album> {
 
 /// A shelf card: art, a title and a line or two below; the card lights up
 /// under the pointer and a play button rises over the art.
-fn card(ctx: &Rc<Ctx>, art: gtk::Widget, title: &str, sub: &str, size: i32, open: impl Fn() + 'static, play: Option<(Rc<Vec<i64>>, String)>) -> gtk::Widget {
-    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+fn card(
+    ctx: &Rc<Ctx>,
+    art: gtk::Widget,
+    title: &str,
+    sub: &str,
+    size: i32,
+    open: impl Fn() + 'static,
+    play: Option<(Rc<Vec<i64>>, String)>,
+) -> gtk::Widget {
+    let body = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .build();
     body.append(&art);
     let t = label(title, &["card-title"]);
     t.set_max_width_chars(1);
@@ -549,10 +704,17 @@ fn card(ctx: &Rc<Ctx>, art: gtk::Widget, title: &str, sub: &str, size: i32, open
         .css_classes(["dim-label", "caption-13", "card-sub"])
         .build();
     body.append(&s);
-    let b = gtk::Button::builder().child(&body).css_classes(["home-card-body", "flat"]).tooltip_text(title).build();
+    let b = gtk::Button::builder()
+        .child(&body)
+        .css_classes(["home-card-body", "flat"])
+        .tooltip_text(title)
+        .build();
     b.set_size_request(size + 24, -1);
     b.connect_clicked(move |_| open());
-    let o = gtk::Overlay::builder().css_classes(["home-card"]).valign(gtk::Align::Start).build();
+    let o = gtk::Overlay::builder()
+        .css_classes(["home-card"])
+        .valign(gtk::Align::Start)
+        .build();
     o.set_child(Some(&b));
     if let Some((ids, source)) = play {
         let p = live_play_button(ctx, ids, source, 46, &["osd", "circular", "hp"]);
@@ -567,7 +729,8 @@ fn card(ctx: &Rc<Ctx>, art: gtk::Widget, title: &str, sub: &str, size: i32, open
 
 fn cover_art(ctx: &Ctx, t: Option<&Track>, size: i32, round: bool) -> gtk::Widget {
     let c = CoverThumb::new(size);
-    c.frame.add_css_class(if round { "round" } else { "home-cover" });
+    c.frame
+        .add_css_class(if round { "round" } else { "home-cover" });
     match t {
         Some(t) => c.load(ctx, t),
         None => c.set(None),
@@ -576,13 +739,24 @@ fn cover_art(ctx: &Ctx, t: Option<&Track>, size: i32, round: bool) -> gtk::Widge
 }
 
 fn album_card(ctx: &Rc<Ctx>, a: &Album, size: i32) -> gtk::Widget {
-    let first = a.tracks.first().and_then(|id| ctx.lib.borrow().get(*id).cloned());
+    let first = a
+        .tracks
+        .first()
+        .and_then(|id| ctx.lib.borrow().get(*id).cloned());
     let sub = match a.year {
         Some(y) => format!("{y} · {}", a.artist),
         None => a.artist.clone(),
     };
     let (c, key) = (ctx.clone(), a.key.clone());
-    let w = card(ctx, cover_art(ctx, first.as_ref(), size, false), &a.title, &sub, size, move || c.ui().show_album(&c, &key), Some((Rc::new(a.tracks.clone()), a.title.clone())));
+    let w = card(
+        ctx,
+        cover_art(ctx, first.as_ref(), size, false),
+        &a.title,
+        &sub,
+        size,
+        move || c.ui().show_album(&c, &key),
+        Some((Rc::new(a.tracks.clone()), a.title.clone())),
+    );
     if let (Some(t), Some(b)) = (first, w.first_child()) {
         attach_track_menu(&b, &t);
     }
@@ -590,7 +764,11 @@ fn album_card(ctx: &Rc<Ctx>, a: &Album, size: i32) -> gtk::Widget {
 }
 
 fn mix_card(ctx: &Rc<Ctx>, m: &Mix, size: i32) -> gtk::Widget {
-    let art = gtk::Overlay::builder().css_classes(["home-cover", "mix-art"]).overflow(gtk::Overflow::Hidden).halign(gtk::Align::Start).build();
+    let art = gtk::Overlay::builder()
+        .css_classes(["home-cover", "mix-art"])
+        .overflow(gtk::Overflow::Hidden)
+        .halign(gtk::Align::Start)
+        .build();
     art.set_child(Some(&mosaic(ctx, &m.tracks, size, &[])));
     let name = gtk::Label::builder()
         .label(&m.name)
@@ -603,30 +781,72 @@ fn mix_card(ctx: &Rc<Ctx>, m: &Mix, size: i32) -> gtk::Widget {
         .margin_end(12)
         .margin_bottom(10)
         .build();
-    art.add_overlay(&gtk::Box::builder().css_classes(["mix-shade"]).can_target(false).build());
+    art.add_overlay(
+        &gtk::Box::builder()
+            .css_classes(["mix-shade"])
+            .can_target(false)
+            .build(),
+    );
     art.add_overlay(&name);
     if let Some(l) = m.now_label {
-        let chip = gtk::Label::builder().label(l).css_classes(["now-chip"]).halign(gtk::Align::Start).valign(gtk::Align::Start).margin_start(10).margin_top(10).build();
+        let chip = gtk::Label::builder()
+            .label(l)
+            .css_classes(["now-chip"])
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .margin_start(10)
+            .margin_top(10)
+            .build();
         art.add_overlay(&chip);
     }
     let (c, id) = (ctx.clone(), m.id.clone());
-    card(ctx, art.upcast(), &m.name, &m.artists, size, move || c.ui().show_mix(&c, &id), Some((Rc::new(m.tracks.clone()), m.name.clone())))
+    card(
+        ctx,
+        art.upcast(),
+        &m.name,
+        &m.artists,
+        size,
+        move || c.ui().show_mix(&c, &id),
+        Some((Rc::new(m.tracks.clone()), m.name.clone())),
+    )
 }
 
 fn artist_card(ctx: &Rc<Ctx>, name: &str, ids: &[i64], size: i32) -> gtk::Widget {
-    let first = ids.first().and_then(|id| ctx.lib.borrow().get(*id).cloned());
+    let first = ids
+        .first()
+        .and_then(|id| ctx.lib.borrow().get(*id).cloned());
     let (c, n) = (ctx.clone(), name.to_string());
-    card(ctx, cover_art(ctx, first.as_ref(), size, true), name, "Artist", size, move || c.ui().show_artist(&c, &n), Some((Rc::new(ids.to_vec()), name.to_string())))
+    card(
+        ctx,
+        cover_art(ctx, first.as_ref(), size, true),
+        name,
+        "Artist",
+        size,
+        move || c.ui().show_artist(&c, &n),
+        Some((Rc::new(ids.to_vec()), name.to_string())),
+    )
 }
 
 fn song_card(ctx: &Rc<Ctx>, t: &Track, i: usize, ids: Rc<Vec<i64>>, size: i32) -> gtk::Widget {
     let (c, ids2) = (ctx.clone(), ids.clone());
-    let w = card(ctx, cover_art(ctx, Some(t), size, false), &t.title, &t.artist_line(), size, move || c.play_or_toggle(&ids2, i, "On Repeat"), None);
+    let w = card(
+        ctx,
+        cover_art(ctx, Some(t), size, false),
+        &t.title,
+        &t.artist_line(),
+        size,
+        move || c.play_or_toggle(&ids2, i, "On Repeat"),
+        None,
+    );
     if let Some(b) = w.first_child() {
         attach_track_menu(&b, t);
         let id = t.id;
         ctx.watch_now(&b, move |w, cur, _| {
-            if cur == Some(id) { w.add_css_class("current") } else { w.remove_css_class("current") }
+            if cur == Some(id) {
+                w.add_css_class("current")
+            } else {
+                w.remove_css_class("current")
+            }
         });
     }
     w
@@ -639,7 +859,9 @@ fn song_card(ctx: &Rc<Ctx>, t: &Track, i: usize, ids: Rc<Vec<i64>>, size: i32) -
 /// it on, with the same step size and the same coasting after a touchpad
 /// flick as GTK's scrolling everywhere else.
 fn forward_vertical_scroll(strip: &gtk::ScrolledWindow, page: &gtk::ScrolledWindow) {
-    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::KINETIC);
+    let wheel = gtk::EventControllerScroll::new(
+        gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::KINETIC,
+    );
     wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
     let coast: Rc<RefCell<Option<gtk::TickCallbackId>>> = Rc::default();
     let vertical = Rc::new(Cell::new(false));
@@ -665,7 +887,11 @@ fn forward_vertical_scroll(strip: &gtk::ScrolledWindow, page: &gtk::ScrolledWind
         v.set(true);
         let adj = p.vadjustment();
         // GTK's wheel step: a notch moves page height^(2/3).
-        let step = if ctl.unit() == gtk::gdk::ScrollUnit::Wheel { adj.page_size().powf(2.0 / 3.0) } else { 1.0 };
+        let step = if ctl.unit() == gtk::gdk::ScrollUnit::Wheel {
+            adj.page_size().powf(2.0 / 3.0)
+        } else {
+            1.0
+        };
         adj.set_value(adj.value() + dy * step);
         glib::Propagation::Stop
     });
@@ -680,7 +906,9 @@ fn forward_vertical_scroll(strip: &gtk::ScrolledWindow, page: &gtk::ScrolledWind
         let c2 = coast.clone();
         let id = p.add_tick_callback(move |page, clock| {
             let now = clock.frame_time();
-            let dt = last.replace(Some(now)).map_or(0.0, |l| (now - l) as f64 / 1e6);
+            let dt = last
+                .replace(Some(now))
+                .map_or(0.0, |l| (now - l) as f64 / 1e6);
             velocity.set(velocity.get() * (-4.0 * dt).exp());
             let adj = page.vadjustment();
             let before = adj.value();
@@ -698,10 +926,19 @@ fn forward_vertical_scroll(strip: &gtk::ScrolledWindow, page: &gtk::ScrolledWind
 }
 
 fn downloads_banner(ctx: &Rc<Ctx>, found: &crate::library::import::Found) -> gtk::Box {
-    let outer = gtk::Box::builder().spacing(16).css_classes(["tile", "banner"]).build();
+    let outer = gtk::Box::builder()
+        .spacing(16)
+        .css_classes(["tile", "banner"])
+        .build();
     let b = gtk::Box::builder().spacing(16).hexpand(true).build();
     outer.append(&b);
-    let badge = gtk::Box::builder().css_classes(["banner-icon"]).valign(gtk::Align::Center).halign(gtk::Align::Start).width_request(48).height_request(48).build();
+    let badge = gtk::Box::builder()
+        .css_classes(["banner-icon"])
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Start)
+        .width_request(48)
+        .height_request(48)
+        .build();
     let i = icon("download", 20);
     i.set_halign(gtk::Align::Center);
     i.set_valign(gtk::Align::Center);
@@ -709,22 +946,41 @@ fn downloads_banner(ctx: &Rc<Ctx>, found: &crate::library::import::Found) -> gtk
     badge.set_hexpand(false);
     badge.append(&i);
     b.append(&badge);
-    let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).valign(gtk::Align::Center).build();
+    let text = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(3)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
     let importing = ctx.importing.get();
     let n = found.files.len();
     text.append(&label(
-        &if importing { "Adding to your library…".into() } else { format!("{} in ~/Downloads", plural(n, "new song")) },
+        &if importing {
+            "Adding to your library…".into()
+        } else {
+            format!("{} in ~/Downloads", plural(n, "new song"))
+        },
         &["heading"],
     ));
     let sub = label(
-        &if importing { format!("Moving files into {} and reading their tags", ctx.music_root_label()) } else { found.summary.clone() },
+        &if importing {
+            format!(
+                "Moving files into {} and reading their tags",
+                ctx.music_root_label()
+            )
+        } else {
+            found.summary.clone()
+        },
         &["dim-label", "caption-13"],
     );
     sub.set_wrap(true);
     sub.set_ellipsize(gtk::pango::EllipsizeMode::None);
     text.append(&sub);
     if importing {
-        let p = gtk::ProgressBar::builder().css_classes(["thin-progress"]).margin_top(6).build();
+        let p = gtk::ProgressBar::builder()
+            .css_classes(["thin-progress"])
+            .margin_top(6)
+            .build();
         p.pulse();
         glib::timeout_add_local(std::time::Duration::from_millis(120), {
             let p = p.downgrade();
@@ -740,7 +996,10 @@ fn downloads_banner(ctx: &Rc<Ctx>, found: &crate::library::import::Found) -> gtk
     }
     b.append(&text);
     if !importing {
-        let buttons = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
+        let buttons = gtk::Box::builder()
+            .spacing(8)
+            .valign(gtk::Align::Center)
+            .build();
         let later = gtk::Button::builder().label("Not Now").build();
         let add = gtk::Button::builder().label("Add to Library").build();
         let c = ctx.clone();
@@ -788,7 +1047,11 @@ mod glow_imp {
                 &rect,
                 &graphene::Point::new(0.0, 0.0),
                 &graphene::Point::new(0.0, h),
-                &[gsk::ColorStop::new(0.0, rgba(c, 0.62)), gsk::ColorStop::new(0.55, rgba(c, 0.22)), gsk::ColorStop::new(1.0, rgba(c, 0.0))],
+                &[
+                    gsk::ColorStop::new(0.0, rgba(c, 0.62)),
+                    gsk::ColorStop::new(0.55, rgba(c, 0.22)),
+                    gsk::ColorStop::new(1.0, rgba(c, 0.0)),
+                ],
             );
         }
     }
@@ -823,7 +1086,11 @@ impl Glow {
         let target = adw::CallbackAnimationTarget::new(move |t| {
             if let Some(g) = weak.upgrade() {
                 let t = t as f32;
-                g.imp().color.set([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t]);
+                g.imp().color.set([
+                    from[0] + (to[0] - from[0]) * t,
+                    from[1] + (to[1] - from[1]) * t,
+                    from[2] + (to[2] - from[2]) * t,
+                ]);
                 g.queue_draw();
             }
         });

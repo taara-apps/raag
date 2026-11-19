@@ -57,7 +57,7 @@ if command -v podman >/dev/null 2>&1; then
     -v "$out/raag-$version.tar.gz:/src.tar.gz:ro" -v "$stage/build:/out" \
     -e RUSTFLAGS="$remap" "$image" bash -c '
       set -e
-      dnf install -y -q gcc rust cargo gtk4-devel libadwaita-devel gstreamer1-devel glib2 >/tmp/dnf.log 2>&1 \
+      dnf install -y -q gcc rust cargo blueprint-compiler gtk4-devel libadwaita-devel gstreamer1-devel glib2 >/tmp/dnf.log 2>&1 \
         || { tail -20 /tmp/dnf.log; exit 1; }
       mkdir /build && tar xzf /src.tar.gz -C /build --strip-components=1 && cd /build
       cargo build --release --locked --quiet

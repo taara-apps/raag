@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 294 112" width="294" height="112">
+  <g transform="scale(0.875)">
+  
+  <clipPath id="b"><rect x="12" y="16" width="104" height="92" rx="16"/></clipPath>
+  <rect x="12" y="24" width="104" height="92" rx="16" fill="#241f31"/>
+  <rect x="12" y="16" width="104" height="92" rx="16" fill="#3d3846"/>
+  <circle cx="12" cy="108" r="22" fill="#f6d32d" clip-path="url(#b)"/>
+  <g fill="#f6f5f4">
+    <rect x="59" y="38" width="7" height="44" rx="3.5"/>
+    <rect x="91" y="30" width="7" height="44" rx="3.5"/>
+    <path d="M59 41.5 Q59 38 62.5 37.2 L94.5 29.2 Q98 28.4 98 32 V41 L59 50 Z"/>
+  </g>
+  <circle cx="55" cy="82" r="12" fill="#f6d32d"/>
+  <circle cx="87" cy="74" r="12" fill="#ffa348"/>
+</g>
+  <g transform="translate(122,14)"><g fill="none" stroke="#241f31" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 24V56M10 40A16 16 0 0 1 26 24"/>
+    <circle cx="49" cy="40" r="16"/><path d="M65 24V56"/>
+    <circle cx="97" cy="40" r="16"/><path d="M113 24V56"/>
+    <circle cx="145" cy="40" r="16"/><path d="M161 24V66A16 16 0 0 1 129 66"/>
+  </g></g>
+</svg>

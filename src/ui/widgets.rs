@@ -13,7 +13,11 @@ use crate::app::Ctx;
 use crate::library::{Album, Track};
 
 pub fn icon_button(name: &str, size: i32, tip: &str, classes: &[&str]) -> gtk::Button {
-    let b = gtk::Button::builder().child(&icon(name, size)).tooltip_text(tip).valign(gtk::Align::Center).build();
+    let b = gtk::Button::builder()
+        .child(&icon(name, size))
+        .tooltip_text(tip)
+        .valign(gtk::Align::Center)
+        .build();
     b.update_property(&[gtk::accessible::Property::Label(tip)]);
     for c in classes {
         b.add_css_class(c);
@@ -29,7 +33,10 @@ pub fn pill(icon_name: Option<&str>, text: &str, suggested: bool) -> gtk::Button
     }
     content.append(&gtk::Label::new(Some(text)));
     // Ordinary buttons (Taara: .pill is only for a status page's button).
-    let b = gtk::Button::builder().child(&content).valign(gtk::Align::Center).build();
+    let b = gtk::Button::builder()
+        .child(&content)
+        .valign(gtk::Align::Center)
+        .build();
     if suggested {
         b.add_css_class("suggested-action");
     }
@@ -48,13 +55,24 @@ fn playing(ctx: &Ctx) -> bool {
 }
 
 /// Play/pause icon button whose state follows a set of tracks.
-pub fn live_play_button(ctx: &Rc<Ctx>, ids: Rc<Vec<i64>>, source: String, size: i32, classes: &[&str]) -> gtk::Button {
+pub fn live_play_button(
+    ctx: &Rc<Ctx>,
+    ids: Rc<Vec<i64>>,
+    source: String,
+    size: i32,
+    classes: &[&str],
+) -> gtk::Button {
     play_button(ctx, Rc::new(RefCell::new((ids, source))), size, classes).0
 }
 
 /// `live_play_button` whose songs can change later (reused cards): change
 /// the set, then call the painter.
-fn play_button(ctx: &Rc<Ctx>, set: PlaySet, size: i32, classes: &[&str]) -> (gtk::Button, NowPaint) {
+fn play_button(
+    ctx: &Rc<Ctx>,
+    set: PlaySet,
+    size: i32,
+    classes: &[&str],
+) -> (gtk::Button, NowPaint) {
     let b = icon_button("play", if size >= 56 { 20 } else { 16 }, "Play", classes);
     b.set_size_request(size, size);
     let (c, s) = (ctx.clone(), set.clone());
@@ -70,7 +88,11 @@ fn play_button(ctx: &Rc<Ctx>, set: PlaySet, size: i32, classes: &[&str]) -> (gtk
             set_icon(&img, if live && playing { "pause" } else { "play" });
         }
         btn.set_tooltip_text(Some(if live && playing { "Pause" } else { "Play" }));
-        if live && playing { btn.add_css_class("live") } else { btn.remove_css_class("live") }
+        if live && playing {
+            btn.add_css_class("live")
+        } else {
+            btn.remove_css_class("live")
+        }
     });
     let p = paint.clone();
     ctx.watch_now(&b, move |_, cur, playing| p(cur, playing));
@@ -81,12 +103,25 @@ fn paint_heart(btn: &gtk::Button, on: bool) {
     if let Some(img) = btn.child().and_downcast::<gtk::Image>() {
         set_icon(&img, if on { "heart-filled" } else { "heart" });
     }
-    btn.set_tooltip_text(Some(if on { "Remove from Favourites" } else { "Add to Favourites" }));
-    if on { btn.add_css_class("on") } else { btn.remove_css_class("on") }
+    btn.set_tooltip_text(Some(if on {
+        "Remove from Favourites"
+    } else {
+        "Add to Favourites"
+    }));
+    if on {
+        btn.add_css_class("on")
+    } else {
+        btn.remove_css_class("on")
+    }
 }
 
 fn heart_button(size: i32, classes: &[&str]) -> gtk::Button {
-    let b = icon_button("heart", if size >= 44 { 20 } else { 16 }, "Add to Favourites", classes);
+    let b = icon_button(
+        "heart",
+        if size >= 44 { 20 } else { 16 },
+        "Add to Favourites",
+        classes,
+    );
     b.add_css_class("heart");
     b.set_size_request(size, size);
     b
@@ -106,11 +141,17 @@ pub fn heart(ctx: &Rc<Ctx>, id: i64, size: i32, classes: &[&str]) -> gtk::Button
 
 /// Download → spinner while queued → check once it's in the library.
 pub fn download_button(ctx: &Rc<Ctx>, video_id: &str, title: &str, size: i32) -> gtk::Button {
-    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
+    let stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .build();
     stack.add_named(&icon("download", 16), Some("available"));
     stack.add_named(&adw::Spinner::new(), Some("queued"));
     stack.add_named(&icon("check", 16), Some("done"));
-    let b = gtk::Button::builder().child(&stack).css_classes(["flat", "circular", "dl-btn"]).valign(gtk::Align::Center).build();
+    let b = gtk::Button::builder()
+        .child(&stack)
+        .css_classes(["flat", "circular", "dl-btn"])
+        .valign(gtk::Align::Center)
+        .build();
     b.set_size_request(size, size);
     let (c, vid, t) = (ctx.clone(), video_id.to_string(), title.to_string());
     b.connect_clicked(move |_| c.download(t.clone(), vec![vid.clone()]));
@@ -123,7 +164,11 @@ pub fn download_button(ctx: &Rc<Ctx>, video_id: &str, title: &str, size: i32) ->
         stack.set_visible_child_name(page);
         w.set_tooltip_text(Some(tip));
         w.set_sensitive(active);
-        if state == crate::app::DlState::InLibrary { w.add_css_class("in-library") } else { w.remove_css_class("in-library") }
+        if state == crate::app::DlState::InLibrary {
+            w.add_css_class("in-library")
+        } else {
+            w.remove_css_class("in-library")
+        }
     });
     b
 }
@@ -152,7 +197,11 @@ pub fn grid(min_cols: u32) -> gtk::FlowBox {
 
 /// 2×2 grid of distinct covers from a list of songs.
 pub fn mosaic(ctx: &Ctx, ids: &[i64], size: i32, classes: &[&str]) -> gtk::Grid {
-    let grid = gtk::Grid::builder().overflow(gtk::Overflow::Hidden).halign(gtk::Align::Start).valign(gtk::Align::Start).build();
+    let grid = gtk::Grid::builder()
+        .overflow(gtk::Overflow::Hidden)
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .build();
     grid.add_css_class("mosaic");
     for c in classes {
         grid.add_css_class(c);
@@ -161,9 +210,10 @@ pub fn mosaic(ctx: &Ctx, ids: &[i64], size: i32, classes: &[&str]) -> gtk::Grid 
     let mut keys: Vec<&Track> = Vec::new();
     for id in ids {
         if let Some(t) = lib.get(*id)
-            && !keys.iter().any(|k| k.cover_key == t.cover_key) {
-                keys.push(t);
-            }
+            && !keys.iter().any(|k| k.cover_key == t.cover_key)
+        {
+            keys.push(t);
+        }
         if keys.len() == 4 {
             break;
         }
@@ -173,11 +223,12 @@ pub fn mosaic(ctx: &Ctx, ids: &[i64], size: i32, classes: &[&str]) -> gtk::Grid 
         let img = gtk::Image::builder().pixel_size(half).build();
         if !keys.is_empty() {
             let weak = img.downgrade();
-            ctx.covers.with_thumb(keys[i % keys.len()], half <= 64, move |tex| {
-                if let (Some(img), Some(tex)) = (weak.upgrade(), tex) {
-                    img.set_paintable(Some(tex));
-                }
-            });
+            ctx.covers
+                .with_thumb(keys[i % keys.len()], half <= 64, move |tex| {
+                    if let (Some(img), Some(tex)) = (weak.upgrade(), tex) {
+                        img.set_paintable(Some(tex));
+                    }
+                });
         }
         grid.attach(&img, (i % 2) as i32, (i / 2) as i32, 1, 1);
     }
@@ -213,7 +264,13 @@ impl AlbumCard {
         cover.frame.add_css_class("card-cover");
         let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
         body.append(&cover.frame);
-        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).margin_top(6).margin_start(2).margin_end(2).build();
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(1)
+            .margin_top(6)
+            .margin_start(2)
+            .margin_end(2)
+            .build();
         let title = label("", &["card-title"]);
         title.set_max_width_chars(1);
         title.set_hexpand(true);
@@ -226,7 +283,10 @@ impl AlbumCard {
         note.set_visible(false);
         text.append(&note);
         body.append(&text);
-        let open = gtk::Button::builder().child(&body).css_classes(["card-body", "flat"]).build();
+        let open = gtk::Button::builder()
+            .child(&body)
+            .css_classes(["card-body", "flat"])
+            .build();
         open.set_size_request(size, -1);
         let shown: Rc<RefCell<(String, Option<Track>)>> = Rc::default();
         let (c, sh) = (ctx.clone(), shown.clone());
@@ -237,7 +297,10 @@ impl AlbumCard {
         let sh = shown.clone();
         attach_track_menu_with(&open, Rc::new(move || sh.borrow().1.clone()));
 
-        let root = gtk::Overlay::builder().css_classes(["card"]).halign(gtk::Align::Start).build();
+        let root = gtk::Overlay::builder()
+            .css_classes(["card"])
+            .halign(gtk::Align::Start)
+            .build();
         root.set_child(Some(&open));
         let plays: PlaySet = Rc::default();
         let (hp, paint) = play_button(ctx, plays.clone(), 44, &["osd", "circular", "hp"]);
@@ -246,11 +309,24 @@ impl AlbumCard {
         hp.set_margin_end(10);
         hp.set_margin_top(size - 54);
         root.add_overlay(&hp);
-        AlbumCard { root, cover, title, artist, note, open, plays, paint, shown }
+        AlbumCard {
+            root,
+            cover,
+            title,
+            artist,
+            note,
+            open,
+            plays,
+            paint,
+            shown,
+        }
     }
 
     pub fn fill(&self, ctx: &Rc<Ctx>, a: &Album, note: Option<&str>) {
-        let first = a.tracks.first().and_then(|id| ctx.lib.borrow().get(*id).cloned());
+        let first = a
+            .tracks
+            .first()
+            .and_then(|id| ctx.lib.borrow().get(*id).cloned());
         match &first {
             Some(t) => self.cover.load(ctx, t),
             None => self.cover.set(None),
@@ -259,7 +335,8 @@ impl AlbumCard {
         set_text(&self.artist, &a.artist);
         set_text(&self.note, note.unwrap_or(""));
         self.note.set_visible(note.is_some());
-        self.open.set_tooltip_text(Some(&format!("{} — {}", a.title, a.artist)));
+        self.open
+            .set_tooltip_text(Some(&format!("{} — {}", a.title, a.artist)));
         *self.shown.borrow_mut() = (a.key.clone(), first);
         *self.plays.borrow_mut() = (Rc::new(a.tracks.clone()), a.title.clone());
         (self.paint)(ctx.player.current(), playing(ctx));
@@ -284,12 +361,21 @@ impl ArtistCard {
         let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
         body.append(&cover.frame);
         let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let name = gtk::Label::builder().css_classes(["card-title"]).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(1).build();
+        let name = gtk::Label::builder()
+            .css_classes(["card-title"])
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(1)
+            .build();
         text.append(&name);
-        let count = gtk::Label::builder().css_classes(["dim-label", "caption-13"]).build();
+        let count = gtk::Label::builder()
+            .css_classes(["dim-label", "caption-13"])
+            .build();
         text.append(&count);
         body.append(&text);
-        let root = gtk::Button::builder().child(&body).css_classes(["artist-card", "flat"]).build();
+        let root = gtk::Button::builder()
+            .child(&body)
+            .css_classes(["artist-card", "flat"])
+            .build();
         root.set_size_request(size + 22, -1);
         let shown: Rc<RefCell<String>> = Rc::default();
         let (c, sh) = (ctx.clone(), shown.clone());
@@ -297,16 +383,32 @@ impl ArtistCard {
             let n = sh.borrow().clone();
             c.ui().show_artist(&c, &n);
         });
-        ArtistCard { root, cover, name, count, shown }
+        ArtistCard {
+            root,
+            cover,
+            name,
+            count,
+            shown,
+        }
     }
 
     pub fn fill(&self, ctx: &Rc<Ctx>, name: &str, ids: &[i64]) {
-        match ids.first().and_then(|id| ctx.lib.borrow().get(*id).cloned()) {
+        match ids
+            .first()
+            .and_then(|id| ctx.lib.borrow().get(*id).cloned())
+        {
             Some(t) => self.cover.load(ctx, &t),
             None => self.cover.set(None),
         }
         set_text(&self.name, name);
-        set_text(&self.count, &format!("{} song{}", ids.len(), if ids.len() == 1 { "" } else { "s" }));
+        set_text(
+            &self.count,
+            &format!(
+                "{} song{}",
+                ids.len(),
+                if ids.len() == 1 { "" } else { "s" }
+            ),
+        );
         *self.shown.borrow_mut() = name.to_string();
     }
 }
@@ -323,7 +425,11 @@ pub enum RowMode {
 
 /// The rounded card list of songs used on every collection page.
 pub fn track_list(ctx: &Rc<Ctx>, ids: Rc<Vec<i64>>, mode: RowMode, source: &str) -> gtk::ListBox {
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["track-list"]).valign(gtk::Align::Start).build();
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["track-list"])
+        .valign(gtk::Align::Start)
+        .build();
     let lib = ctx.lib.borrow();
     for (i, id) in ids.iter().enumerate() {
         let Some(t) = lib.get(*id) else { continue };
@@ -341,7 +447,11 @@ pub fn track_list(ctx: &Rc<Ctx>, ids: Rc<Vec<i64>>, mode: RowMode, source: &str)
 /// Songs found by their lyrics: each shows the line that matched where its
 /// album would be.
 pub fn lyric_list(ctx: &Rc<Ctx>, hits: Vec<(i64, String)>, source: &str) -> gtk::ListBox {
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["track-list"]).valign(gtk::Align::Start).build();
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["track-list"])
+        .valign(gtk::Align::Start)
+        .build();
     let lib = ctx.lib.borrow();
     let mut ids = Vec::new();
     for (id, line) in &hits {
@@ -349,18 +459,28 @@ pub fn lyric_list(ctx: &Rc<Ctx>, hits: Vec<(i64, String)>, source: &str) -> gtk:
         let row = SongRow::new(ctx, RowMode::Both);
         row.fill(ctx, t, ids.len());
         row.set_note(&format!("“{line}”"));
-        list.append(&gtk::ListBoxRow::builder().child(&row.line).activatable(true).build());
+        list.append(
+            &gtk::ListBoxRow::builder()
+                .child(&row.line)
+                .activatable(true)
+                .build(),
+        );
         ids.push(*id);
     }
     drop(lib);
     let (c, src, ids) = (ctx.clone(), source.to_string(), Rc::new(ids));
-    list.connect_row_activated(move |_, row| c.play_or_toggle(&ids, row.index().max(0) as usize, &src));
+    list.connect_row_activated(move |_, row| {
+        c.play_or_toggle(&ids, row.index().max(0) as usize, &src)
+    });
     list
 }
 
 fn track_row(ctx: &Rc<Ctx>, t: &Track, i: usize, mode: RowMode) -> gtk::ListBoxRow {
     let line = track_line(ctx, t, i, mode);
-    gtk::ListBoxRow::builder().child(&line).activatable(true).build()
+    gtk::ListBoxRow::builder()
+        .child(&line)
+        .activatable(true)
+        .build()
 }
 
 /// One song row's content; highlights itself while it's the current song.
@@ -395,9 +515,17 @@ impl SongRow {
             let sh = shown.clone();
             move || sh.borrow().as_ref().map(|t| t.id)
         };
-        let line = gtk::Box::builder().spacing(14).margin_start(14).margin_end(10).margin_top(8).margin_bottom(8).build();
+        let line = gtk::Box::builder()
+            .spacing(14)
+            .margin_start(14)
+            .margin_end(10)
+            .margin_top(8)
+            .margin_bottom(8)
+            .build();
         let num_stack = gtk::Stack::builder().width_request(26).build();
-        let num = gtk::Label::builder().css_classes(["dim-label", "numeric"]).build();
+        let num = gtk::Label::builder()
+            .css_classes(["dim-label", "numeric"])
+            .build();
         num_stack.add_named(&num, Some("num"));
         let eqw = eq();
         eqw.add_css_class("accent-eq");
@@ -409,11 +537,20 @@ impl SongRow {
             line.append(&cover.frame);
             cover
         });
-        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let title = label("", &["row-title"]);
         top.append(&title);
-        let chip = gtk::Label::builder().css_classes(["version-chip"]).ellipsize(gtk::pango::EllipsizeMode::End).valign(gtk::Align::Center).visible(false).build();
+        let chip = gtk::Label::builder()
+            .css_classes(["version-chip"])
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .valign(gtk::Align::Center)
+            .visible(false)
+            .build();
         top.append(&chip);
         text.append(&top);
         let sub = (mode != RowMode::Album).then(|| {
@@ -439,14 +576,24 @@ impl SongRow {
             }
         });
         line.append(&heart);
-        let dl = gtk::Box::builder().visible(false).valign(gtk::Align::Center).build();
+        let dl = gtk::Box::builder()
+            .visible(false)
+            .valign(gtk::Align::Center)
+            .build();
         line.append(&dl);
 
-        let q = icon_button("add-queue", 16, "Add to queue", &["flat", "circular", "ract", "wide-only"]);
+        let q = icon_button(
+            "add-queue",
+            16,
+            "Add to queue",
+            &["flat", "circular", "ract", "wide-only"],
+        );
         q.set_size_request(36, 36);
         let (c, sh) = (ctx.clone(), shown.clone());
         q.connect_clicked(move |_| {
-            let Some((id, title)) = sh.borrow().as_ref().map(|t| (t.id, t.title.clone())) else { return };
+            let Some((id, title)) = sh.borrow().as_ref().map(|t| (t.id, t.title.clone())) else {
+                return;
+            };
             c.enqueue(&[id], &title);
         });
         line.append(&q);
@@ -461,13 +608,30 @@ impl SongRow {
         let paint: NowPaint = Rc::new(move |cur, playing| {
             let Some(line) = w.upgrade() else { return };
             let is_cur = cur.is_some() && cur == id();
-            if is_cur { line.add_css_class("current") } else { line.remove_css_class("current") }
+            if is_cur {
+                line.add_css_class("current")
+            } else {
+                line.remove_css_class("current")
+            }
             num_stack.set_visible_child_name(if is_cur { "eq" } else { "num" });
             set_eq_running(&eqw, playing && is_cur);
         });
         let p = paint.clone();
         ctx.watch_now(&line, move |_, cur, playing| p(cur, playing));
-        SongRow { line, mode, num, cover, title, chip, sub, heart, dl, len, paint, shown }
+        SongRow {
+            line,
+            mode,
+            num,
+            cover,
+            title,
+            chip,
+            sub,
+            heart,
+            dl,
+            len,
+            paint,
+            shown,
+        }
     }
 
     /// Replace the second line (artist · album) with something else.
@@ -480,7 +644,11 @@ impl SongRow {
     /// Show song `t`, the `i`th of its list.
     pub fn fill(&self, ctx: &Rc<Ctx>, t: &Track, i: usize) {
         *self.shown.borrow_mut() = Some(t.clone());
-        let n = if self.mode == RowMode::Album { t.track_no as usize } else { i + 1 };
+        let n = if self.mode == RowMode::Album {
+            t.track_no as usize
+        } else {
+            i + 1
+        };
         set_text(&self.num, &n.to_string());
         if let Some(cover) = &self.cover {
             cover.load(ctx, t);
@@ -556,17 +724,26 @@ impl SongListView {
         let factory = gtk::SignalListItemFactory::new();
         let (c, r) = (ctx.clone(), rows.clone());
         factory.connect_setup(move |_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
             let row = SongRow::new(&c, mode);
             item.set_child(Some(&row.line));
             r.borrow_mut().insert(slot(item), row);
         });
         let (c, r) = (ctx.clone(), rows.clone());
         factory.connect_bind(move |_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else {
+                return;
+            };
             let i = *obj.borrow::<usize>();
-            let t = ids.borrow().get(i).and_then(|id| c.lib.borrow().get(*id).cloned());
+            let t = ids
+                .borrow()
+                .get(i)
+                .and_then(|id| c.lib.borrow().get(*id).cloned());
             if let (Some(t), Some(row)) = (t, r.borrow().get(&slot(item))) {
                 crate::debug::timed_quiet("bind: song row", || row.fill(&c, &t, i));
             }
@@ -581,7 +758,12 @@ impl SongListView {
         let model = match header {
             Some(_) => {
                 let one = gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal);
-                gtk::NoSelection::new(Some(gtk::SortListModel::builder().model(&store).section_sorter(&one).build()))
+                gtk::NoSelection::new(Some(
+                    gtk::SortListModel::builder()
+                        .model(&store)
+                        .section_sorter(&one)
+                        .build(),
+                ))
             }
             None => gtk::NoSelection::new(Some(store.clone())),
         };
@@ -612,7 +794,11 @@ impl SongListView {
             let ids = i3.borrow().clone();
             c.play_or_toggle(&ids, pos as usize, &src);
         });
-        SongListView { view, store, ids: i2 }
+        SongListView {
+            view,
+            store,
+            ids: i2,
+        }
     }
 
     pub fn ids(&self) -> Rc<Vec<i64>> {
@@ -625,7 +811,8 @@ impl SongListView {
         }
         let n = ids.len();
         *self.ids.borrow_mut() = Rc::new(ids);
-        self.store.splice(0, self.store.n_items(), &index_objects(n));
+        self.store
+            .splice(0, self.store.n_items(), &index_objects(n));
     }
 
     /// Drop every row (their widgets and covers go with them).
@@ -652,7 +839,9 @@ impl<T: 'static> CardGrid<T> {
         let factory = gtk::SignalListItemFactory::new();
         let f = fills.clone();
         factory.connect_setup(move |_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
             let (w, fill) = make();
             w.set_halign(gtk::Align::Center);
             item.set_child(Some(&w));
@@ -660,8 +849,12 @@ impl<T: 'static> CardGrid<T> {
         });
         let (it, f) = (items.clone(), fills.clone());
         factory.connect_bind(move |_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else {
+                return;
+            };
             let i = *obj.borrow::<usize>();
             let items = it.borrow().clone();
             if let (Some(x), Some(fill)) = (items.get(i), f.borrow().get(&slot(item))) {
@@ -691,7 +884,8 @@ impl<T: 'static> CardGrid<T> {
         }
         let n = items.len();
         *self.items.borrow_mut() = Rc::new(items);
-        self.store.splice(0, self.store.n_items(), &index_objects(n));
+        self.store
+            .splice(0, self.store.n_items(), &index_objects(n));
     }
 
     /// Drop every card (their widgets and covers go with them).
@@ -718,11 +912,16 @@ pub fn attach_track_menu(widget: &impl IsA<gtk::Widget>, t: &Track) {
 }
 
 /// `attach_track_menu` for a widget whose song changes (reused rows).
-pub fn attach_track_menu_with(widget: &impl IsA<gtk::Widget>, track: Rc<dyn Fn() -> Option<Track>>) {
+pub fn attach_track_menu_with(
+    widget: &impl IsA<gtk::Widget>,
+    track: Rc<dyn Fn() -> Option<Track>>,
+) {
     let show = {
         let widget = widget.as_ref().downgrade();
         move |x: f64, y: f64| {
-            let Some(widget) = widget.upgrade() else { return };
+            let Some(widget) = widget.upgrade() else {
+                return;
+            };
             let Some(t) = track() else { return };
             let online = t.is_online();
             let (id, artists) = (t.id, t.artists.clone());
@@ -779,8 +978,14 @@ pub fn attach_track_menu_with(widget: &impl IsA<gtk::Widget>, track: Rc<dyn Fn()
 /// Let a list row be dragged to a new place. `on_move(from, to)` gets the
 /// row's index and its final index; rows show where the drop would land.
 pub fn make_draggable(row: &gtk::ListBoxRow, index: usize, on_move: Rc<dyn Fn(usize, usize)>) {
-    let src = gtk::DragSource::builder().actions(gtk::gdk::DragAction::MOVE).build();
-    src.connect_prepare(move |_, _, _| Some(gtk::gdk::ContentProvider::for_value(&(index as u32).to_value())));
+    let src = gtk::DragSource::builder()
+        .actions(gtk::gdk::DragAction::MOVE)
+        .build();
+    src.connect_prepare(move |_, _, _| {
+        Some(gtk::gdk::ContentProvider::for_value(
+            &(index as u32).to_value(),
+        ))
+    });
     let r = row.downgrade();
     src.connect_drag_begin(move |src, _| {
         let Some(r) = r.upgrade() else { return };
@@ -824,10 +1029,16 @@ pub fn make_draggable(row: &gtk::ListBoxRow, index: usize, on_move: Rc<dyn Fn(us
     drop.connect_drop(move |_, value, _, y| {
         let Some(r) = r.upgrade() else { return false };
         mark(&r, None);
-        let Ok(from) = value.get::<u32>() else { return false };
+        let Ok(from) = value.get::<u32>() else {
+            return false;
+        };
         let from = from as usize;
         let insert_at = index + usize::from(y > r.height() as f64 / 2.0);
-        let to = if from < insert_at { insert_at - 1 } else { insert_at };
+        let to = if from < insert_at {
+            insert_at - 1
+        } else {
+            insert_at
+        };
         if to != from {
             on_move(from, to);
         }
@@ -842,7 +1053,11 @@ pub fn plural(n: usize, word: &str) -> String {
 
 pub fn minutes(ctx: &Ctx, ids: &[i64]) -> u64 {
     let lib = ctx.lib.borrow();
-    ids.iter().filter_map(|id| lib.get(*id)).map(|t| t.duration_ms).sum::<u64>() / 60_000
+    ids.iter()
+        .filter_map(|id| lib.get(*id))
+        .map(|t| t.duration_ms)
+        .sum::<u64>()
+        / 60_000
 }
 
 mod tall_imp {
@@ -870,7 +1085,9 @@ mod tall_imp {
 
     impl WidgetImpl for Tall {
         fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
-            let Some(child) = self.obj().first_child().filter(|c| c.is_visible()) else { return (0, 0, -1, -1) };
+            let Some(child) = self.obj().first_child().filter(|c| c.is_visible()) else {
+                return (0, 0, -1, -1);
+            };
             let (min, nat, _, _) = child.measure(orientation, for_size);
             match orientation {
                 // As tall as the parent allows: a bottom sheet takes its
@@ -1020,7 +1237,11 @@ mod record_imp {
                 let at = r * (0.48 + 0.44 * (i as f32 + 0.5) / grooves as f32);
                 s.append_stroke(&circle(at), &line, &groove);
             }
-            s.append_stroke(&circle(r - (r / 60.0).max(0.5)), &line, &gdk::RGBA::new(1.0, 1.0, 1.0, 0.12));
+            s.append_stroke(
+                &circle(r - (r / 60.0).max(0.5)),
+                &line,
+                &gdk::RGBA::new(1.0, 1.0, 1.0, 0.12),
+            );
             let label = adw::StyleManager::default().accent_color_rgba();
             s.append_fill(&circle(r * 0.34), gsk::FillRule::Winding, &label);
             s.append_fill(&circle((r * 0.06).max(1.0)), gsk::FillRule::Winding, &vinyl);

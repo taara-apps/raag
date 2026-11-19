@@ -9,9 +9,9 @@ use gtk::{gio, glib};
 
 use super::backdrop::{Backdrop, Mode};
 use super::gestures;
+use super::home::Home;
 use super::icons::icon;
 use super::nowplaying::NowPlaying;
-use super::home::Home;
 use super::pages::{self, GridKind, GridPage, ListPage};
 use super::playerbar::PlayerBar;
 use super::sidebar::{self, Sidebar};
@@ -57,7 +57,11 @@ impl Nav {
         self.title.set_subtitle(&s);
         self.back.set_visible(!self.history.borrow().is_empty());
         self.toggle.set_visible(self.history.borrow().is_empty());
-        self.customize.set_visible(self.root.borrow().as_str() == "home" && self.history.borrow().is_empty() && !self.tiny.get());
+        self.customize.set_visible(
+            self.root.borrow().as_str() == "home"
+                && self.history.borrow().is_empty()
+                && !self.tiny.get(),
+        );
     }
 
     fn clear_history(&self) {
@@ -69,7 +73,8 @@ impl Nav {
 
     /// The library section on screen, if one is (not a detail page or search).
     fn visible_root(&self) -> Option<String> {
-        (!self.searching.get() && self.history.borrow().is_empty()).then(|| self.root.borrow().clone())
+        (!self.searching.get() && self.history.borrow().is_empty())
+            .then(|| self.root.borrow().clone())
     }
 }
 
@@ -77,7 +82,13 @@ impl Nav {
 /// up on the player bar, down on Now Playing.
 fn sheet_swipe(sheet: &adw::BottomSheet, open: bool) -> gestures::Drag {
     let moved = Rc::new(Cell::new(0.0f64));
-    let (s1, s2, m1, m2, m3) = (sheet.clone(), sheet.clone(), moved.clone(), moved.clone(), moved);
+    let (s1, s2, m1, m2, m3) = (
+        sheet.clone(),
+        sheet.clone(),
+        moved.clone(),
+        moved.clone(),
+        moved,
+    );
     // Up is positive; closing goes the other way.
     let dir = if open { 1.0 } else { -1.0 };
     gestures::Drag {
@@ -130,6 +141,7 @@ pub struct Ui {
     pub window: adw::ApplicationWindow,
     /// Problems you need to act on (Taara: a banner, not a toast).
     banner: adw::Banner,
+    #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     search_entry: gtk::SearchEntry,
     scope: adw::ToggleGroup,
     toasts: adw::ToastOverlay,
@@ -176,7 +188,11 @@ impl Ui {
     }
 
     pub fn add_toast(&self, toast: adw::Toast) {
-        if self.np_rev.is_open() { self.np.toasts.add_toast(toast) } else { self.toasts.add_toast(toast) }
+        if self.np_rev.is_open() {
+            self.np.toasts.add_toast(toast)
+        } else {
+            self.toasts.add_toast(toast)
+        }
     }
 
     pub fn set_scanning(&self, progress: Option<f64>) {
@@ -186,7 +202,9 @@ impl Ui {
     /// The library changed: rebuild the page on screen (keeping its scroll
     /// position) and the others only when they're next opened.
     pub fn refresh_library(&self, ctx: &Rc<Ctx>) {
-        self.dirty.borrow_mut().extend(["home", "albums", "artists", "songs", "favs"]);
+        self.dirty
+            .borrow_mut()
+            .extend(["home", "albums", "artists", "songs", "favs"]);
         self.refresh_visible(ctx);
         crate::debug::timed("refresh: sidebar", || self.sidebar.refresh(ctx));
         self.np.refresh_queue(ctx);
@@ -201,28 +219,42 @@ impl Ui {
     }
 
     fn refresh_visible(&self, ctx: &Rc<Ctx>) {
-        let page: Option<&'static str> = self.nav.visible_root().and_then(|name| match name.as_str() {
-            "home" => Some("home"),
-            "albums" => Some("albums"),
-            "artists" => Some("artists"),
-            "songs" => Some("songs"),
-            "favs" => Some("favs"),
-            _ => None,
-        });
+        let page: Option<&'static str> =
+            self.nav
+                .visible_root()
+                .and_then(|name| match name.as_str() {
+                    "home" => Some("home"),
+                    "albums" => Some("albums"),
+                    "artists" => Some("artists"),
+                    "songs" => Some("songs"),
+                    "favs" => Some("favs"),
+                    _ => None,
+                });
         self.note_shown(ctx, page);
         let Some(page) = page else { return };
         if !self.dirty.borrow_mut().remove(page) {
             return;
         }
         let (scroller, refresh): (Option<gtk::ScrolledWindow>, Box<dyn Fn()>) = match page {
-            "home" => (Some(self.home.root.clone()), Box::new(|| self.home.refresh(ctx))),
-            "albums" => (Some(self.albums.root.clone()), Box::new(|| self.albums.refresh(ctx))),
-            "artists" => (Some(self.artists.root.clone()), Box::new(|| self.artists.refresh(ctx))),
+            "home" => (
+                Some(self.home.root.clone()),
+                Box::new(|| self.home.refresh(ctx)),
+            ),
+            "albums" => (
+                Some(self.albums.root.clone()),
+                Box::new(|| self.albums.refresh(ctx)),
+            ),
+            "artists" => (
+                Some(self.artists.root.clone()),
+                Box::new(|| self.artists.refresh(ctx)),
+            ),
             "songs" => (self.songs.scroller(), Box::new(|| self.songs.refresh(ctx))),
             _ => (self.favs.scroller(), Box::new(|| self.favs.refresh(ctx))),
         };
         let saved = self.saved_scroll.borrow_mut().remove(page);
-        crate::debug::timed(&format!("refresh: {page}"), || keep_scroll(scroller.as_ref(), saved, refresh));
+        crate::debug::timed(&format!("refresh: {page}"), || {
+            keep_scroll(scroller.as_ref(), saved, refresh)
+        });
     }
 
     /// A heavy section (Albums, Artists, Songs, Favourites) left on screen
@@ -234,9 +266,10 @@ impl Ui {
             return;
         }
         if let Some(page) = now
-            && let Some(t) = self.unload_timers.borrow_mut().remove(page) {
-                t.remove();
-            }
+            && let Some(t) = self.unload_timers.borrow_mut().remove(page)
+        {
+            t.remove();
+        }
         if let Some(page) = before.filter(|p| *p != "home") {
             let c = ctx.clone();
             let id = glib::timeout_add_seconds_local_once(120, move || c.ui().unload_page(page));
@@ -258,7 +291,9 @@ impl Ui {
             _ => self.favs.scroller(),
         };
         if let Some(sw) = scroller {
-            self.saved_scroll.borrow_mut().insert(page, sw.vadjustment().value());
+            self.saved_scroll
+                .borrow_mut()
+                .insert(page, sw.vadjustment().value());
         }
         match page {
             "albums" => self.albums.unload(),
@@ -283,7 +318,11 @@ impl Ui {
 
     /// Switch the look, and redraw what draws its own colours.
     pub fn show_album_colours(&self, on: bool) {
-        if on { self.window.add_css_class("album-colours") } else { self.window.remove_css_class("album-colours") }
+        if on {
+            self.window.add_css_class("album-colours")
+        } else {
+            self.window.remove_css_class("album-colours")
+        }
         let mut stack = vec![self.window.clone().upcast::<gtk::Widget>()];
         while let Some(w) = stack.pop() {
             w.queue_draw();
@@ -298,7 +337,8 @@ impl Ui {
     /// If a library search is showing, run it again.
     pub fn search_again(&self) {
         let again = self.search_again.borrow().clone();
-        if self.nav.searching.get() && self.scope.active_name().as_deref() != Some("youtube")
+        if self.nav.searching.get()
+            && self.scope.active_name().as_deref() != Some("youtube")
             && let Some(f) = again
         {
             f();
@@ -346,9 +386,11 @@ impl Ui {
     }
 
     /// Snapshot runs: type a query into search (optionally on YouTube Music).
+    #[cfg(feature = "devtools")]
     pub fn debug_search(&self, q: &str, youtube: bool) {
         self.search_btn.set_active(!q.is_empty());
-        self.scope.set_active_name(Some(if youtube { "youtube" } else { "library" }));
+        self.scope
+            .set_active_name(Some(if youtube { "youtube" } else { "library" }));
         self.search_entry.set_text(q);
     }
 
@@ -364,8 +406,14 @@ impl Ui {
     }
 
     /// For gesture tests: Now Playing state and how deep navigation is.
+    #[cfg(feature = "devtools")]
     pub fn debug_state(&self) -> String {
-        format!("np={} pages={} title={:?}", self.np_open(), self.nav.history.borrow().len(), self.nav.title.title())
+        format!(
+            "np={} pages={} title={:?}",
+            self.np_open(),
+            self.nav.history.borrow().len(),
+            self.nav.title.title()
+        )
     }
 
     pub fn np_open(&self) -> bool {
@@ -393,8 +441,15 @@ impl Ui {
         let n = self.nav.counter.get() + 1;
         self.nav.counter.set(n);
         let name = format!("d{n}");
-        let page = adw::NavigationPage::builder().child(&with_aura(ctx, &widget)).title(&title).tag(&name).build();
-        self.nav.history.borrow_mut().push((name.clone(), title, subtitle));
+        let page = adw::NavigationPage::builder()
+            .child(&with_aura(ctx, &widget))
+            .title(&title)
+            .tag(&name)
+            .build();
+        self.nav
+            .history
+            .borrow_mut()
+            .push((name.clone(), title, subtitle));
         self.nav.view.push(&page);
         self.nav.update_header(ctx);
         name
@@ -402,7 +457,13 @@ impl Ui {
 
     /// Update a pushed page's header once its content has loaded.
     fn retitle(&self, ctx: &Ctx, name: &str, title: String, subtitle: String) {
-        if let Some(entry) = self.nav.history.borrow_mut().iter_mut().find(|(n, _, _)| n == name) {
+        if let Some(entry) = self
+            .nav
+            .history
+            .borrow_mut()
+            .iter_mut()
+            .find(|(n, _, _)| n == name)
+        {
             entry.1 = title;
             entry.2 = subtitle;
         }
@@ -416,8 +477,19 @@ impl Ui {
         let (c, id) = (ctx.clone(), browse_id.to_string());
         glib::spawn_future_local(async move {
             let coll = ytm.album(&id).await;
-            if let Some((t, sub)) = pages::fill_online_collection(&c, &content, coll, "Album · YouTube Music").await {
-                c.ui().retitle(&c, &name, t, if sub.is_empty() { "YouTube Music".into() } else { sub });
+            if let Some((t, sub)) =
+                pages::fill_online_collection(&c, &content, coll, "Album · YouTube Music").await
+            {
+                c.ui().retitle(
+                    &c,
+                    &name,
+                    t,
+                    if sub.is_empty() {
+                        "YouTube Music".into()
+                    } else {
+                        sub
+                    },
+                );
             }
         });
     }
@@ -428,7 +500,8 @@ impl Ui {
         let (c, id) = (ctx.clone(), browse_id.to_string());
         glib::spawn_future_local(async move {
             if let Some(n) = pages::fill_online_artist(&c, &content, &id).await {
-                c.ui().retitle(&c, &name, n, "Artist · YouTube Music".into());
+                c.ui()
+                    .retitle(&c, &name, n, "Artist · YouTube Music".into());
             }
         });
     }
@@ -440,8 +513,21 @@ impl Ui {
             self.nav.clear_history();
         }
         let liked = id == "LM";
-        let (sw, content) = pages::loading_page(if liked { "Loading your likes…" } else { "Loading playlist…" });
-        let name = self.push(ctx, sw.upcast(), if liked { "Liked Songs".into() } else { "Playlist".into() }, "YouTube Music".into());
+        let (sw, content) = pages::loading_page(if liked {
+            "Loading your likes…"
+        } else {
+            "Loading playlist…"
+        });
+        let name = self.push(
+            ctx,
+            sw.upcast(),
+            if liked {
+                "Liked Songs".into()
+            } else {
+                "Playlist".into()
+            },
+            "YouTube Music".into(),
+        );
         if from_sidebar {
             self.sidebar.select_youtube(id);
             if self.split.is_collapsed() {
@@ -450,8 +536,16 @@ impl Ui {
         }
         let (c, id) = (ctx.clone(), id.to_string());
         glib::spawn_future_local(async move {
-            let coll = if liked { ytm.liked().await } else { ytm.playlist(&id).await };
-            let kicker = if liked { "Liked on YouTube Music" } else { "Playlist · YouTube Music" };
+            let coll = if liked {
+                ytm.liked().await
+            } else {
+                ytm.playlist(&id).await
+            };
+            let kicker = if liked {
+                "Liked on YouTube Music"
+            } else {
+                "Playlist · YouTube Music"
+            };
             if let Some((t, _)) = pages::fill_online_collection(&c, &content, coll, kicker).await {
                 c.ui().retitle(&c, &name, t, "YouTube Music".into());
             }
@@ -493,7 +587,13 @@ impl Ui {
     }
 
     pub fn playlist_renamed(&self, ctx: &Ctx, id: i64, name: &str) {
-        let tags: Vec<String> = self.playlist_tags.borrow().iter().filter(|(_, p)| **p == id).map(|(t, _)| t.clone()).collect();
+        let tags: Vec<String> = self
+            .playlist_tags
+            .borrow()
+            .iter()
+            .filter(|(_, p)| **p == id)
+            .map(|(t, _)| t.clone())
+            .collect();
         for tag in tags {
             self.retitle(ctx, &tag, name.to_string(), "Playlist".into());
         }
@@ -501,7 +601,12 @@ impl Ui {
 
     /// A deleted playlist's page can't stay on screen.
     pub fn playlist_deleted(&self, id: i64) {
-        let top = self.nav.history.borrow().last().map(|(tag, _, _)| tag.clone());
+        let top = self
+            .nav
+            .history
+            .borrow()
+            .last()
+            .map(|(tag, _, _)| tag.clone());
         if top.is_some_and(|t| self.playlist_tags.borrow().get(&t) == Some(&id)) {
             self.back();
         }
@@ -536,7 +641,11 @@ impl Ui {
     fn update_sidebar_buttons(&self, ctx: &Ctx) {
         let _ = ctx;
         let hidden = self.split.is_collapsed() || !self.split.shows_sidebar();
-        self.nav.toggle.set_tooltip_text(Some(if hidden { "Show Sidebar" } else { "Hide Sidebar" }));
+        self.nav.toggle.set_tooltip_text(Some(if hidden {
+            "Show Sidebar"
+        } else {
+            "Hide Sidebar"
+        }));
     }
 
     pub fn toggle_sidebar(&self, ctx: &Ctx) {
@@ -572,7 +681,10 @@ impl Ui {
     /// A breakpoint stopped applying; when moving between two, the new one
     /// may apply first, so only reset if this one is still the current.
     pub fn leave_width_level(&self, ctx: &Ctx, level: u8) {
-        let current = self.layout.get().map_or(0, |l| l[..3].iter().filter(|b| **b).count() as u8);
+        let current = self
+            .layout
+            .get()
+            .map_or(0, |l| l[..3].iter().filter(|b| **b).count() as u8);
         if current == level {
             self.set_width_level(ctx, 0);
         }
@@ -596,7 +708,8 @@ impl Ui {
         if before.map(|b| b[1]) != Some(narrow) {
             self.split.set_collapsed(narrow);
             // Narrow windows start with the sidebar closed; wide ones as you left it.
-            self.split.set_show_sidebar(!narrow && !ctx.prefs.bool("sidebar-hidden"));
+            self.split
+                .set_show_sidebar(!narrow && !ctx.prefs.bool("sidebar-hidden"));
         }
         self.bar.set_tiny(tiny);
         self.nav.tiny.set(tiny);
@@ -608,21 +721,37 @@ impl Ui {
     pub fn set_compact(&self, narrow: bool) {
         self.bar.set_narrow(narrow);
         self.home.set_narrow(narrow);
-        if narrow { self.window.add_css_class("narrow") } else { self.window.remove_css_class("narrow") }
+        if narrow {
+            self.window.add_css_class("narrow")
+        } else {
+            self.window.remove_css_class("narrow")
+        }
         self.np.cover.set_visible(!narrow);
-        self.np.body.set_orientation(if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+        self.np.body.set_orientation(if narrow {
+            gtk::Orientation::Vertical
+        } else {
+            gtk::Orientation::Horizontal
+        });
         self.np.body.set_spacing(if narrow { 12 } else { 56 });
         self.np.body.set_margin_start(if narrow { 16 } else { 48 });
         self.np.body.set_margin_end(if narrow { 16 } else { 48 });
-        self.np.left.set_width_request(if narrow { -1 } else { 320 });
-        self.np.tabs_widget.set_size_request(if narrow { 240 } else { 360 }, -1);
+        self.np
+            .left
+            .set_width_request(if narrow { -1 } else { 320 });
+        self.np
+            .tabs_widget
+            .set_size_request(if narrow { 240 } else { 360 }, -1);
         self.np.controls.set_visible(!narrow);
         // Phones: lyrics on top, controls underneath.
         let first_is_left = self.np.body.first_child().as_ref() == Some(self.np.left.upcast_ref());
         if narrow && first_is_left {
-            self.np.body.reorder_child_after(&self.np.left, self.np.body.last_child().as_ref());
+            self.np
+                .body
+                .reorder_child_after(&self.np.left, self.np.body.last_child().as_ref());
         } else if !narrow && !first_is_left {
-            self.np.body.reorder_child_after(&self.np.left, None::<&gtk::Widget>);
+            self.np
+                .body
+                .reorder_child_after(&self.np.left, None::<&gtk::Widget>);
         }
     }
 }
@@ -662,10 +791,19 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     roots.add_named(&songs.root, Some("songs"));
     roots.add_named(&favs.root, Some("favs"));
     hide_offscreen_pages(&roots);
-    let root_page = adw::NavigationPage::builder().child(&with_aura(ctx, &roots)).title("Library").tag("root").build();
+    let root_page = adw::NavigationPage::builder()
+        .child(&with_aura(ctx, &roots))
+        .title("Library")
+        .tag("root")
+        .build();
     let view = adw::NavigationView::new();
     view.add(&root_page);
-    let outer = gtk::Stack::builder().vexpand(true).hhomogeneous(false).vhomogeneous(false).css_classes(["cad-main"]).build();
+    let outer = gtk::Stack::builder()
+        .vexpand(true)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .css_classes(["cad-main"])
+        .build();
     outer.add_named(&view, Some("browse"));
     hide_offscreen_pages(&outer);
 
@@ -676,32 +814,86 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     back.set_visible(false);
     // Taara's places: sidebar toggle (or Back) at the start; from the right
     // edge the primary menu, Search, then the page's own action.
-    let toggle = gtk::Button::builder().child(&icon("sidebar", 16)).tooltip_text("Hide Sidebar").action_name("app.toggle-sidebar").css_classes(["flat", "fb"]).build();
+    let toggle = gtk::Button::builder()
+        .child(&icon("sidebar", 16))
+        .tooltip_text("Hide Sidebar")
+        .action_name("app.toggle-sidebar")
+        .css_classes(["flat", "fb"])
+        .build();
     header.pack_start(&toggle);
     header.pack_start(&back);
-    let menu = gtk::MenuButton::builder().child(&icon("menu", 16)).menu_model(&sidebar::main_menu()).tooltip_text("Main Menu").primary(true).css_classes(["flat", "fb"]).build();
-    let search_btn = gtk::ToggleButton::builder().child(&icon("search", 16)).tooltip_text("Search").css_classes(["flat", "fb"]).build();
-    let customize = gtk::MenuButton::builder().child(&icon("customize", 16)).tooltip_text("Customize Home").css_classes(["flat", "fb"]).build();
+    let menu = gtk::MenuButton::builder()
+        .child(&icon("menu", 16))
+        .menu_model(&sidebar::main_menu())
+        .tooltip_text("Main Menu")
+        .primary(true)
+        .css_classes(["flat", "fb"])
+        .build();
+    let search_btn = gtk::ToggleButton::builder()
+        .child(&icon("search", 16))
+        .tooltip_text("Search")
+        .css_classes(["flat", "fb"])
+        .build();
+    let customize = gtk::MenuButton::builder()
+        .child(&icon("customize", 16))
+        .tooltip_text("Customize Home")
+        .css_classes(["flat", "fb"])
+        .build();
     customize.set_popover(Some(&customize_popover(ctx)));
     header.pack_end(&menu);
     header.pack_end(&search_btn);
     header.pack_end(&customize);
 
-    let search_entry = gtk::SearchEntry::builder().placeholder_text("Search songs, albums and artists").hexpand(true).build();
+    let search_entry = gtk::SearchEntry::builder()
+        .placeholder_text("Search songs, albums and artists")
+        .hexpand(true)
+        .build();
     // Search your files, or all of YouTube Music.
-    let scope = adw::ToggleGroup::builder().homogeneous(true).valign(gtk::Align::Center).visible(false).css_classes(["capsule", "small"]).build();
-    scope.add(adw::Toggle::builder().name("library").label("Your Library").build());
-    scope.add(adw::Toggle::builder().name("youtube").label("YouTube Music").build());
-    scope.set_active_name(Some(if ctx.prefs.string("search-scope") == "youtube" { "youtube" } else { "library" }));
+    let scope = adw::ToggleGroup::builder()
+        .homogeneous(true)
+        .valign(gtk::Align::Center)
+        .visible(false)
+        .css_classes(["capsule", "small"])
+        .build();
+    scope.add(
+        adw::Toggle::builder()
+            .name("library")
+            .label("Your Library")
+            .build(),
+    );
+    scope.add(
+        adw::Toggle::builder()
+            .name("youtube")
+            .label("YouTube Music")
+            .build(),
+    );
+    scope.set_active_name(Some(if ctx.prefs.string("search-scope") == "youtube" {
+        "youtube"
+    } else {
+        "library"
+    }));
     let search_row = gtk::Box::builder().spacing(10).build();
     search_row.append(&search_entry);
     search_row.append(&scope);
-    let search_bar = gtk::SearchBar::builder().child(&adw::Clamp::builder().maximum_size(640).child(&search_row).build()).build();
+    let search_bar = gtk::SearchBar::builder()
+        .child(
+            &adw::Clamp::builder()
+                .maximum_size(640)
+                .child(&search_row)
+                .build(),
+        )
+        .build();
     search_bar.connect_entry(&search_entry);
     search_bar.set_key_capture_widget(Some(&window));
-    search_btn.bind_property("active", &search_bar, "search-mode-enabled").bidirectional().build();
+    search_btn
+        .bind_property("active", &search_bar, "search-mode-enabled")
+        .bidirectional()
+        .build();
 
-    let content = adw::ToolbarView::builder().content(&outer).top_bar_style(adw::ToolbarStyle::Raised).build();
+    let content = adw::ToolbarView::builder()
+        .content(&outer)
+        .top_bar_style(adw::ToolbarStyle::Raised)
+        .build();
     content.add_top_bar(&header);
     content.add_top_bar(&search_bar);
     let banner = adw::Banner::builder().button_label("Preferences").build();
@@ -736,7 +928,8 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     // The bar is drawn over the bottom of the content; keep the content
     // above it so a page's last song isn't hidden underneath.
     let under = shell.clone();
-    np_rev.connect_bottom_bar_height_notify(move |s| under.set_margin_bottom(s.bottom_bar_height()));
+    np_rev
+        .connect_bottom_bar_height_notify(move |s| under.set_margin_bottom(s.bottom_bar_height()));
     // Closed, it's hidden for real so it costs nothing (see `show`).
     show(np.root.upcast_ref(), false);
     // Backdrops paint glows past their edges; keep them on the sheet.
@@ -763,7 +956,10 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     });
     // Our painted surfaces (tinted bar, backdrops) would square off the
     // window's rounded corners; clip everything to the window shape.
-    let overlay = gtk::Overlay::builder().css_classes(["cad-root"]).overflow(gtk::Overflow::Hidden).build();
+    let overlay = gtk::Overlay::builder()
+        .css_classes(["cad-root"])
+        .overflow(gtk::Overflow::Hidden)
+        .build();
     overlay.set_child(Some(&np_rev));
     let c = ctx.clone();
     let watch = super::widgets::SizeWatch::new(&overlay, move |_, h| {
@@ -775,7 +971,11 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     // Widths go through breakpoints, so the window can shrink below the
     // wide layout's size. Only one applies at a time: the narrowest match.
     for (level, width) in [(1u8, 880), (2, 550), (3, 400)] {
-        let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxWidth, width as f64, adw::LengthUnit::Sp));
+        let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            width as f64,
+            adw::LengthUnit::Sp,
+        ));
         let c = ctx.clone();
         bp.connect_apply(move |_| c.ui().set_width_level(&c, level));
         let c = ctx.clone();
@@ -787,14 +987,28 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     // its cover and controls to push it away; sideways on either skips songs.
     let skip = |c: &Rc<Ctx>| -> Box<dyn Fn(bool)> {
         let c = c.clone();
-        Box::new(move |next| if next { c.player.next() } else { c.player.previous() })
+        Box::new(move |next| {
+            if next {
+                c.player.next()
+            } else {
+                c.player.previous()
+            }
+        })
     };
     gestures::add_swipes(
         &overlay,
         vec![
             // Now Playing first: when it's showing, it's on top.
-            gestures::Zone { widget: np.root.clone().upcast(), drag: Some(sheet_swipe(&np_rev, false)), skip: Some(skip(ctx)) },
-            gestures::Zone { widget: bar.root.clone().upcast(), drag: Some(sheet_swipe(&np_rev, true)), skip: Some(skip(ctx)) },
+            gestures::Zone {
+                widget: np.root.clone().upcast(),
+                drag: Some(sheet_swipe(&np_rev, false)),
+                skip: Some(skip(ctx)),
+            },
+            gestures::Zone {
+                widget: bar.root.clone().upcast(),
+                drag: Some(sheet_swipe(&np_rev, true)),
+                skip: Some(skip(ctx)),
+            },
         ],
     );
 
@@ -813,7 +1027,6 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         counter: Cell::new(0),
         searching: Cell::new(false),
     });
-
 
     let ui = Ui {
         window: window.clone(),
@@ -883,7 +1096,13 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     // Search shows its own page; clearing it returns where you were.
     let generation = Rc::new(Cell::new(0u32));
     let run_search: Rc<dyn Fn()> = {
-        let (c, n, entry, scope, generation) = (ctx.clone(), nav.clone(), search_entry.clone(), scope.clone(), generation.clone());
+        let (c, n, entry, scope, generation) = (
+            ctx.clone(),
+            nav.clone(),
+            search_entry.clone(),
+            scope.clone(),
+            generation.clone(),
+        );
         Rc::new(move || {
             let q = entry.text().to_string();
             generation.set(generation.get() + 1);
@@ -916,9 +1135,12 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
                     if generation.get() != my_gen {
                         return;
                     }
-                    let count = pages::fill_online_search(&c, &content, &q).await.unwrap_or(0);
+                    let count = pages::fill_online_search(&c, &content, &q)
+                        .await
+                        .unwrap_or(0);
                     if generation.get() == my_gen {
-                        n.title.set_subtitle(&format!("{} on YouTube Music", plural(count, "result")));
+                        n.title
+                            .set_subtitle(&format!("{} on YouTube Music", plural(count, "result")));
                     }
                 });
             } else {
@@ -933,7 +1155,10 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     search_entry.connect_search_changed(move |_| rs());
     let (rs, c) = (run_search.clone(), ctx.clone());
     scope.connect_active_name_notify(move |g| {
-        c.prefs.set_string("search-scope", g.active_name().as_deref().unwrap_or("library"));
+        c.prefs.set_string(
+            "search-scope",
+            g.active_name().as_deref().unwrap_or("library"),
+        );
         rs();
     });
     let se = search_entry.clone();
@@ -963,7 +1188,10 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     let keys = gtk::EventControllerKey::new();
     let c = ctx.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
-        if key == gtk::gdk::Key::space && !mods.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK) {
+        if key == gtk::gdk::Key::space
+            && !mods
+                .intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK)
+        {
             c.player.play_pause();
             return glib::Propagation::Stop;
         }
@@ -1016,7 +1244,11 @@ fn show_page(stack: &gtk::Stack, name: &str) {
 /// Run `refresh` (which rebuilds a scrolled page) without jumping to the top.
 /// Refresh a page and keep its scroll position (or restore `saved`, for a
 /// page that was unloaded).
-fn keep_scroll(scroller: Option<&gtk::ScrolledWindow>, saved: Option<f64>, refresh: Box<dyn Fn() + '_>) {
+fn keep_scroll(
+    scroller: Option<&gtk::ScrolledWindow>,
+    saved: Option<f64>,
+    refresh: Box<dyn Fn() + '_>,
+) {
     let Some(sw) = scroller else { return refresh() };
     let value = saved.unwrap_or_else(|| sw.vadjustment().value());
     refresh();
@@ -1045,15 +1277,52 @@ fn keep_scroll(scroller: Option<&gtk::ScrolledWindow>, saved: Option<f64>, refre
 }
 
 fn customize_popover(ctx: &Rc<Ctx>) -> gtk::Popover {
-    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(300).margin_top(8).margin_bottom(8).build();
-    let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_start(14).margin_end(14).margin_bottom(8).build();
-    head.append(&gtk::Label::builder().label("Show on Home").xalign(0.0).css_classes(["heading"]).build());
-    head.append(&gtk::Label::builder().label("Pick what your Home page is made of").xalign(0.0).css_classes(["dim-label", "caption-12"]).build());
+    let col = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .width_request(300)
+        .margin_top(8)
+        .margin_bottom(8)
+        .build();
+    let head = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .margin_start(14)
+        .margin_end(14)
+        .margin_bottom(8)
+        .build();
+    head.append(
+        &gtk::Label::builder()
+            .label("Show on Home")
+            .xalign(0.0)
+            .css_classes(["heading"])
+            .build(),
+    );
+    head.append(
+        &gtk::Label::builder()
+            .label("Pick what your Home page is made of")
+            .xalign(0.0)
+            .css_classes(["dim-label", "caption-12"])
+            .build(),
+    );
     col.append(&head);
     for (key, text) in HOME_SECTIONS {
-        let row = gtk::Box::builder().spacing(12).margin_start(14).margin_end(14).height_request(46).build();
-        row.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build());
-        let sw = gtk::Switch::builder().active(ctx.home_section(key)).valign(gtk::Align::Center).build();
+        let row = gtk::Box::builder()
+            .spacing(12)
+            .margin_start(14)
+            .margin_end(14)
+            .height_request(46)
+            .build();
+        row.append(
+            &gtk::Label::builder()
+                .label(text)
+                .xalign(0.0)
+                .hexpand(true)
+                .build(),
+        );
+        let sw = gtk::Switch::builder()
+            .active(ctx.home_section(key))
+            .valign(gtk::Align::Center)
+            .build();
         sw.update_property(&[gtk::accessible::Property::Label(text)]);
         let c = ctx.clone();
         sw.connect_active_notify(move |s| {
@@ -1067,13 +1336,22 @@ fn customize_popover(ctx: &Rc<Ctx>) -> gtk::Popover {
 }
 
 /// Ask for a name (new playlist, rename): Enter confirms, empty can't.
-fn name_dialog(ctx: &Rc<Ctx>, heading: &str, initial: &str, confirm: &str, done: impl Fn(String) + 'static) {
+fn name_dialog(
+    ctx: &Rc<Ctx>,
+    heading: &str,
+    initial: &str,
+    confirm: &str,
+    done: impl Fn(String) + 'static,
+) {
     let alert = adw::AlertDialog::builder().heading(heading).build();
     alert.add_responses(&[("cancel", "Cancel"), ("ok", confirm)]);
     alert.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     alert.set_default_response(Some("ok"));
     alert.set_close_response("cancel");
-    let entry = gtk::Entry::builder().text(initial).activates_default(true).build();
+    let entry = gtk::Entry::builder()
+        .text(initial)
+        .activates_default(true)
+        .build();
     let a = alert.clone();
     entry.connect_changed(move |e| a.set_response_enabled("ok", !e.text().trim().is_empty()));
     alert.set_extra_child(Some(&entry));
@@ -1092,9 +1370,19 @@ fn name_dialog(ctx: &Rc<Ctx>, heading: &str, initial: &str, confirm: &str, done:
 }
 
 /// A row with a segmented choice, saved under `key`.
-fn choice_row<const N: usize>(ctx: &Rc<Ctx>, title: &str, subtitle: &str, choice: super::lyrics::Choice<N>, changed: impl Fn(&Rc<Ctx>) + 'static) -> adw::ActionRow {
+fn choice_row<const N: usize>(
+    ctx: &Rc<Ctx>,
+    title: &str,
+    subtitle: &str,
+    choice: super::lyrics::Choice<N>,
+    changed: impl Fn(&Rc<Ctx>) + 'static,
+) -> adw::ActionRow {
     let (key, options, default) = choice;
-    let group = adw::ToggleGroup::builder().homogeneous(true).valign(gtk::Align::Center).css_classes(["capsule", "small"]).build();
+    let group = adw::ToggleGroup::builder()
+        .homogeneous(true)
+        .valign(gtk::Align::Center)
+        .css_classes(["capsule", "small"])
+        .build();
     for o in options {
         group.add(adw::Toggle::builder().name(o).label(o).build());
     }
@@ -1106,13 +1394,19 @@ fn choice_row<const N: usize>(ctx: &Rc<Ctx>, title: &str, subtitle: &str, choice
             changed(&c);
         }
     });
-    let row = adw::ActionRow::builder().title(title).subtitle(subtitle).build();
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .subtitle(subtitle)
+        .build();
     row.add_suffix(&group);
     row
 }
 
 pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::PreferencesDialog {
-    let dialog = adw::PreferencesDialog::builder().title("Preferences").search_enabled(false).build();
+    let dialog = adw::PreferencesDialog::builder()
+        .title("Preferences")
+        .search_enabled(false)
+        .build();
     dialog.add(&general_page(ctx));
     dialog.add(&library_page(ctx, &dialog));
     dialog.add(&lyrics_page(ctx));
@@ -1123,7 +1417,11 @@ pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::PreferencesDialog {
 }
 
 fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().name("general").title("General").icon_name("emblem-system-symbolic").build();
+    let page = adw::PreferencesPage::builder()
+        .name("general")
+        .title("General")
+        .icon_name("emblem-system-symbolic")
+        .build();
     let playback = adw::PreferencesGroup::builder().title("Playback").build();
     let gapless = adw::SwitchRow::builder()
         .title("Gapless Playback")
@@ -1156,10 +1454,20 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .active(super::album_colours())
         .build();
     let c = ctx.clone();
-    let style = choice_row(ctx, "Style", "Light or dark, or as the system is set", super::STYLE, |c| super::apply_style(c));
+    let style = choice_row(
+        ctx,
+        "Style",
+        "Light or dark, or as the system is set",
+        super::STYLE,
+        |c| super::apply_style(c),
+    );
     let dark_only = |row: &adw::ActionRow, album: bool| {
         row.set_sensitive(!album);
-        row.set_subtitle(if album { "Album Colours is always dark" } else { "Light or dark, or as the system is set" });
+        row.set_subtitle(if album {
+            "Album Colours is always dark"
+        } else {
+            "Light or dark, or as the system is set"
+        });
     };
     dark_only(&style, super::album_colours());
     let s2 = style.clone();
@@ -1170,9 +1478,18 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     appearance.add(&matchc);
     appearance.add(&style);
     // Four options: each its own width, so none gets cut off.
-    let styles = adw::ToggleGroup::builder().homogeneous(false).valign(gtk::Align::Center).css_classes(["capsule", "small", "tight"]).build();
+    let styles = adw::ToggleGroup::builder()
+        .homogeneous(false)
+        .valign(gtk::Align::Center)
+        .css_classes(["capsule", "small", "tight"])
+        .build();
     for s in ProgressStyle::ALL {
-        styles.add(adw::Toggle::builder().name(s.name()).label(s.name()).build());
+        styles.add(
+            adw::Toggle::builder()
+                .name(s.name())
+                .label(s.name())
+                .build(),
+        );
     }
     styles.set_active_name(Some(ctx.progress_style().name()));
     let c = ctx.clone();
@@ -1182,7 +1499,10 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
             c.set_progress_style(s);
         }
     });
-    let style_row = adw::ActionRow::builder().title("Progress Bar").subtitle("How the seek bar moves").build();
+    let style_row = adw::ActionRow::builder()
+        .title("Progress Bar")
+        .subtitle("How the seek bar moves")
+        .build();
     style_row.add_suffix(&styles);
     appearance.add(&style_row);
     page.add(&appearance);
@@ -1210,14 +1530,27 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 }
 
 fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().name("library").title("Library").icon_name("folder-music-symbolic").build();
+    let page = adw::PreferencesPage::builder()
+        .name("library")
+        .title("Library")
+        .icon_name("folder-music-symbolic")
+        .build();
     let library = adw::PreferencesGroup::builder().title("Library").build();
     // Row titles and subtitles are markup: escape anything not ours.
-    let folder = adw::ActionRow::builder().title("Music Folder").subtitle(glib::markup_escape_text(&ctx.music_root_label())).build();
-    let change = gtk::Button::builder().label("Change…").valign(gtk::Align::Center).build();
+    let folder = adw::ActionRow::builder()
+        .title("Music Folder")
+        .subtitle(glib::markup_escape_text(&ctx.music_root_label()))
+        .build();
+    let change = gtk::Button::builder()
+        .label("Change…")
+        .valign(gtk::Align::Center)
+        .build();
     let (c, f) = (ctx.clone(), folder.clone());
     change.connect_clicked(move |b| {
-        let fd = gtk::FileDialog::builder().title("Choose your music folder").modal(true).build();
+        let fd = gtk::FileDialog::builder()
+            .title("Choose your music folder")
+            .modal(true)
+            .build();
         let (c2, f2) = (c.clone(), f.clone());
         let win = b.root().and_downcast::<gtk::Window>();
         fd.select_folder(win.as_ref(), gio::Cancellable::NONE, move |res| {
@@ -1233,7 +1566,11 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
     let stats = {
         let lib = ctx.lib.borrow();
         let gb = ctx.db.library_bytes() as f64 / 1e9;
-        let size = if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", gb * 1000.0) };
+        let size = if gb >= 1.0 {
+            format!("{gb:.1} GB")
+        } else {
+            format!("{:.0} MB", gb * 1000.0)
+        };
         format!(
             "{} · {} · {} · {size}, all on this computer",
             plural(lib.visible().count(), "song"),
@@ -1241,7 +1578,12 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
             plural(lib.artists.len(), "artist")
         )
     };
-    library.add(&adw::ActionRow::builder().title("Your Library").subtitle(stats).build());
+    library.add(
+        &adw::ActionRow::builder()
+            .title("Your Library")
+            .subtitle(stats)
+            .build(),
+    );
     let watch = adw::SwitchRow::builder()
         .title("Watch for New Files")
         .subtitle("Add music as soon as it lands in the folder")
@@ -1257,7 +1599,10 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
         .title("Organize Library")
         .subtitle("Sort songs into Artist / Album / 01 Title folders using their tags. Lyrics files, covers, plays and favourites come along.")
         .build();
-    let go = gtk::Button::builder().label("Organize…").valign(gtk::Align::Center).build();
+    let go = gtk::Button::builder()
+        .label("Organize…")
+        .valign(gtk::Align::Center)
+        .build();
     let (c, d) = (ctx.clone(), dialog.downgrade());
     go.connect_clicked(move |_| {
         if let Some(d) = d.upgrade() {
@@ -1273,32 +1618,63 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
 /// Shows what organizing would do, then does it.
 fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::PreferencesDialog) -> adw::AlertDialog {
     const LAYOUTS: [&str; 2] = ["By Artist", "As Tagged"];
-    let alert = adw::AlertDialog::builder().heading("Organize Your Library?").build();
+    let alert = adw::AlertDialog::builder()
+        .heading("Organize Your Library?")
+        .build();
     alert.add_responses(&[("cancel", "Cancel"), ("organize", "Organize")]);
     alert.set_response_appearance("organize", adw::ResponseAppearance::Suggested);
     alert.set_default_response(Some("organize"));
     alert.set_close_response("cancel");
 
     let extra = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    let options = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
-    let layout = choice_row(ctx, "Folders", "", ("organize.layout", LAYOUTS, LAYOUTS[0]), |_| {});
+    let options = gtk::ListBox::builder()
+        .css_classes(["boxed-list"])
+        .selection_mode(gtk::SelectionMode::None)
+        .build();
+    let layout = choice_row(
+        ctx,
+        "Folders",
+        "",
+        ("organize.layout", LAYOUTS, LAYOUTS[0]),
+        |_| {},
+    );
     layout.set_tooltip_text(Some("By Artist files collaborations under the main artist; As Tagged uses the album artist exactly"));
     options.append(&layout);
-    let fix = adw::SwitchRow::builder().title("Fill In Missing Tags").active(true).build();
+    let fix = adw::SwitchRow::builder()
+        .title("Fill In Missing Tags")
+        .active(true)
+        .build();
     options.append(&fix);
-    let preview = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
-    let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(260).child(&preview).build();
+    let preview = gtk::ListBox::builder()
+        .css_classes(["boxed-list"])
+        .selection_mode(gtk::SelectionMode::None)
+        .build();
+    let sw = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(260)
+        .child(&preview)
+        .build();
     extra.append(&options);
     extra.append(&sw);
     alert.set_extra_child(Some(&extra));
 
     let plan: Rc<RefCell<Option<crate::library::organize::Plan>>> = Rc::default();
     let refill: Rc<dyn Fn()> = {
-        let (c, alert, fix, preview, sw, plan) = (ctx.clone(), alert.clone(), fix.clone(), preview.clone(), sw.clone(), plan.clone());
+        let (c, alert, fix, preview, sw, plan) = (
+            ctx.clone(),
+            alert.clone(),
+            fix.clone(),
+            preview.clone(),
+            sw.clone(),
+            plan.clone(),
+        );
         Rc::new(move || {
-            let p = c.organize_plan(c.choice("organize.layout", &LAYOUTS, LAYOUTS[0]) == LAYOUTS[0]);
+            let p =
+                c.organize_plan(c.choice("organize.layout", &LAYOUTS, LAYOUTS[0]) == LAYOUTS[0]);
             let base = p.base.clone();
-            let rel = |x: &std::path::Path| x.strip_prefix(&base).unwrap_or(x).display().to_string();
+            let rel =
+                |x: &std::path::Path| x.strip_prefix(&base).unwrap_or(x).display().to_string();
             let base_label = match base.strip_prefix(glib::home_dir()) {
                 Ok(r) => format!("~/{}", r.display()),
                 Err(_) => base.display().to_string(),
@@ -1306,7 +1682,11 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::PreferencesDialog) -> adw::Alert
             alert.set_body(&if p.moves.is_empty() {
                 format!("All {} songs are already in the right folders.", p.in_place)
             } else {
-                format!("{} will move into {base_label}; {} already in place.", plural(p.moves.len(), "song"), p.in_place)
+                format!(
+                    "{} will move into {base_label}; {} already in place.",
+                    plural(p.moves.len(), "song"),
+                    p.in_place
+                )
             });
             preview.remove_all();
             for m in p.moves.iter().take(40) {
@@ -1319,11 +1699,18 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::PreferencesDialog) -> adw::Alert
                 preview.append(&row);
             }
             if p.moves.len() > 40 {
-                preview.append(&adw::ActionRow::builder().title(format!("…and {} more", p.moves.len() - 40)).build());
+                preview.append(
+                    &adw::ActionRow::builder()
+                        .title(format!("…and {} more", p.moves.len() - 40))
+                        .build(),
+                );
             }
             sw.set_visible(!p.moves.is_empty());
             fix.set_visible(!p.fixes.is_empty());
-            fix.set_subtitle(&format!("{} missing a title, artist or album. Only empty tags are written.", plural(p.fixes.len(), "song")));
+            fix.set_subtitle(&format!(
+                "{} missing a title, artist or album. Only empty tags are written.",
+                plural(p.fixes.len(), "song")
+            ));
             alert.set_response_enabled("organize", !p.moves.is_empty() || !p.fixes.is_empty());
             plan.replace(Some(p));
         })
@@ -1336,9 +1723,10 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::PreferencesDialog) -> adw::Alert
     let c = ctx.clone();
     alert.connect_response(None, move |_, response| {
         if response == "organize"
-            && let Some(p) = plan.take() {
-                c.organize(p, fix.is_active());
-            }
+            && let Some(p) = plan.take()
+        {
+            c.organize(p, fix.is_active());
+        }
     });
     alert.present(Some(parent));
     alert
@@ -1361,18 +1749,43 @@ fn find_toggle_group(w: &gtk::Widget) -> Option<adw::ToggleGroup> {
 
 fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     use super::lyrics::{ALIGN, LOOK, MOTION, SCRIPT, SIZE};
-    let page = adw::PreferencesPage::builder().name("lyrics").title("Lyrics").icon_name("format-justify-left-symbolic").build();
+    let page = adw::PreferencesPage::builder()
+        .name("lyrics")
+        .title("Lyrics")
+        .icon_name("format-justify-left-symbolic")
+        .build();
     let style = adw::PreferencesGroup::builder().title("Style").build();
     let restyle = |c: &Rc<Ctx>| c.ui().np.lyrics.restyle(c);
-    style.add(&choice_row(ctx, "Look", "Story mixes sizes like a lyrics sticker", LOOK, restyle));
-    style.add(&choice_row(ctx, "Motion", "How the sung line moves", MOTION, restyle));
+    style.add(&choice_row(
+        ctx,
+        "Look",
+        "Story mixes sizes like a lyrics sticker",
+        LOOK,
+        restyle,
+    ));
+    style.add(&choice_row(
+        ctx,
+        "Motion",
+        "How the sung line moves",
+        MOTION,
+        restyle,
+    ));
     style.add(&choice_row(ctx, "Text Size", "", SIZE, restyle));
     style.add(&choice_row(ctx, "Alignment", "", ALIGN, restyle));
-    style.add(&choice_row(ctx, "Script", "Punjabi and Hindi in Latin letters, for reading along", SCRIPT, |c| {
-        c.ui().np.lyrics.restyle(c);
-        let playing = c.player.current().and_then(|id| c.lib.borrow().get(id).cloned());
-        c.ui().bar.set_lyrics(c, playing.as_ref());
-    }));
+    style.add(&choice_row(
+        ctx,
+        "Script",
+        "Punjabi and Hindi in Latin letters, for reading along",
+        SCRIPT,
+        |c| {
+            c.ui().np.lyrics.restyle(c);
+            let playing = c
+                .player
+                .current()
+                .and_then(|id| c.lib.borrow().get(id).cloned());
+            c.ui().bar.set_lyrics(c, playing.as_ref());
+        },
+    ));
     page.add(&style);
 
     let synced = adw::PreferencesGroup::builder()
@@ -1382,9 +1795,17 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let needing = ctx.songs_needing_lyrics().len();
     let fix = adw::ActionRow::builder()
         .title("Fix Lyrics for All Songs")
-        .subtitle(if needing == 0 { "Every song has synced lyrics".to_string() } else { format!("{} without timed lyrics", plural(needing, "song")) })
+        .subtitle(if needing == 0 {
+            "Every song has synced lyrics".to_string()
+        } else {
+            format!("{} without timed lyrics", plural(needing, "song"))
+        })
         .build();
-    let run = gtk::Button::builder().label("Fix All").valign(gtk::Align::Center).sensitive(needing > 0 && !ctx.tool_running.get() && !ctx.offline()).build();
+    let run = gtk::Button::builder()
+        .label("Fix All")
+        .valign(gtk::Align::Center)
+        .sensitive(needing > 0 && !ctx.tool_running.get() && !ctx.offline())
+        .build();
     if ctx.offline() {
         fix.set_subtitle("Working offline · turn it off on the Online page to download lyrics");
     }
@@ -1411,7 +1832,11 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 
 /// Everything that touches the internet, in one place.
 fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().name("online").title("Online").icon_name("network-wireless-symbolic").build();
+    let page = adw::PreferencesPage::builder()
+        .name("online")
+        .title("Online")
+        .icon_name("network-wireless-symbolic")
+        .build();
 
     let mode = adw::PreferencesGroup::builder()
         .description("Raag plays your files without the internet. The settings below are the only things that connect.")
@@ -1428,7 +1853,10 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .title("YouTube Music")
         .description("Search, stream and download from YouTube Music, without an account. Sign in only if you want your own likes and playlists.")
         .build();
-    let use_yt = adw::SwitchRow::builder().title("Use YouTube Music").active(ctx.pref_bool("youtube")).build();
+    let use_yt = adw::SwitchRow::builder()
+        .title("Use YouTube Music")
+        .active(ctx.pref_bool("youtube"))
+        .build();
     yt.add(&use_yt);
     let signin = adw::SwitchRow::builder()
         .title("Sign In With Your Account")
@@ -1438,8 +1866,14 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     yt.add(&signin);
     let browsers = crate::online::browsers();
     let names: Vec<&str> = browsers.iter().map(|b| b.name.as_str()).collect();
-    let browser = adw::ComboRow::builder().title("Sign In With").model(&gtk::StringList::new(&names)).build();
-    if let Some(i) = ctx.youtube_browser().and_then(|b| browsers.iter().position(|x| *x == b)) {
+    let browser = adw::ComboRow::builder()
+        .title("Sign In With")
+        .model(&gtk::StringList::new(&names))
+        .build();
+    if let Some(i) = ctx
+        .youtube_browser()
+        .and_then(|b| browsers.iter().position(|x| *x == b))
+    {
         browser.set_selected(i as u32);
     }
     if browsers.is_empty() {
@@ -1450,7 +1884,10 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     }
     yt.add(&browser);
     let account = adw::ActionRow::builder().title("Account").build();
-    let check = gtk::Button::builder().label("Check").valign(gtk::Align::Center).build();
+    let check = gtk::Button::builder()
+        .label("Check")
+        .valign(gtk::Align::Center)
+        .build();
     account.add_suffix(&check);
     yt.add(&account);
     // The browser and account rows only matter when signing in.
@@ -1502,7 +1939,10 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
                 account.set_subtitle(text);
                 return;
             }
-            let who = c.youtube_browser().map(|b| b.name).unwrap_or_else(|| "your browser".into());
+            let who = c
+                .youtube_browser()
+                .map(|b| b.name)
+                .unwrap_or_else(|| "your browser".into());
             if !ask {
                 account.set_subtitle(&format!("Using your login from {who}"));
                 return;
@@ -1514,10 +1954,19 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
                 let Some(ytm) = c.ytm() else { return };
                 let text = match ytm.playlists().await {
                     Ok(p) => format!("Signed in with {who} · {}", plural(p.len() + 1, "playlist")),
-                    Err(e) if e.contains("ookie") || e.contains("sign") || e.contains("Sign") || e.contains("401") || e.contains("403") => {
+                    Err(e)
+                        if e.contains("ookie")
+                            || e.contains("sign")
+                            || e.contains("Sign")
+                            || e.contains("401")
+                            || e.contains("403") =>
+                    {
                         format!("Not signed in · open music.youtube.com in {who} and sign in")
                     }
-                    Err(e) => format!("Couldn’t reach YouTube Music ({})", e.chars().take(80).collect::<String>()),
+                    Err(e) => format!(
+                        "Couldn’t reach YouTube Music ({})",
+                        e.chars().take(80).collect::<String>()
+                    ),
                 };
                 account.set_subtitle(&glib::markup_escape_text(&text));
                 check.set_sensitive(true);
@@ -1568,10 +2017,22 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 }
 
 fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().name("sidebar").title("Sidebar").icon_name("sidebar-show-symbolic").build();
+    let page = adw::PreferencesPage::builder()
+        .name("sidebar")
+        .title("Sidebar")
+        .icon_name("sidebar-show-symbolic")
+        .build();
     let layout = adw::PreferencesGroup::builder().title("Layout").build();
-    let shown = adw::SwitchRow::builder().title("Show Sidebar").subtitle("Toggle anytime with F9").build();
-    ctx.ui().split.bind_property("show-sidebar", &shown, "active").bidirectional().sync_create().build();
+    let shown = adw::SwitchRow::builder()
+        .title("Show Sidebar")
+        .subtitle("Toggle anytime with F9")
+        .build();
+    ctx.ui()
+        .split
+        .bind_property("show-sidebar", &shown, "active")
+        .bidirectional()
+        .sync_create()
+        .build();
     let c = ctx.clone();
     shown.connect_active_notify(move |r| {
         if !c.ui().split.is_collapsed() {
@@ -1579,7 +2040,13 @@ fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         }
     });
     layout.add(&shown);
-    layout.add(&choice_row(ctx, "Width", "Icons shrinks it to a slim rail", sidebar::Width::CHOICE, |c| c.ui().apply_sidebar_prefs(c)));
+    layout.add(&choice_row(
+        ctx,
+        "Width",
+        "Icons shrinks it to a slim rail",
+        sidebar::Width::CHOICE,
+        |c| c.ui().apply_sidebar_prefs(c),
+    ));
     page.add(&layout);
 
     let parts = adw::PreferencesGroup::builder()
@@ -1587,7 +2054,10 @@ fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .description("Pin albums and artists with the pin button on their page. Right-click a pin to remove it.")
         .build();
     for (key, title) in sidebar::PARTS {
-        let row = adw::SwitchRow::builder().title(title).active(sidebar::shows(ctx, key)).build();
+        let row = adw::SwitchRow::builder()
+            .title(title)
+            .active(sidebar::shows(ctx, key))
+            .build();
         let c = ctx.clone();
         row.connect_active_notify(move |r| {
             c.set_pref_bool(&format!("sidebar.{key}"), r.is_active());
@@ -1627,15 +2097,28 @@ fn install_actions(ctx: &Rc<Ctx>, search_btn: &gtk::ToggleButton) {
         "toggle-now-playing",
         Box::new(move || {
             let ui = c.ui();
-            if ui.np_open() { ui.close_np() } else { ui.open_np(None) }
+            if ui.np_open() {
+                ui.close_np()
+            } else {
+                ui.open_np(None)
+            }
         }),
     );
     let c = ctx.clone();
-    simple("preferences", Box::new(move || preferences(&c, "general").present(Some(&c.ui().window))));
+    simple(
+        "preferences",
+        Box::new(move || preferences(&c, "general").present(Some(&c.ui().window))),
+    );
     let c = ctx.clone();
-    simple("customize-sidebar", Box::new(move || preferences(&c, "sidebar").present(Some(&c.ui().window))));
+    simple(
+        "customize-sidebar",
+        Box::new(move || preferences(&c, "sidebar").present(Some(&c.ui().window))),
+    );
     let c = ctx.clone();
-    simple("toggle-sidebar", Box::new(move || c.ui().toggle_sidebar(&c)));
+    simple(
+        "toggle-sidebar",
+        Box::new(move || c.ui().toggle_sidebar(&c)),
+    );
     let c = ctx.clone();
     simple(
         "about",
@@ -1656,40 +2139,13 @@ fn install_actions(ctx: &Rc<Ctx>, search_btn: &gtk::ToggleButton) {
     simple(
         "shortcuts",
         Box::new(move || {
-            let dialog = adw::ShortcutsDialog::new();
-            let sections: [(&str, &[(&str, &str)]); 2] = [
-                (
-                    "General",
-                    &[
-                        ("Search", "<Control>f"),
-                        ("Show or hide the sidebar", "F9"),
-                        ("Open the main menu", "F10"),
-                        ("Go back", "<Alt>Left"),
-                        ("Rescan the library", "<Control>r"),
-                        ("Preferences", "<Control>comma"),
-                        ("Keyboard shortcuts", "<Control>question"),
-                        ("Close the window", "<Control>w"),
-                        ("Quit", "<Control>q"),
-                    ],
-                ),
-                (
-                    "Playback",
-                    &[
-                        ("Play or pause", "space"),
-                        ("Next song", "<Control>Right"),
-                        ("Previous song", "<Control>Left"),
-                        ("Show or hide Now Playing", "<Control>p"),
-                        ("Close Now Playing", "Escape"),
-                    ],
-                ),
-            ];
-            for (title, items) in sections {
-                let section = adw::ShortcutsSection::new(Some(title));
-                for (what, accel) in items {
-                    section.add(adw::ShortcutsItem::new(what, accel));
-                }
-                dialog.add(section);
-            }
+            // From data/ui/shortcuts-dialog.blp.
+            let dialog: adw::ShortcutsDialog = gtk::Builder::from_resource(&format!(
+                "{}/ui/shortcuts-dialog.ui",
+                crate::config::RESOURCES
+            ))
+            .object("shortcuts_dialog")
+            .expect("shortcuts_dialog in shortcuts-dialog.ui");
             dialog.present(Some(&c.ui().window));
         }),
     );
@@ -1723,13 +2179,20 @@ fn install_actions(ctx: &Rc<Ctx>, search_btn: &gtk::ToggleButton) {
         Box::new(move |song| {
             let n = c.playlists.borrow().len() + 1;
             let c2 = c.clone();
-            name_dialog(&c, "New Playlist", &format!("Playlist {n}"), "Create", move |name| {
-                let ids: Vec<i64> = if song >= 0 { vec![song] } else { vec![] };
-                if let Some(id) = c2.create_playlist(&name, &ids)
-                    && ids.is_empty() {
+            name_dialog(
+                &c,
+                "New Playlist",
+                &format!("Playlist {n}"),
+                "Create",
+                move |name| {
+                    let ids: Vec<i64> = if song >= 0 { vec![song] } else { vec![] };
+                    if let Some(id) = c2.create_playlist(&name, &ids)
+                        && ids.is_empty()
+                    {
                         c2.ui().show_playlist(&c2, id, true);
                     }
-            });
+                },
+            );
         }),
     );
     let c = ctx.clone();
@@ -1738,12 +2201,17 @@ fn install_actions(ctx: &Rc<Ctx>, search_btn: &gtk::ToggleButton) {
         Box::new(move |id| {
             let Some(p) = c.playlist(id) else { return };
             let c2 = c.clone();
-            name_dialog(&c, "Rename Playlist", &p.name, "Rename", move |name| c2.rename_playlist(id, &name));
+            name_dialog(&c, "Rename Playlist", &p.name, "Rename", move |name| {
+                c2.rename_playlist(id, &name)
+            });
         }),
     );
     let c = ctx.clone();
     with_id("playlist-delete", Box::new(move |id| c.delete_playlist(id)));
-    let add = gio::SimpleAction::new("playlist-add", Some(glib::VariantTy::new("(xx)").expect("valid type")));
+    let add = gio::SimpleAction::new(
+        "playlist-add",
+        Some(glib::VariantTy::new("(xx)").expect("valid type")),
+    );
     let c = ctx.clone();
     add.connect_activate(move |_, p| {
         if let Some((list, song)) = p.and_then(|v| v.get::<(i64, i64)>()) {
@@ -1773,6 +2241,3 @@ fn install_actions(ctx: &Rc<Ctx>, search_btn: &gtk::ToggleButton) {
     app.set_accels_for_action("window.close", &["<Ctrl>w"]);
     app.set_accels_for_action("app.toggle-sidebar", &["F9"]);
 }
-
-
-

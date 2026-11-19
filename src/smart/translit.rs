@@ -44,7 +44,8 @@ struct Unit {
 
 /// Whether `s` has any Gurmukhi or Devanagari.
 pub fn has_indic(s: &str) -> bool {
-    s.chars().any(|c| matches!(c as u32, 0x0900..=0x097F | 0x0A00..=0x0A7F))
+    s.chars()
+        .any(|c| matches!(c as u32, 0x0900..=0x097F | 0x0A00..=0x0A7F))
 }
 
 /// `s` in Latin letters (lower case; other scripts and Latin pass through).
@@ -92,25 +93,92 @@ fn is_indic(c: char) -> bool {
 fn consonant(c: char) -> Option<&'static str> {
     Some(match c {
         // Gurmukhi
-        'ਕ' => "k", 'ਖ' => "kh", 'ਗ' => "g", 'ਘ' => "gh", 'ਙ' => "ng",
-        'ਚ' => "ch", 'ਛ' => "chh", 'ਜ' => "j", 'ਝ' => "jh", 'ਞ' => "ny",
-        'ਟ' => "t", 'ਠ' => "th", 'ਡ' => "d", 'ਢ' => "dh", 'ਣ' => "n",
-        'ਤ' => "t", 'ਥ' => "th", 'ਦ' => "d", 'ਧ' => "dh", 'ਨ' => "n",
-        'ਪ' => "p", 'ਫ' => "ph", 'ਬ' => "b", 'ਭ' => "bh", 'ਮ' => "m",
-        'ਯ' => "y", 'ਰ' => "r", 'ਲ' => "l", 'ਵ' => "v", 'ੜ' => "r",
-        'ਸ' => "s", 'ਹ' => "h",
+        'ਕ' => "k",
+        'ਖ' => "kh",
+        'ਗ' => "g",
+        'ਘ' => "gh",
+        'ਙ' => "ng",
+        'ਚ' => "ch",
+        'ਛ' => "chh",
+        'ਜ' => "j",
+        'ਝ' => "jh",
+        'ਞ' => "ny",
+        'ਟ' => "t",
+        'ਠ' => "th",
+        'ਡ' => "d",
+        'ਢ' => "dh",
+        'ਣ' => "n",
+        'ਤ' => "t",
+        'ਥ' => "th",
+        'ਦ' => "d",
+        'ਧ' => "dh",
+        'ਨ' => "n",
+        'ਪ' => "p",
+        'ਫ' => "ph",
+        'ਬ' => "b",
+        'ਭ' => "bh",
+        'ਮ' => "m",
+        'ਯ' => "y",
+        'ਰ' => "r",
+        'ਲ' => "l",
+        'ਵ' => "v",
+        'ੜ' => "r",
+        'ਸ' => "s",
+        'ਹ' => "h",
         // ਸ਼ ਖ਼ ਗ਼ ਜ਼ ਫ਼ ਲ਼, precomposed (escapes: an editor can split them).
-        '\u{0A36}' => "sh", '\u{0A59}' => "kh", '\u{0A5A}' => "gh", '\u{0A5B}' => "z", '\u{0A5E}' => "f", '\u{0A33}' => "l",
+        '\u{0A36}' => "sh",
+        '\u{0A59}' => "kh",
+        '\u{0A5A}' => "gh",
+        '\u{0A5B}' => "z",
+        '\u{0A5E}' => "f",
+        '\u{0A33}' => "l",
         // Devanagari
-        'क' => "k", 'ख' => "kh", 'ग' => "g", 'घ' => "gh", 'ङ' => "ng",
-        'च' => "ch", 'छ' => "chh", 'ज' => "j", 'झ' => "jh", 'ञ' => "ny",
-        'ट' => "t", 'ठ' => "th", 'ड' => "d", 'ढ' => "dh", 'ण' => "n",
-        'त' => "t", 'थ' => "th", 'द' => "d", 'ध' => "dh", 'न' => "n", 'ऩ' => "n",
-        'प' => "p", 'फ' => "ph", 'ब' => "b", 'भ' => "bh", 'म' => "m",
-        'य' => "y", 'र' => "r", 'ऱ' => "r", 'ल' => "l", 'ळ' => "l", 'ऴ' => "l", 'व' => "v",
-        'श' => "sh", 'ष' => "sh", 'स' => "s", 'ह' => "h",
+        'क' => "k",
+        'ख' => "kh",
+        'ग' => "g",
+        'घ' => "gh",
+        'ङ' => "ng",
+        'च' => "ch",
+        'छ' => "chh",
+        'ज' => "j",
+        'झ' => "jh",
+        'ञ' => "ny",
+        'ट' => "t",
+        'ठ' => "th",
+        'ड' => "d",
+        'ढ' => "dh",
+        'ण' => "n",
+        'त' => "t",
+        'थ' => "th",
+        'द' => "d",
+        'ध' => "dh",
+        'न' => "n",
+        'ऩ' => "n",
+        'प' => "p",
+        'फ' => "ph",
+        'ब' => "b",
+        'भ' => "bh",
+        'म' => "m",
+        'य' => "y",
+        'र' => "r",
+        'ऱ' => "r",
+        'ल' => "l",
+        'ळ' => "l",
+        'ऴ' => "l",
+        'व' => "v",
+        'श' => "sh",
+        'ष' => "sh",
+        'स' => "s",
+        'ह' => "h",
         // क़ ख़ ग़ ज़ ड़ ढ़ फ़ य़, precomposed.
-        '\u{0958}' => "q", '\u{0959}' => "kh", '\u{095A}' => "gh", '\u{095B}' => "z", '\u{095C}' => "r", '\u{095D}' => "rh", '\u{095E}' => "f", '\u{095F}' => "y",
+        '\u{0958}' => "q",
+        '\u{0959}' => "kh",
+        '\u{095A}' => "gh",
+        '\u{095B}' => "z",
+        '\u{095C}' => "r",
+        '\u{095D}' => "rh",
+        '\u{095E}' => "f",
+        '\u{095F}' => "y",
         _ => return None,
     })
 }
@@ -180,7 +248,8 @@ fn word_to_latin(chars: &[char]) -> String {
         let after = std::mem::replace(&mut prev, c);
         // Gurmukhi ਹ written under a letter (੍ਹ) only adds an "h":
         // ਪੜ੍ਹਨਾ is "parhna".
-        if c == 'ਹ' && after == '੍'
+        if c == 'ਹ'
+            && after == '੍'
             && let Some(u) = units.last_mut()
             && let Some(base) = u.cons
         {
@@ -194,12 +263,24 @@ fn word_to_latin(chars: &[char]) -> String {
             continue;
         }
         if let Some(sound) = consonant(c) {
-            units.push(Unit { cons: Some(sound), vowel: V::Inherent, nasal: false, double: std::mem::take(&mut double_next), visarga: false });
+            units.push(Unit {
+                cons: Some(sound),
+                vowel: V::Inherent,
+                nasal: false,
+                double: std::mem::take(&mut double_next),
+                visarga: false,
+            });
             last_base = c;
             continue;
         }
         if let Some(v) = vowel_letter(c) {
-            units.push(Unit { cons: None, vowel: v, nasal: false, double: false, visarga: false });
+            units.push(Unit {
+                cons: None,
+                vowel: v,
+                nasal: false,
+                double: false,
+                visarga: false,
+            });
             continue;
         }
         let last = units.last_mut();
@@ -250,8 +331,15 @@ fn render(units: &mut Vec<Unit>, gurmukhi: bool) -> String {
     // not after a cluster ending in r, y or v ("mitra", "satya").
     if n > 1 {
         let last = &units[n - 1];
-        let after_cluster = units[n - 2].cons.is_some() && units[n - 2].vowel == V::None && matches!(last.cons, Some("r" | "y" | "v"));
-        if last.cons.is_some() && last.vowel == V::Inherent && !last.nasal && !last.visarga && !after_cluster {
+        let after_cluster = units[n - 2].cons.is_some()
+            && units[n - 2].vowel == V::None
+            && matches!(last.cons, Some("r" | "y" | "v"));
+        if last.cons.is_some()
+            && last.vowel == V::Inherent
+            && !last.nasal
+            && !last.visarga
+            && !after_cluster
+        {
             units[n - 1].vowel = V::None;
         }
     }
@@ -260,7 +348,14 @@ fn render(units: &mut Vec<Unit>, gurmukhi: bool) -> String {
     for i in (1..n.saturating_sub(1)).rev() {
         let u = &units[i];
         // Not after a nasal: "zin-da-gi", "an-dar".
-        if u.cons.is_some() && u.vowel == V::Inherent && !u.nasal && !units[i - 1].nasal && has_vowel(&units[i - 1]) && units[i + 1].cons.is_some() && has_vowel(&units[i + 1]) {
+        if u.cons.is_some()
+            && u.vowel == V::Inherent
+            && !u.nasal
+            && !units[i - 1].nasal
+            && has_vowel(&units[i - 1])
+            && units[i + 1].cons.is_some()
+            && has_vowel(&units[i + 1])
+        {
             units[i].vowel = V::None;
         }
     }
@@ -276,7 +371,10 @@ fn render(units: &mut Vec<Unit>, gurmukhi: bool) -> String {
         }
         // An "i" before another vowel: "y" at a word's start before "aa"
         // or "u" ("pyaar", "kyun"), otherwise "iy" ("liye", "yaariyaan").
-        let next = units.get(i + 1).filter(|n| n.cons.is_none()).map(|n| n.vowel);
+        let next = units
+            .get(i + 1)
+            .filter(|n| n.cons.is_none())
+            .map(|n| n.vowel);
         let v = match u.vowel {
             V::I | V::Ii if next.is_some() && u.cons.is_some() => {
                 if i == 0 && matches!(next, Some(V::Aa | V::U | V::Uu)) {
@@ -307,7 +405,10 @@ fn render(units: &mut Vec<Unit>, gurmukhi: bool) -> String {
         // Punjabi "ਨੂੰ", "ਮੈਨੂੰ" are written "nu", "mainu".
         let dropped = gurmukhi && last && u.vowel == V::Uu;
         if u.nasal && !dropped {
-            let labial = units.get(i + 1).and_then(|n| n.cons).is_some_and(|c| matches!(c, "p" | "ph" | "b" | "bh" | "m"));
+            let labial = units
+                .get(i + 1)
+                .and_then(|n| n.cons)
+                .is_some_and(|c| matches!(c, "p" | "ph" | "b" | "bh" | "m"));
             s.push(if labial { 'm' } else { 'n' });
         }
         if u.visarga {
@@ -324,8 +425,18 @@ fn render(units: &mut Vec<Unit>, gurmukhi: bool) -> String {
 /// w/v, z/j, q/k, ph/f, and the easily dropped "a" inside a word all
 /// count as the same.
 pub fn sound_key(word: &str) -> String {
-    let w: String = word.chars().flat_map(char::to_lowercase).filter(char::is_ascii_alphanumeric).collect();
-    let w = w.replace("ph", "f").replace("ee", "i").replace("oo", "u").replace('w', "v").replace('z', "j").replace('q', "k");
+    let w: String = word
+        .chars()
+        .flat_map(char::to_lowercase)
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let w = w
+        .replace("ph", "f")
+        .replace("ee", "i")
+        .replace("oo", "u")
+        .replace('w', "v")
+        .replace('z', "j")
+        .replace('q', "k");
     let w = w.strip_suffix("ey").map(|s| format!("{s}e")).unwrap_or(w);
     let vowel = |c: char| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u');
     let mut out = String::with_capacity(w.len());
@@ -367,7 +478,10 @@ mod tests {
 
     #[test]
     fn hindi() {
-        assert_eq!(to_latin("मैं तुझसे प्यार करता हूँ"), "main tujhse pyaar karta hoon");
+        assert_eq!(
+            to_latin("मैं तुझसे प्यार करता हूँ"),
+            "main tujhse pyaar karta hoon"
+        );
         assert_eq!(to_latin("दिल नहीं जाना"), "dil nahin jaana");
         assert_eq!(to_latin("बच्चा कमरे में"), "bachcha kamre mein");
         assert_eq!(to_latin("मित्र ज्ञान"), "mitra gyaan");
@@ -385,7 +499,15 @@ mod tests {
 
     #[test]
     fn spellings_of_one_word_sound_alike() {
-        for (a, b) in [("pyar", "pyaar"), ("zindagi", "zindgi"), ("saadey", "saade"), ("dekhna", "dekna"), ("jindagi", "zindagi"), ("vich", "wich"), ("pakka", "paka")] {
+        for (a, b) in [
+            ("pyar", "pyaar"),
+            ("zindagi", "zindgi"),
+            ("saadey", "saade"),
+            ("dekhna", "dekna"),
+            ("jindagi", "zindagi"),
+            ("vich", "wich"),
+            ("pakka", "paka"),
+        ] {
             assert_eq!(sound_key(a), sound_key(b), "{a} / {b}");
         }
         assert_ne!(sound_key("dil"), sound_key("dol"));

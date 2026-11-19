@@ -1,0 +1,718 @@
+//! Application context: owns the library, brain, player and UI, and routes
+//! events between them.
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+
+use crate::color::{self, Palette};
+use crate::config::{self, Paths};
+use crate::library::db::{Db, PlayRow};
+use crate::library::lrclib;
+use crate::library::lyrics::parse_lrc;
+use crate::library::scanner::{self, ScanEvent};
+use crate::library::{Library, Track, watcher};
+use crate::library::{import, organize};
+use crate::mpris;
+use crate::online::{self, Song, Ytm};
+use crate::player::{PlayState, Player, PlayerEvent, Repeat, Resolve};
+use crate::smart::{Brain, Mix, Stats};
+use crate::ui::common::Covers;
+use crate::ui::vibe::Vibe;
+use crate::ui::window::{self, Ui};
+
+mod audio_output;
+mod library;
+mod lyrics;
+mod playback;
+mod playlists;
+mod tools;
+mod watchers;
+mod youtube;
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProgressStyle {
+    Line,
+    Squiggle,
+    Live,
+    Comet,
+}
+
+impl ProgressStyle {
+    pub const ALL: [ProgressStyle; 4] = [
+        ProgressStyle::Line,
+        ProgressStyle::Squiggle,
+        ProgressStyle::Live,
+        ProgressStyle::Comet,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ProgressStyle::Line => "Line",
+            ProgressStyle::Squiggle => "Squiggle",
+            ProgressStyle::Live => "Live bars",
+            ProgressStyle::Comet => "Comet",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            ProgressStyle::Line => "line",
+            ProgressStyle::Squiggle => "squiggle",
+            ProgressStyle::Live => "live",
+            ProgressStyle::Comet => "comet",
+        }
+    }
+}
+
+/// Home sections the user can switch off ("Customize Home").
+pub const HOME_SECTIONS: [(&str, &str); 8] = [
+    ("downloads", "New downloads"),
+    ("quick", "Quick picks"),
+    ("mixes", "Made for you"),
+    ("played", "Recently played"),
+    ("artists", "Your top artists"),
+    ("repeat", "On repeat"),
+    ("recent", "Recently added"),
+    ("rediscover", "Jump back in"),
+];
+
+type NowFn = Box<dyn Fn(&gtk::Widget, Option<i64>, bool)>;
+type FavFn = Box<dyn Fn(&gtk::Widget, i64, bool)>;
+/// (widget, the song it shows or None for any, callback)
+type FavWatch = (glib::WeakRef<gtk::Widget>, Option<i64>, FavFn);
+type DlFn = Box<dyn Fn(&gtk::Widget, DlState)>;
+
+/// Lyrics found online for a song.
+pub(crate) struct Found {
+    /// Timed LRC when `synced`, else plain text.
+    text: String,
+    stretched: bool,
+    synced: bool,
+    /// "LRCLIB" or "YouTube Music".
+    source: &'static str,
+}
+
+/// Songs waiting to be downloaded, and what to call them while they are.
+pub struct DownloadJob {
+    label: String,
+    video_ids: Vec<String>,
+}
+
+/// A playlist you made. Songs are kept by file path, so they survive
+/// rescans and moves made by Organize Library.
+#[derive(Clone, Debug)]
+pub struct Playlist {
+    pub id: i64,
+    pub name: String,
+    pub paths: Vec<String>,
+}
+
+type PlaylistFn = Box<dyn Fn(&gtk::Widget)>;
+
+/// What a song's download button should show.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DlState {
+    Available,
+    Queued,
+    InLibrary,
+}
+
+pub struct Ctx {
+    pub app: adw::Application,
+    pub paths: Paths,
+    pub db: Db,
+    /// Settings (GSettings).
+    pub prefs: crate::prefs::Prefs,
+    pub lib: RefCell<Library>,
+    pub stats: RefCell<Stats>,
+    pub mixes: RefCell<Vec<Mix>>,
+    pub player: Player,
+    pub vibe: Rc<Vibe>,
+    pub covers: Covers,
+    pub ui: OnceCell<Ui>,
+    pub mpris: RefCell<Option<Rc<mpris_server::Player>>>,
+    /// "Playing from …"
+    pub source: RefCell<String>,
+    pub favs: RefCell<HashSet<String>>,
+    pub downloads: RefCell<Option<import::Found>>,
+    /// Songs with an LRCLIB lookup in flight.
+    lyrics_pending: RefCell<HashSet<i64>>,
+    /// Songs whose lookup failed (offline, rate-limited) → when.
+    lyrics_failed: RefCell<std::collections::HashMap<i64, i64>>,
+    pub importing: Cell<bool>,
+    rng: RefCell<fastrand::Rng>,
+    roots: RefCell<Vec<PathBuf>>,
+    scanning: Cell<bool>,
+    rescan_queued: Cell<bool>,
+    rescan_requested: Cell<bool>,
+    watcher: RefCell<Option<notify::RecommendedWatcher>>,
+    /// Bumped whenever watching starts or stops, so a slow start that was
+    /// overtaken is dropped.
+    watch_gen: Cell<u64>,
+    inhibit: Cell<Option<u32>>,
+    hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+    accent: gtk::CssProvider,
+    last_save: Cell<i64>,
+    library_was_empty: Cell<bool>,
+    now_watchers: RefCell<Vec<(glib::WeakRef<gtk::Widget>, NowFn)>>,
+    fav_watchers: RefCell<Vec<FavWatch>>,
+    dl_watchers: RefCell<Vec<(glib::WeakRef<gtk::Widget>, String, DlFn)>>,
+    /// YouTube Music: running when it's turned on, gytmdl is installed and
+    /// we're not working offline.
+    ytm: RefCell<Option<Ytm>>,
+    /// Stream URLs by online track id, with when they were fetched.
+    streams: RefCell<std::collections::HashMap<i64, (String, i64)>>,
+    resolving: RefCell<HashSet<i64>>,
+    dl_queue: RefCell<std::collections::VecDeque<DownloadJob>>,
+    /// A rescan is on its way because a song's file went missing.
+    gone_rescan: Cell<bool>,
+    dl_running: Cell<bool>,
+    /// Lyrics search: the index, whether it's out of date, and whether a
+    /// rebuild is running.
+    lyrics_index: RefCell<Rc<crate::library::lyrics_index::LyricsIndex>>,
+    lyrics_stale: Cell<bool>,
+    lyrics_building: Cell<bool>,
+    /// Video ids queued or downloading.
+    dl_pending: RefCell<HashSet<String>>,
+    /// A library tool (organize, fix lyrics) is running.
+    pub tool_running: Cell<bool>,
+    pub playlists: RefCell<Vec<Playlist>>,
+    /// The Audio Output panel while it's open (for live levels).
+    pub output_panel: RefCell<Option<Rc<crate::ui::output::Panel>>>,
+    last_output_check: Cell<i64>,
+    playlist_watchers: RefCell<Vec<(glib::WeakRef<gtk::Widget>, PlaylistFn)>>,
+}
+
+impl Ctx {
+    pub fn start(app: &adw::Application) -> Rc<Ctx> {
+        let paths = Paths::new();
+        let db = Db::open(&paths.db).expect("cannot open library database");
+        let prefs = crate::prefs::Prefs::open();
+        prefs.migrate_from(&db);
+        // Older versions handed downloads a temporary cookie file; one may
+        // be left from a download that was cut short. (Not from test runs:
+        // they share the real runtime folder.)
+        if !crate::debug::active() {
+            let _ = std::fs::remove_file(glib::user_runtime_dir().join("raag-ytm-cookies.txt"));
+        }
+        crate::debug::mark("activate");
+        let lib = Library::build(db.load_tracks().unwrap_or_default());
+        crate::debug::mark("library loaded");
+        let stats = Stats::from_plays(&db.load_plays().unwrap_or_default(), now());
+        let roots: Vec<PathBuf> = Some(
+            prefs
+                .strv("library-folders")
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
+        )
+        .filter(|v: &Vec<PathBuf>| !v.is_empty())
+        .unwrap_or_else(config::default_roots);
+        let favs: HashSet<String> = db.load_favs().into_iter().collect();
+        let playlists: Vec<Playlist> = db
+            .load_playlists()
+            .into_iter()
+            .map(|(id, name, paths)| Playlist { id, name, paths })
+            .collect();
+        let covers = Covers::new(paths.covers.clone());
+
+        let ctx = Rc::new_cyclic(|weak: &Weak<Ctx>| {
+            let (w1, w2, w3) = (weak.clone(), weak.clone(), weak.clone());
+            let player = Player::new(
+                Box::new(move |id| {
+                    w1.upgrade()
+                        .map(|c| c.resolve(id))
+                        .unwrap_or(Resolve::Missing)
+                }),
+                Box::new(move |queue| w2.upgrade().map(|c| c.more_like(queue)).unwrap_or_default()),
+                Box::new(move |ids, first| {
+                    w3.upgrade()
+                        .map(|c| c.smart_shuffle(ids, first))
+                        .unwrap_or_else(|| ids.to_vec())
+                }),
+            )
+            .expect("GStreamer playbin is missing");
+            Ctx {
+                app: app.clone(),
+                library_was_empty: Cell::new(lib.tracks.is_empty()),
+                lib: RefCell::new(lib),
+                stats: RefCell::new(stats),
+                mixes: RefCell::default(),
+                paths,
+                db,
+                prefs,
+                player,
+                vibe: Rc::new(Vibe::default()),
+                covers,
+                ui: OnceCell::new(),
+                mpris: RefCell::new(None),
+                source: RefCell::new(String::new()),
+                favs: RefCell::new(favs),
+                downloads: RefCell::new(None),
+                lyrics_pending: RefCell::default(),
+                lyrics_failed: RefCell::default(),
+                importing: Cell::new(false),
+                rng: RefCell::new(fastrand::Rng::new()),
+                roots: RefCell::new(roots),
+                scanning: Cell::new(false),
+                rescan_queued: Cell::new(false),
+                rescan_requested: Cell::new(false),
+                watcher: RefCell::new(None),
+                watch_gen: Cell::new(0),
+                inhibit: Cell::new(None),
+                hold: RefCell::new(None),
+                accent: gtk::CssProvider::new(),
+                last_save: Cell::new(0),
+                now_watchers: RefCell::default(),
+                fav_watchers: RefCell::default(),
+                dl_watchers: RefCell::default(),
+                ytm: RefCell::new(None),
+                streams: RefCell::default(),
+                resolving: RefCell::default(),
+                dl_queue: RefCell::default(),
+                gone_rescan: Cell::new(false),
+                dl_running: Cell::new(false),
+                lyrics_index: RefCell::default(),
+                lyrics_stale: Cell::new(true),
+                lyrics_building: Cell::new(false),
+                dl_pending: RefCell::default(),
+                tool_running: Cell::new(false),
+                playlists: RefCell::new(playlists),
+                output_panel: RefCell::new(None),
+                last_output_check: Cell::new(0),
+                playlist_watchers: RefCell::default(),
+            }
+        });
+
+        if let Some(display) = gtk::gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &ctx.accent,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+            let settings = gtk::Settings::for_display(&display);
+            ctx.vibe.motion.set(settings.is_gtk_enable_animations());
+            let c = ctx.clone();
+            settings.connect_gtk_enable_animations_notify(move |s| {
+                c.vibe.motion.set(s.is_gtk_enable_animations())
+            });
+        }
+        let p = ctx.player.clone();
+        ctx.vibe.set_clock(move || p.running_time_ns());
+        let album = ctx.pref_bool("album-colours");
+        ctx.vibe.match_colors.set(album);
+        crate::ui::set_album_colours(album);
+        crate::ui::apply_style(&ctx);
+        *ctx.source.borrow_mut() = ctx.db.setting("session.source").unwrap_or_default();
+
+        // Until it's changed here, the system remembers the volume.
+        if ctx.prefs.is_set("volume") {
+            ctx.player.set_volume(ctx.prefs.double("volume"));
+        }
+        ctx.player.set_autoplay(ctx.pref_bool("autoplay"));
+        ctx.player.set_mono(ctx.pref_bool("audio.mono"));
+        ctx.player.set_balance(ctx.prefs.double("audio-balance"));
+        if let Some(dev) = Some(ctx.prefs.string("audio-device")).filter(|d| !d.is_empty()) {
+            ctx.player.set_output(Some(&dev));
+        }
+        ctx.player.set_gapless(ctx.pref_bool("gapless"));
+        ctx.player.set_shuffle(ctx.prefs.bool("shuffle"));
+        ctx.player
+            .set_repeat(match Some(ctx.prefs.string("repeat")).as_deref() {
+                Some("all") => Repeat::All,
+                Some("one") => Repeat::One,
+                _ => Repeat::Off,
+            });
+
+        ctx.rebuild_mixes();
+        let ui = window::build(&ctx);
+        let _ = ctx.ui.set(ui);
+        crate::debug::mark("window built");
+
+        let c = ctx.clone();
+        ctx.player.connect(move |ev| c.on_player_event(ev));
+        ctx.update_spectrum();
+        let c = ctx.clone();
+        ctx.ui().window.connect_visible_notify(move |w| {
+            c.update_spectrum();
+            if w.is_visible() {
+                c.ui()
+                    .set_position(c.player.position_ms(), c.player.duration_ms());
+            }
+        });
+        crate::debug::timed("startup: online", || ctx.apply_online());
+        crate::debug::timed("startup: playlists", || ctx.playlists_changed_home(false));
+
+        crate::debug::timed("startup: downloads check", || ctx.check_downloads());
+        crate::debug::timed("startup: library views", || ctx.refresh_library_views());
+        crate::debug::timed("startup: restore session", || ctx.restore_session());
+        if ctx.pref_bool("watch") {
+            crate::debug::timed("startup: watcher", || ctx.start_watching());
+        }
+        crate::debug::timed("startup: scan start", || ctx.scan());
+        crate::debug::timed("startup: mpris", || mpris::start(&ctx));
+        crate::debug::timed("startup: accent", || {
+            ctx.apply_accent(ctx.vibe_palette_target())
+        });
+
+        // Keep Home current as the day moves on.
+        let weak = Rc::downgrade(&ctx);
+        glib::timeout_add_seconds_local(30 * 60, move || {
+            let Some(c) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            c.rebuild_mixes();
+            c.check_downloads();
+            c.refresh_library_views();
+            glib::ControlFlow::Continue
+        });
+
+        ctx.ui().window.present();
+        crate::debug::mark("window presented");
+        // Lyrics search, built in the background once startup has settled.
+        let weak = Rc::downgrade(&ctx);
+        glib::timeout_add_seconds_local_once(5, move || {
+            if let Some(c) = weak.upgrade() {
+                c.refresh_lyrics_index();
+            }
+        });
+        // "Playing on …": a moment after startup, and whenever the window
+        // comes back into focus (headphones may have come or gone).
+        let weak = Rc::downgrade(&ctx);
+        glib::timeout_add_seconds_local_once(2, move || {
+            if let Some(c) = weak.upgrade() {
+                c.refresh_output();
+            }
+        });
+        let weak = Rc::downgrade(&ctx);
+        ctx.ui().window.connect_is_active_notify(move |w| {
+            if w.is_active()
+                && let Some(c) = weak.upgrade()
+            {
+                c.refresh_output();
+            }
+        });
+        crate::debug::maybe_snapshot(&ctx);
+        ctx
+    }
+
+    pub fn ui(&self) -> &Ui {
+        self.ui.get().expect("UI is built")
+    }
+
+    // ---------- preferences ----------
+
+    /// An on/off setting; `key` is the app's name for it ("audio.mono"),
+    /// see `prefs::key`. Defaults are in the schema.
+    pub fn pref_bool(&self, key: &str) -> bool {
+        self.prefs.bool(&crate::prefs::key(key))
+    }
+
+    pub fn set_pref_bool(&self, key: &str, on: bool) {
+        self.prefs.set_bool(&crate::prefs::key(key), on);
+    }
+
+    /// One of `options`, stored under `key`.
+    pub fn choice(
+        &self,
+        key: &str,
+        options: &[&'static str],
+        default: &'static str,
+    ) -> &'static str {
+        let v = self.prefs.string(&crate::prefs::key(key));
+        options.iter().copied().find(|o| *o == v).unwrap_or(default)
+    }
+
+    pub fn set_choice(&self, key: &str, value: &str) {
+        self.prefs.set_string(&crate::prefs::key(key), value);
+    }
+
+    pub fn progress_style(&self) -> ProgressStyle {
+        let key = self.prefs.string("progress-style");
+        ProgressStyle::ALL
+            .into_iter()
+            .find(|s| s.key() == key)
+            .unwrap_or(ProgressStyle::Line)
+    }
+
+    pub fn set_progress_style(&self, s: ProgressStyle) {
+        self.prefs.set_string("progress-style", s.key());
+        self.ui().set_progress_style(s);
+        self.update_spectrum();
+    }
+
+    /// Analyse the sound only while something on screen shows it: Now
+    /// Playing, or the Live seek bar, in a visible window.
+    pub fn update_spectrum(&self) {
+        let Some(ui) = self.ui.get() else { return };
+        let shown = ui.window.is_visible()
+            && (ui.np_open() || self.progress_style() == ProgressStyle::Live);
+        self.player.set_spectrum(shown);
+        if !shown {
+            self.vibe.clear_spectrum();
+        }
+    }
+
+    pub fn home_section(&self, key: &str) -> bool {
+        self.pref_bool(&format!("home.{key}"))
+    }
+
+    pub fn set_album_colours(&self, on: bool) {
+        self.set_pref_bool("album-colours", on);
+        self.vibe.match_colors.set(on);
+        crate::ui::set_album_colours(on);
+        crate::ui::apply_style(self);
+        self.vibe.refresh_palette();
+        self.apply_accent(self.vibe_palette_target());
+        self.ui().show_album_colours(on);
+    }
+
+    pub fn set_watch(self: &Rc<Self>, on: bool) {
+        self.set_pref_bool("watch", on);
+        if on {
+            self.start_watching();
+            self.scan();
+        } else {
+            self.watch_gen.set(self.watch_gen.get() + 1);
+            self.watcher.replace(None);
+        }
+    }
+
+    pub fn music_root(&self) -> PathBuf {
+        self.roots
+            .borrow()
+            .first()
+            .cloned()
+            .unwrap_or_else(|| config::default_roots().remove(0))
+    }
+
+    /// "~/Music"
+    pub fn music_root_label(&self) -> String {
+        let root = self.music_root();
+        match root.strip_prefix(glib::home_dir()) {
+            Ok(rel) => format!("~/{}", rel.display()),
+            Err(_) => root.display().to_string(),
+        }
+    }
+
+    // ---------- window lifecycle ----------
+
+    /// Closing the window while music plays keeps it playing in the background.
+    pub fn on_close_request(&self) -> glib::Propagation {
+        self.save_session();
+        if self.player.state() == PlayState::Playing && self.pref_bool("background") {
+            self.ui().window.set_visible(false);
+            self.hold.replace(Some(self.app.hold()));
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    }
+
+    pub fn raise(&self) {
+        self.hold.replace(None);
+        self.ui().window.present();
+    }
+
+    pub fn shutdown(&self) {
+        self.save_session();
+        self.player.shutdown();
+    }
+}
+
+fn lrc_query(t: &Track) -> lrclib::Query {
+    lrclib::Query {
+        title: t.title.clone(),
+        artist: t.primary_artist().to_string(),
+        album: (!t.is_single && !t.album.is_empty()).then(|| t.album.clone()),
+        duration_s: t.duration_ms as f64 / 1000.0,
+        stretchable: t
+            .versions
+            .iter()
+            .any(|v| matches!(v.as_str(), "Slowed" | "Sped Up" | "Nightcore")),
+    }
+}
+
+/// `Song.lrc` next to `song`: written only if the song is there and has no
+/// lyrics file yet. Returns whether it wrote one.
+fn save_lrc_beside(song: &std::path::Path, lrc: &str) -> std::io::Result<bool> {
+    if !song.is_file() {
+        return Ok(false);
+    }
+    match write_new(&song.with_extension("lrc"), lrc) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Create `path` with `text`, failing if it already exists (so a lyrics file
+/// someone already has is never replaced, even in a race).
+fn write_new(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?
+        .write_all(text.as_bytes())
+}
+
+/// Return freed memory to the system (glibc keeps it in its pools
+/// otherwise, so a page we let go of would still count against us).
+pub fn release_memory() {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: plain glibc call, no pointers involved.
+        unsafe { malloc_trim(0) };
+    }
+}
+
+/// Move a song downloaded without an account into the library, as
+/// `Album Artist/Album/NN Title.m4a` (gytmdl's layout). If that file is
+/// already there, the new copy is dropped instead.
+/// Move a downloaded song into the library; returns where it went (`None`
+/// when that file was already there).
+fn file_download(
+    d: &online::Downloaded,
+    root: &std::path::Path,
+) -> Result<Option<PathBuf>, String> {
+    use crate::library::organize::safe;
+    let artist = if d.album_artist.is_empty() {
+        d.artists.first().cloned().unwrap_or_default()
+    } else {
+        d.album_artist.clone()
+    };
+    let dir = root
+        .join(safe(&artist))
+        .join(safe(d.album.as_deref().unwrap_or(&d.title)));
+    let name = match d.track {
+        Some(n) => format!("{n:02} {}.m4a", safe(&d.title)),
+        None => format!("{}.m4a", safe(&d.title)),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = dir.join(name);
+    // create_new: never replaces a file, even one that appeared just now.
+    let result = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+    {
+        Ok(mut out) => std::fs::File::open(&d.path)
+            .and_then(|mut src| std::io::copy(&mut src, &mut out))
+            .map(|_| Some(target))
+            .map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e.to_string()),
+    };
+    let _ = std::fs::remove_file(&d.path);
+    result
+}
+
+/// Keep the songs fetched for playing under 300 MB: the oldest go first.
+fn trim_stream_cache(dir: &std::path::Path) {
+    const LIMIT: u64 = 300 * 1024 * 1024;
+    let mut files: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| {
+                (
+                    m.modified().unwrap_or(std::time::UNIX_EPOCH),
+                    m.len(),
+                    e.path(),
+                )
+            })
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort();
+    for (_, len, path) in files {
+        if total <= LIMIT {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn downloads_are_filed_and_never_replace_a_file() {
+        let base = std::env::temp_dir().join(format!("raag-file-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        let song = |bytes: &str| {
+            let p = base.join("tmp").join("abc.m4a");
+            std::fs::write(&p, bytes).unwrap();
+            crate::online::Downloaded {
+                path: p,
+                title: "Soft/ly".into(),
+                artists: vec!["A".into()],
+                album: Some("Making Memories".into()),
+                album_artist: "A & B".into(),
+                track: Some(3),
+                lyrics: None,
+            }
+        };
+        let root = base.join("Music");
+        let dest = root.join("A & B/Making Memories/03 Soft_ly.m4a");
+        assert_eq!(
+            super::file_download(&song("first"), &root).unwrap(),
+            Some(dest.clone())
+        );
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "first");
+        // A second copy of the same song leaves the first alone.
+        assert_eq!(super::file_download(&song("second"), &root).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "first");
+        assert!(!base.join("tmp/abc.m4a").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    use super::*;
+
+    #[test]
+    fn lyrics_files_are_never_replaced() {
+        let dir = std::env::temp_dir().join(format!("raag-lrc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("01 Song.m4a");
+        std::fs::write(&song, "audio").unwrap();
+
+        // New: written beside the song.
+        assert!(save_lrc_beside(&song, "[00:01.00]downloaded").unwrap());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("01 Song.lrc")).unwrap(),
+            "[00:01.00]downloaded"
+        );
+        // Already there: left exactly as it was.
+        assert!(!save_lrc_beside(&song, "[00:01.00]other").unwrap());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("01 Song.lrc")).unwrap(),
+            "[00:01.00]downloaded"
+        );
+        // The song is gone: nothing written.
+        let missing = dir.join("02 Gone.m4a");
+        assert!(!save_lrc_beside(&missing, "x").unwrap());
+        assert!(!dir.join("02 Gone.lrc").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

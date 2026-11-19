@@ -72,6 +72,7 @@ fi
 missing=()
 command -v cargo >/dev/null 2>&1 || missing+=("Rust (cargo), 1.96 or later: https://rustup.rs")
 command -v glib-compile-schemas >/dev/null 2>&1 || missing+=("glib-compile-schemas")
+command -v blueprint-compiler >/dev/null 2>&1 || missing+=("blueprint-compiler")
 if command -v pkg-config >/dev/null 2>&1; then
   pkg-config --atleast-version=4.16 gtk4 || missing+=("GTK 4.16 or later (development files)")
   pkg-config --atleast-version=1.8 libadwaita-1 || missing+=("libadwaita 1.8 or later (development files)")

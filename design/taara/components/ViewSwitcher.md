@@ -1,20 +1,22 @@
 # ViewSwitcher
 
-Top-level sections of an app, as tabs in the header bar that move to the bottom on narrow windows. Widgets: `AdwViewStack` with `AdwViewSwitcher` (header bar) and `AdwViewSwitcherBar` (bottom bar).
+Top-level sections of an app, as a round toggle group in the header bar that becomes a bar at the bottom on narrow windows. Widgets: `AdwViewStack` for the pages, an `AdwToggleGroup` with the `.round` style class in the header bar, and `AdwViewSwitcherBar` at the bottom when narrow.
 
 ## When to use
 
 Two to five fixed sections that are equally important, like Yaad's Photos, Albums and People. More than five, or user-made collections: use a Sidebar.
 
-For switching how one thing is shown (Din's Month, Week and Agenda views), use an `AdwToggleGroup` in the header bar instead. That changes the view, not the section.
+## How to build it
+
+- Put the `AdwToggleGroup` in the header bar's title position, one `AdwToggle` per page, each toggle's `name` the same as its page's name in the `AdwViewStack`.
+- Bind the group's `active-name` to the stack's `visible-child-name` in both directions, so clicking a toggle changes the page and changing the page moves the toggle.
+- Add an `AdwBreakpoint` at `max-width: 550sp` that hides the toggle group and reveals the `AdwViewSwitcherBar` in the `AdwToolbarView` bottom bar (icons and labels).
 
 ## Rules
 
-- Each tab has a symbolic icon and a one-word title in header capitalisation.
-- Put the `AdwViewSwitcher` in the header bar's title position with `policy: wide`.
-- Add an `AdwBreakpoint` at `max-width: 550sp` that hides the header switcher and reveals the `AdwViewSwitcherBar` in the `AdwToolbarView` bottom bar.
-- The first tab is where the app opens. Remember the last tab between launches.
-- Use `needs-attention` and badge numbers sparingly, only for something the person must act on.
+- Labels only in the header (one word, header capitalisation); the bottom bar adds each page's symbolic icon.
+- The first toggle is where the app opens. Remember the last section between launches.
+- Every switch between views, sections or filters in a Taara app looks like this. See ToggleGroup.
 
 ## The consumer provides
 

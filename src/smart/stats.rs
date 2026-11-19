@@ -28,12 +28,18 @@ pub struct Stats {
 }
 
 pub fn hour_slot(ts: i64) -> usize {
-    gtk::glib::DateTime::from_unix_local(ts).map(|d| d.hour() as usize / 3).unwrap_or(0).min(7)
+    gtk::glib::DateTime::from_unix_local(ts)
+        .map(|d| d.hour() as usize / 3)
+        .unwrap_or(0)
+        .min(7)
 }
 
 impl Stats {
     pub fn from_plays(plays: &[PlayRow], now: i64) -> Self {
-        let mut s = Stats { tracks: HashMap::new(), now };
+        let mut s = Stats {
+            tracks: HashMap::new(),
+            now,
+        };
         for p in plays {
             s.add(p);
         }

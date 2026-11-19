@@ -6,6 +6,11 @@ license = "GPL-3.0-or-later"
 description = "Play your music"
 repository = "https://github.com/navekuhar/raag"
 
+[features]
+# The test tour and headless-test hooks (RAAG_SNAPSHOT and friends). Off in
+# normal and release builds; scripts/headless-test.sh turns it on.
+devtools = []
+
 [dependencies]
 adw = { version = "0.8", package = "libadwaita", features = ["v1_8"] }
 anyhow = "1.0.104"

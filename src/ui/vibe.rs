@@ -124,7 +124,11 @@ impl Vibe {
 
     /// The animated palette, or a neutral one when colours don't follow the music.
     pub fn palette(&self) -> Palette {
-        if self.match_colors.get() { self.pal_now.get() } else { Palette::neutral() }
+        if self.match_colors.get() {
+            self.pal_now.get()
+        } else {
+            Palette::neutral()
+        }
     }
 
     /// True while a palette crossfade is in progress.
@@ -192,15 +196,29 @@ impl Vibe {
             return self.animating.get();
         }
         let last = self.last_frame.replace(frame_us);
-        let dt = if last == 0 { 0.016 } else { ((frame_us - last) as f32 / 1e6).clamp(0.0, 0.1) };
+        let dt = if last == 0 {
+            0.016
+        } else {
+            ((frame_us - last) as f32 / 1e6).clamp(0.0, 0.1)
+        };
         let motion = self.motion.get();
         let mut moving = false;
 
         // Palette crossfade
         if let Some(start) = self.pal_start.get() {
-            let start = if start < 0 { self.pal_start.set(Some(frame_us)); frame_us } else { start };
-            let t = if motion { (frame_us - start) as f32 / 1000.0 / PALETTE_MS } else { 1.0 };
-            self.pal_now.set(self.pal_from.get().lerp(&self.pal_to.get(), smoothstep(t)));
+            let start = if start < 0 {
+                self.pal_start.set(Some(frame_us));
+                frame_us
+            } else {
+                start
+            };
+            let t = if motion {
+                (frame_us - start) as f32 / 1000.0 / PALETTE_MS
+            } else {
+                1.0
+            };
+            self.pal_now
+                .set(self.pal_from.get().lerp(&self.pal_to.get(), smoothstep(t)));
             if t >= 1.0 {
                 self.pal_start.set(None);
             }
@@ -209,8 +227,17 @@ impl Vibe {
 
         // Cover crossfade
         if let Some(start) = self.cover_start.get() {
-            let start = if start < 0 { self.cover_start.set(Some(frame_us)); frame_us } else { start };
-            let t = if motion { (frame_us - start) as f32 / 1000.0 / COVER_MS } else { 1.0 };
+            let start = if start < 0 {
+                self.cover_start.set(Some(frame_us));
+                frame_us
+            } else {
+                start
+            };
+            let t = if motion {
+                (frame_us - start) as f32 / 1000.0 / COVER_MS
+            } else {
+                1.0
+            };
             self.cover_fade.set(smoothstep(t));
             if t >= 1.0 {
                 self.cover_start.set(None);
@@ -245,8 +272,12 @@ impl Vibe {
             // Log-spaced bands from ~60 Hz to ~14 kHz (93.75 Hz per raw band).
             let target = if playing && n > 0 {
                 let lo = (0.64 * (220.0f32).powf(i as f32 / BARS as f32)) as usize;
-                let hi = ((0.64 * (220.0f32).powf((i + 1) as f32 / BARS as f32)) as usize).max(lo + 1);
-                let v = raw[lo.min(n - 1)..hi.min(n)].iter().cloned().fold(-80.0f32, f32::max);
+                let hi =
+                    ((0.64 * (220.0f32).powf((i + 1) as f32 / BARS as f32)) as usize).max(lo + 1);
+                let v = raw[lo.min(n - 1)..hi.min(n)]
+                    .iter()
+                    .cloned()
+                    .fold(-80.0f32, f32::max);
                 let v = ((norm(v) - 0.18) / 0.82).max(0.0);
                 // Gentle treble lift so the right side isn't flat.
                 (v.powf(1.3) * (1.0 + i as f32 / BARS as f32 * 0.6)).min(1.0)
@@ -264,9 +295,17 @@ impl Vibe {
             }
         }
         self.energy.set(energy / BARS as f32);
-        let bass_target = if playing && n > 2 { ((norm(raw[0].max(raw[1])) - 0.35) / 0.65).max(0.0) } else { 0.0 };
+        let bass_target = if playing && n > 2 {
+            ((norm(raw[0].max(raw[1])) - 0.35) / 0.65).max(0.0)
+        } else {
+            0.0
+        };
         let bass = self.bass.get();
-        let bass = if bass_target > bass { bass + (bass_target - bass) * (dt * 30.0).min(1.0) } else { (bass - dt * 2.2).max(bass_target) };
+        let bass = if bass_target > bass {
+            bass + (bass_target - bass) * (dt * 30.0).min(1.0)
+        } else {
+            (bass - dt * 2.2).max(bass_target)
+        };
         self.bass.set(bass);
         drop(raw);
         drop(bars);

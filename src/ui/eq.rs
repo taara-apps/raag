@@ -54,7 +54,10 @@ mod imp {
             let c = obj.color();
             let t = self.t.get();
             // Each bar its own speed and phase, like the old 620/800/950 ms.
-            for (i, (speed, phase)) in [(1.0 / 0.8, 0.0), (1.0 / 0.62, 0.4), (1.0 / 0.95, 0.53)].into_iter().enumerate() {
+            for (i, (speed, phase)) in [(1.0 / 0.8, 0.0), (1.0 / 0.62, 0.4), (1.0 / 0.95, 0.53)]
+                .into_iter()
+                .enumerate()
+            {
                 let wave = 0.5 - 0.5 * ((t * speed + phase) * std::f64::consts::TAU).cos();
                 let level = 0.28 + 0.72 * wave as f32;
                 let bh = (h * level).max(2.0);
@@ -99,7 +102,10 @@ impl Eq {
             imp.last.set(glib::monotonic_time());
             MOVING.with(|m| m.borrow_mut().push(self.downgrade()));
         } else {
-            MOVING.with(|m| m.borrow_mut().retain(|w| w.upgrade().is_some_and(|w| &w != self)));
+            MOVING.with(|m| {
+                m.borrow_mut()
+                    .retain(|w| w.upgrade().is_some_and(|w| &w != self))
+            });
         }
     }
 }
@@ -112,7 +118,8 @@ pub fn step() {
         m.borrow_mut().retain(|w| {
             let Some(e) = w.upgrade() else { return false };
             let imp = e.imp();
-            imp.t.set(imp.t.get() + (now - imp.last.replace(now)) as f64 / 1e6);
+            imp.t
+                .set(imp.t.get() + (now - imp.last.replace(now)) as f64 / 1e6);
             e.queue_draw();
             true
         })

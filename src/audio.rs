@@ -4,7 +4,6 @@
 //! Everything here blocks; call it from a worker thread.
 
 use std::collections::HashMap;
-use std::process::Command;
 
 use serde_json::Value;
 
@@ -70,26 +69,46 @@ struct Bt {
 }
 
 fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
-    let raw = Command::new("pw-dump").output().ok()?;
+    let raw = crate::host::command("pw-dump").output().ok()?;
     let objs: Vec<Value> = serde_json::from_slice(&raw.stdout).ok()?;
     let props = |o: &Value| o.pointer("/info/props").cloned().unwrap_or(Value::Null);
     let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let n = |p: &Value, k: &str| p.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
+    let n = |p: &Value, k: &str| {
+        p.get(k)
+            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+    };
 
     let default = objs
         .iter()
         // Metadata keeps its properties at the top level, not under "info".
-        .filter(|o| o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Metadata") && s(o.get("props").unwrap_or(&Value::Null), "metadata.name") == "default")
-        .flat_map(|o| o.get("metadata").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter(|o| {
+            o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Metadata")
+                && s(o.get("props").unwrap_or(&Value::Null), "metadata.name") == "default"
+        })
+        .flat_map(|o| {
+            o.get("metadata")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
         .find(|m| m.get("key").and_then(Value::as_str) == Some("default.audio.sink"))
-        .and_then(|m| m.pointer("/value/name").and_then(Value::as_str).map(str::to_string))
+        .and_then(|m| {
+            m.pointer("/value/name")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_default();
 
     // Device id → (props, output routes as (devices, available)).
     type Routes = Vec<(Vec<i64>, String)>;
     let mut devices: HashMap<i64, (Value, Routes)> = HashMap::new();
-    for o in objs.iter().filter(|o| o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Device")) {
-        let Some(id) = o.get("id").and_then(Value::as_i64) else { continue };
+    for o in objs
+        .iter()
+        .filter(|o| o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Device"))
+    {
+        let Some(id) = o.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
         let routes = o
             .pointer("/info/params/EnumRoute")
             .and_then(Value::as_array)
@@ -97,8 +116,18 @@ fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
                 rs.iter()
                     .filter(|r| r.get("direction").and_then(Value::as_str) == Some("Output"))
                     .map(|r| {
-                        let devs = r.get("devices").and_then(Value::as_array).map(|d| d.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
-                        (devs, r.get("available").and_then(Value::as_str).unwrap_or("unknown").to_string())
+                        let devs = r
+                            .get("devices")
+                            .and_then(Value::as_array)
+                            .map(|d| d.iter().filter_map(Value::as_i64).collect())
+                            .unwrap_or_default();
+                        (
+                            devs,
+                            r.get("available")
+                                .and_then(Value::as_str)
+                                .unwrap_or("unknown")
+                                .to_string(),
+                        )
                     })
                     .collect()
             })
@@ -106,9 +135,15 @@ fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
         devices.insert(id, (props(o), routes));
     }
 
-    let laptop = std::fs::read_dir("/sys/class/power_supply").is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("BAT")));
+    let laptop = std::fs::read_dir("/sys/class/power_supply").is_ok_and(|d| {
+        d.flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("BAT"))
+    });
     let mut out = Vec::new();
-    for o in objs.iter().filter(|o| o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Node")) {
+    for o in objs
+        .iter()
+        .filter(|o| o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Node"))
+    {
         let p = props(o);
         if s(&p, "media.class") != "Audio/Sink" {
             continue;
@@ -119,7 +154,9 @@ fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
         // A port with nothing plugged in (HDMI without a screen, an empty
         // headphone jack) isn't somewhere you can play.
         if let (Some((_, routes)), Some(pd)) = (dev, profile_dev)
-            && routes.iter().any(|(devs, avail)| devs.contains(&pd) && avail == "no")
+            && routes
+                .iter()
+                .any(|(devs, avail)| devs.contains(&pd) && avail == "no")
             && node != default
         {
             continue;
@@ -144,29 +181,79 @@ fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
                 None => "Bluetooth".into(),
             };
             (desc.clone(), kind, detail)
-        } else if lname.contains("hdmi") || lname.contains("displayport") || s(&dprops, "device.icon_name") == "video-display" {
-            let num = nick.chars().filter(char::is_ascii_digit).collect::<String>();
-            (format!("HDMI / DisplayPort {num}").trim().to_string(), Kind::Tv, format!("HDMI · {layout}"))
+        } else if lname.contains("hdmi")
+            || lname.contains("displayport")
+            || s(&dprops, "device.icon_name") == "video-display"
+        {
+            let num = nick
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>();
+            (
+                format!("HDMI / DisplayPort {num}").trim().to_string(),
+                Kind::Tv,
+                format!("HDMI · {layout}"),
+            )
         } else if lname.contains("headphone") {
-            ("Headphones".into(), Kind::Headphones, format!("Wired · {layout}"))
-        } else if api == "alsa" && (s(&dprops, "device.bus") == "pci" || nick.eq_ignore_ascii_case("speaker")) {
-            (if laptop { "Laptop Speakers" } else { "Speakers" }.into(), if laptop { Kind::Laptop } else { Kind::Speakers }, format!("Built-in · {layout}"))
+            (
+                "Headphones".into(),
+                Kind::Headphones,
+                format!("Wired · {layout}"),
+            )
+        } else if api == "alsa"
+            && (s(&dprops, "device.bus") == "pci" || nick.eq_ignore_ascii_case("speaker"))
+        {
+            (
+                if laptop {
+                    "Laptop Speakers"
+                } else {
+                    "Speakers"
+                }
+                .into(),
+                if laptop { Kind::Laptop } else { Kind::Speakers },
+                format!("Built-in · {layout}"),
+            )
         } else if s(&dprops, "device.bus") == "usb" {
-            let kind = if lname.contains("headset") { Kind::Headphones } else { Kind::Speakers };
+            let kind = if lname.contains("headset") {
+                Kind::Headphones
+            } else {
+                Kind::Speakers
+            };
             (desc.clone(), kind, format!("USB · {layout}"))
-        } else if ["raop", "tunnel", "snapcast", "airplay", "zeroconf"].iter().any(|w| lname.contains(w) || api.contains(w)) {
+        } else if ["raop", "tunnel", "snapcast", "airplay", "zeroconf"]
+            .iter()
+            .any(|w| lname.contains(w) || api.contains(w))
+        {
             (desc.clone(), Kind::Network, "Network".into())
         } else {
-            (if desc.is_empty() { node.clone() } else { desc.clone() }, Kind::Speakers, layout.into())
+            (
+                if desc.is_empty() {
+                    node.clone()
+                } else {
+                    desc.clone()
+                },
+                Kind::Speakers,
+                layout.into(),
+            )
         };
-        out.push(Output { default: node == default, node, name, detail, kind, connect: None });
+        out.push(Output {
+            default: node == default,
+            node,
+            name,
+            detail,
+            kind,
+            connect: None,
+        });
     }
     Some(out)
 }
 
 /// Paired Bluetooth audio devices, by address.
 fn bluetooth() -> HashMap<String, Bt> {
-    let Ok(bus) = gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE) else { return HashMap::new() };
+    let Ok(bus) = gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE)
+    else {
+        return HashMap::new();
+    };
     let reply = bus.call_sync(
         Some("org.bluez"),
         "/",
@@ -178,7 +265,9 @@ fn bluetooth() -> HashMap<String, Bt> {
         1500,
         gtk::gio::Cancellable::NONE,
     );
-    let Ok(reply) = reply else { return HashMap::new() };
+    let Ok(reply) = reply else {
+        return HashMap::new();
+    };
     // a{oa{sa{sv}}}
     let mut out = HashMap::new();
     let objects = reply.child_value(0);
@@ -201,20 +290,36 @@ fn bluetooth() -> HashMap<String, Bt> {
         let Some(d) = dev else { continue };
         let uuids: Vec<String> = d.lookup("UUIDs").ok().flatten().unwrap_or_default();
         // A2DP sink, headset or hands-free: something that plays sound.
-        let audio = uuids.iter().any(|u| ["0000110b", "00001108", "0000111e", "0000110d"].iter().any(|p| u.starts_with(p)));
+        let audio = uuids.iter().any(|u| {
+            ["0000110b", "00001108", "0000111e", "0000110d"]
+                .iter()
+                .any(|p| u.starts_with(p))
+        });
         let paired = d.lookup::<bool>("Paired").ok().flatten().unwrap_or(false);
         if !audio || !paired {
             continue;
         }
         let icon: String = d.lookup("Icon").ok().flatten().unwrap_or_default();
-        let kind = if icon.contains("headset") || icon.contains("headphone") { Kind::Headphones } else { Kind::Speakers };
+        let kind = if icon.contains("headset") || icon.contains("headphone") {
+            Kind::Headphones
+        } else {
+            Kind::Speakers
+        };
         let addr: String = d.lookup("Address").ok().flatten().unwrap_or_default();
         out.insert(
             addr,
             Bt {
                 path,
-                name: d.lookup::<String>("Alias").ok().flatten().unwrap_or_default(),
-                connected: d.lookup::<bool>("Connected").ok().flatten().unwrap_or(false),
+                name: d
+                    .lookup::<String>("Alias")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+                connected: d
+                    .lookup::<bool>("Connected")
+                    .ok()
+                    .flatten()
+                    .unwrap_or(false),
                 battery,
                 kind,
             },
@@ -225,10 +330,21 @@ fn bluetooth() -> HashMap<String, Bt> {
 
 /// Ask BlueZ to connect a paired device (it then shows up as an output).
 pub fn connect(path: &str) -> Result<(), String> {
-    let bus = gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE).map_err(|e| e.to_string())?;
-    bus.call_sync(Some("org.bluez"), path, "org.bluez.Device1", "Connect", None, None, gtk::gio::DBusCallFlags::NONE, 20_000, gtk::gio::Cancellable::NONE)
-        .map(|_| ())
-        .map_err(|e| e.message().to_string())
+    let bus = gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE)
+        .map_err(|e| e.to_string())?;
+    bus.call_sync(
+        Some("org.bluez"),
+        path,
+        "org.bluez.Device1",
+        "Connect",
+        None,
+        None,
+        gtk::gio::DBusCallFlags::NONE,
+        20_000,
+        gtk::gio::Cancellable::NONE,
+    )
+    .map(|_| ())
+    .map_err(|e| e.message().to_string())
 }
 
 #[cfg(test)]
@@ -238,7 +354,10 @@ mod tests {
     #[ignore]
     fn list_outputs() {
         for o in super::outputs() {
-            eprintln!("{:<28} {:<32} {:?} default={} connect={:?} node={}", o.name, o.detail, o.kind, o.default, o.connect, o.node);
+            eprintln!(
+                "{:<28} {:<32} {:?} default={} connect={:?} node={}",
+                o.name, o.detail, o.kind, o.default, o.connect, o.node
+            );
         }
     }
 }

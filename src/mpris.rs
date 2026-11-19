@@ -73,7 +73,10 @@ pub fn start(ctx: &Rc<Ctx>) {
         ctx.mpris.replace(Some(p));
 
         // Publish whatever is already loaded (e.g. a restored session).
-        let current = ctx.player.current().and_then(|id| ctx.lib.borrow().get(id).cloned());
+        let current = ctx
+            .player
+            .current()
+            .and_then(|id| ctx.lib.borrow().get(id).cloned());
         set_track(&ctx, current.as_ref());
         set_state(&ctx, ctx.player.state());
     });
@@ -93,7 +96,8 @@ pub fn set_track(ctx: &Ctx, track: Option<&Track>) {
                 .artist(t.artists.clone())
                 .album(t.album.clone())
                 .length(Time::from_millis(t.duration_ms as i64));
-            if let Ok(id) = TrackId::try_from(format!("/io/github/taara_apps/Raag/track/{}", t.id)) {
+            if let Ok(id) = TrackId::try_from(format!("/io/github/taara_apps/Raag/track/{}", t.id))
+            {
                 b = b.trackid(id);
             }
             if let Some(uri) = ctx.covers.art_uri(t) {

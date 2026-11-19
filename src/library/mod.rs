@@ -68,7 +68,13 @@ impl Track {
     }
 
     /// A song from YouTube Music, playable by streaming.
-    pub fn online(video_id: &str, title: &str, artists: Vec<String>, album: Option<String>, duration_ms: u64) -> Track {
+    pub fn online(
+        video_id: &str,
+        title: &str,
+        artists: Vec<String>,
+        album: Option<String>,
+        duration_ms: u64,
+    ) -> Track {
         let p = names::parse_title(title);
         let mut artists = artists;
         for f in &p.featured {
@@ -109,7 +115,9 @@ impl Track {
         if self.is_online() {
             return None;
         }
-        gtk::glib::filename_to_uri(&self.path, None).ok().map(|u| u.to_string())
+        gtk::glib::filename_to_uri(&self.path, None)
+            .ok()
+            .map(|u| u.to_string())
     }
 
     /// "M4A · 274 kbps"
@@ -117,30 +125,59 @@ impl Track {
         if self.is_online() {
             return "Streaming from YouTube Music".into();
         }
-        let ext = self.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_uppercase();
-        if self.bitrate > 0 { format!("{ext} · {} kbps", self.bitrate) } else { ext }
+        let ext = self
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_uppercase();
+        if self.bitrate > 0 {
+            format!("{ext} · {} kbps", self.bitrate)
+        } else {
+            ext
+        }
     }
 
     pub fn is_chill(&self) -> bool {
-        self.versions.iter().any(|v| matches!(v.as_str(), "Lofi" | "Slowed" | "Reverb" | "Acoustic" | "Unplugged"))
+        self.versions.iter().any(|v| {
+            matches!(
+                v.as_str(),
+                "Lofi" | "Slowed" | "Reverb" | "Acoustic" | "Unplugged"
+            )
+        })
     }
 
     pub fn is_remix(&self) -> bool {
-        self.versions.iter().any(|v| matches!(v.as_str(), "Mashup" | "Remix" | "Sped Up" | "Nightcore"))
+        self.versions
+            .iter()
+            .any(|v| matches!(v.as_str(), "Mashup" | "Remix" | "Sped Up" | "Nightcore"))
     }
 
     /// How well this song matches a search (fuzzy; see `smart::search`):
     /// None if it doesn't, higher is closer. The title counts most, then
     /// the artists, the album, and versions ("Remix") or notes.
     pub fn search_score(&self, q: &crate::smart::search::Query) -> Option<f32> {
-        let extra = format!("{} {}", self.versions.join(" "), self.note.as_deref().unwrap_or(""));
+        let extra = format!(
+            "{} {}",
+            self.versions.join(" "),
+            self.note.as_deref().unwrap_or("")
+        );
         let artists = self.artists.join(" ");
-        let score = q.score(&[(&self.title, 3.0), (&artists, 2.0), (&self.album, 1.5), (&extra, 1.0)]);
+        let score = q.score(&[
+            (&self.title, 3.0),
+            (&artists, 2.0),
+            (&self.album, 1.5),
+            (&extra, 1.0),
+        ]);
         // Punjabi and Hindi names can be typed in English too.
         let indic = format!("{} {} {}", self.title, artists, self.album);
         if score.is_none() && crate::smart::translit::has_indic(&indic) {
             let latin = |s: &str| crate::smart::translit::to_latin(s);
-            return q.score(&[(&latin(&self.title), 2.8), (&latin(&artists), 1.8), (&latin(&self.album), 1.4)]);
+            return q.score(&[
+                (&latin(&self.title), 2.8),
+                (&latin(&artists), 1.8),
+                (&latin(&self.album), 1.4),
+            ]);
         }
         score
     }
@@ -205,7 +242,9 @@ impl Library {
     }
 
     pub fn artist(&self, name: &str) -> Option<&Artist> {
-        self.artist_index.get(&names::key(name)).map(|&i| &self.artists[i])
+        self.artist_index
+            .get(&names::key(name))
+            .map(|&i| &self.artists[i])
     }
 
     pub fn album(&self, key: &str) -> Option<&Album> {
@@ -235,7 +274,11 @@ impl Library {
                 }
             }
             for c in &credits {
-                *spellings.entry(names::key(c)).or_default().entry(c.clone()).or_default() += 1;
+                *spellings
+                    .entry(names::key(c))
+                    .or_default()
+                    .entry(c.clone())
+                    .or_default() += 1;
             }
             parsed.push((p, credits, raw_title));
         }
@@ -243,8 +286,10 @@ impl Library {
         // 2. Canonical artist names, merging near-identical spellings
         //    ("Gurlez Akhtar" / "Gurlej Akhtar") when the names are long
         //    enough that a one-letter difference is surely a typo.
-        let mut keys: Vec<(String, usize)> =
-            spellings.iter().map(|(k, m)| (k.clone(), m.values().sum())).collect();
+        let mut keys: Vec<(String, usize)> = spellings
+            .iter()
+            .map(|(k, m)| (k.clone(), m.values().sum()))
+            .collect();
         keys.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut canon_key: HashMap<String, String> = HashMap::new();
         for (i, (k, _)) in keys.iter().enumerate() {
@@ -263,7 +308,11 @@ impl Library {
             let ck = canon_key.get(k).map(String::as_str).unwrap_or(k);
             spellings
                 .get(ck)
-                .and_then(|m| m.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(s, _)| s.clone()))
+                .and_then(|m| {
+                    m.iter()
+                        .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+                        .map(|(s, _)| s.clone())
+                })
                 .unwrap_or_else(|| k.to_string())
         };
 
@@ -299,7 +348,11 @@ impl Library {
                 bitrate: row.bitrate,
                 lyrics: row.lyrics,
                 cover_key: row.cover_key,
-                palette: row.palette.as_deref().and_then(Palette::decode).unwrap_or_default(),
+                palette: row
+                    .palette
+                    .as_deref()
+                    .and_then(Palette::decode)
+                    .unwrap_or_default(),
                 added_at: row.added_at,
                 is_single,
                 group: 0,
@@ -314,9 +367,17 @@ impl Library {
         mark_duplicates(&mut tracks);
         assign_groups(&mut tracks);
 
-        let mut lib = Library { tracks, ..Default::default() };
+        let mut lib = Library {
+            tracks,
+            ..Default::default()
+        };
         lib.tracks.sort_by_key(|a| a.title.to_lowercase());
-        lib.index = lib.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+        lib.index = lib
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id, i))
+            .collect();
         lib.by_video = lib
             .tracks
             .iter()
@@ -335,8 +396,15 @@ impl Library {
             let key = album_key(t);
             let a = map.entry(key.clone()).or_insert_with(|| Album {
                 key,
-                title: if t.album.is_empty() { t.title.clone() } else { t.album.clone() },
-                artist: t.album_artist.clone().unwrap_or_else(|| t.primary_artist().to_string()),
+                title: if t.album.is_empty() {
+                    t.title.clone()
+                } else {
+                    t.album.clone()
+                },
+                artist: t
+                    .album_artist
+                    .clone()
+                    .unwrap_or_else(|| t.primary_artist().to_string()),
                 tracks: vec![],
                 year: t.year,
                 is_single: true,
@@ -349,13 +417,18 @@ impl Library {
         let mut albums: Vec<Album> = map
             .into_values()
             .map(|mut a| {
-                a.tracks.sort_by_key(|id| self.get(*id).map(|t| t.track_no).unwrap_or(0));
+                a.tracks
+                    .sort_by_key(|id| self.get(*id).map(|t| t.track_no).unwrap_or(0));
                 a.is_single = a.tracks.len() == 1;
                 a
             })
             .collect();
         albums.sort_by_key(|a| a.title.to_lowercase());
-        self.album_index = albums.iter().enumerate().map(|(i, a)| (a.key.clone(), i)).collect();
+        self.album_index = albums
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.key.clone(), i))
+            .collect();
         self.albums = albums;
     }
 
@@ -365,12 +438,20 @@ impl Library {
         for t in self.tracks.iter().filter(|t| t.duplicate_of.is_none()) {
             for a in &t.artists {
                 map.entry(names::key(a))
-                    .or_insert_with(|| Artist { name: a.clone(), tracks: vec![], collaborators: vec![] })
+                    .or_insert_with(|| Artist {
+                        name: a.clone(),
+                        tracks: vec![],
+                        collaborators: vec![],
+                    })
                     .tracks
                     .push(t.id);
                 for b in &t.artists {
                     if a != b {
-                        *collab.entry(names::key(a)).or_default().entry(b.clone()).or_default() += 1;
+                        *collab
+                            .entry(names::key(a))
+                            .or_default()
+                            .entry(b.clone())
+                            .or_default() += 1;
                     }
                 }
             }
@@ -378,14 +459,24 @@ impl Library {
         let mut artists: Vec<Artist> = map
             .into_iter()
             .map(|(k, mut a)| {
-                let mut c: Vec<(String, usize)> = collab.remove(&k).unwrap_or_default().into_iter().collect();
+                let mut c: Vec<(String, usize)> =
+                    collab.remove(&k).unwrap_or_default().into_iter().collect();
                 c.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(&y.0)));
                 a.collaborators = c;
                 a
             })
             .collect();
-        artists.sort_by(|a, b| b.tracks.len().cmp(&a.tracks.len()).then(a.name.cmp(&b.name)));
-        self.artist_index = artists.iter().enumerate().map(|(i, a)| (names::key(&a.name), i)).collect();
+        artists.sort_by(|a, b| {
+            b.tracks
+                .len()
+                .cmp(&a.tracks.len())
+                .then(a.name.cmp(&b.name))
+        });
+        self.artist_index = artists
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (names::key(&a.name), i))
+            .collect();
         self.artists = artists;
     }
 }
@@ -397,8 +488,15 @@ pub fn online_id(video_id: &str) -> i64 {
 
 /// Tracks share an album when title and album artist match.
 pub fn album_key(t: &Track) -> String {
-    let artist = t.album_artist.as_deref().unwrap_or_else(|| t.primary_artist());
-    let title = if t.album.is_empty() { &t.title } else { &t.album };
+    let artist = t
+        .album_artist
+        .as_deref()
+        .unwrap_or_else(|| t.primary_artist());
+    let title = if t.album.is_empty() {
+        &t.title
+    } else {
+        &t.album
+    };
     format!("{}|{}", names::key(title), names::key(artist))
 }
 

@@ -40,7 +40,9 @@ pub fn fetch(q: &Query) -> Result<Option<Found>, String> {
     let mut plain: Option<String> = None;
     // 1. Exact match on title, artist, album and length.
     if artist {
-        let mut req = ureq::get(format!("{API}/get")).query("track_name", &q.title).query("artist_name", &q.artist);
+        let mut req = ureq::get(format!("{API}/get"))
+            .query("track_name", &q.title)
+            .query("artist_name", &q.artist);
         if known_length {
             req = req.query("duration", (q.duration_s.round() as i64).to_string());
         }
@@ -49,7 +51,11 @@ pub fn fetch(q: &Query) -> Result<Option<Found>, String> {
         }
         if let Some(v) = request(req)? {
             if let Some(lrc) = text(&v, "syncedLyrics") {
-                return Ok(Some(Found { lrc, stretched: false, synced: true }));
+                return Ok(Some(Found {
+                    lrc,
+                    stretched: false,
+                    synced: true,
+                }));
             }
             plain = text(&v, "plainLyrics");
         }
@@ -60,24 +66,45 @@ pub fn fetch(q: &Query) -> Result<Option<Found>, String> {
     if artist {
         req = req.query("artist_name", &q.artist);
     }
-    let results = request(req)?.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let results = request(req)?
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     let synced: Vec<(f64, &str)> = results
         .iter()
         .filter_map(|r| {
-            let lrc = r.get("syncedLyrics")?.as_str().filter(|s| !s.trim().is_empty())?;
+            let lrc = r
+                .get("syncedLyrics")?
+                .as_str()
+                .filter(|s| !s.trim().is_empty())?;
             Some((r.get("duration")?.as_f64()?, lrc))
         })
         .collect();
-    let closest = synced
-        .iter()
-        .min_by(|a, b| (a.0 - q.duration_s).abs().total_cmp(&(b.0 - q.duration_s).abs()));
+    let closest = synced.iter().min_by(|a, b| {
+        (a.0 - q.duration_s)
+            .abs()
+            .total_cmp(&(b.0 - q.duration_s).abs())
+    });
     let timed = match closest {
         // Length unknown: LRCLIB's best match.
-        _ if !known_length => synced.first().map(|(_, lrc)| Found { lrc: lrc.to_string(), stretched: false, synced: true }),
-        Some((d, lrc)) if (d - q.duration_s).abs() <= 4.0 => Some(Found { lrc: lrc.to_string(), stretched: false, synced: true }),
+        _ if !known_length => synced.first().map(|(_, lrc)| Found {
+            lrc: lrc.to_string(),
+            stretched: false,
+            synced: true,
+        }),
+        Some((d, lrc)) if (d - q.duration_s).abs() <= 4.0 => Some(Found {
+            lrc: lrc.to_string(),
+            stretched: false,
+            synced: true,
+        }),
         // 3. A slowed/sped-up edit is the original, uniformly stretched.
-        Some((d, lrc)) if q.stretchable && *d > 0.0 && (0.6..=1.5).contains(&(q.duration_s / d)) => {
-            parse_lrc(lrc).map(|lines| Found { lrc: to_lrc(&lines, q.duration_s / d), stretched: true, synced: true })
+        Some((d, lrc))
+            if q.stretchable && *d > 0.0 && (0.6..=1.5).contains(&(q.duration_s / d)) =>
+        {
+            parse_lrc(lrc).map(|lines| Found {
+                lrc: to_lrc(&lines, q.duration_s / d),
+                stretched: true,
+                synced: true,
+            })
         }
         _ => None,
     };
@@ -89,18 +116,32 @@ pub fn fetch(q: &Query) -> Result<Option<Found>, String> {
     let plain = plain.or_else(|| {
         results
             .iter()
-            .filter(|r| !known_length || r.get("duration").and_then(Value::as_f64).is_some_and(|d| (d - q.duration_s).abs() <= 5.0))
+            .filter(|r| {
+                !known_length
+                    || r.get("duration")
+                        .and_then(Value::as_f64)
+                        .is_some_and(|d| (d - q.duration_s).abs() <= 5.0)
+            })
             .find_map(|r| text(r, "plainLyrics"))
     });
-    Ok(plain.map(|lrc| Found { lrc, stretched: false, synced: false }))
+    Ok(plain.map(|lrc| Found {
+        lrc,
+        stretched: false,
+        synced: false,
+    }))
 }
 
 /// A non-empty text field of an LRCLIB result.
 fn text(v: &Value, key: &str) -> Option<String> {
-    v.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string)
+    v.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
 }
 
-fn request(req: ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> Result<Option<Value>, String> {
+fn request(
+    req: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+) -> Result<Option<Value>, String> {
     let res = req
         .header("User-Agent", USER_AGENT)
         .config()
@@ -110,7 +151,9 @@ fn request(req: ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> Result<Op
     match res {
         Ok(mut r) => {
             let body = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
-            serde_json::from_str(&body).map(Some).map_err(|e| e.to_string())
+            serde_json::from_str(&body)
+                .map(Some)
+                .map_err(|e| e.to_string())
         }
         // 400: a question LRCLIB won't answer; asking again won't help.
         Err(ureq::Error::StatusCode(404 | 400)) => Ok(None),
@@ -123,7 +166,13 @@ fn to_lrc(lines: &[Line], ratio: f64) -> String {
         .iter()
         .map(|l| {
             let ms = (l.ms as f64 * ratio) as u64;
-            format!("[{:02}:{:02}.{:02}]{}", ms / 60_000, (ms / 1000) % 60, (ms % 1000) / 10, l.text)
+            format!(
+                "[{:02}:{:02}.{:02}]{}",
+                ms / 60_000,
+                (ms / 1000) % 60,
+                (ms % 1000) / 10,
+                l.text
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")

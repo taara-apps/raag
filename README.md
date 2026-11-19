@@ -119,7 +119,7 @@ Building takes a few minutes the first time.
 **Fedora**
 
 ```sh
-sudo dnf install git gcc rust cargo gtk4-devel libadwaita-devel gstreamer1-devel \
+sudo dnf install git gcc rust cargo blueprint-compiler gtk4-devel libadwaita-devel gstreamer1-devel \
     gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugin-libav \
     pipewire-utils
 ```
@@ -127,7 +127,7 @@ sudo dnf install git gcc rust cargo gtk4-devel libadwaita-devel gstreamer1-devel
 **Ubuntu and Debian**
 
 ```sh
-sudo apt install git curl build-essential pkg-config libgtk-4-dev libadwaita-1-dev \
+sudo apt install git curl build-essential pkg-config blueprint-compiler libgtk-4-dev libadwaita-1-dev \
     libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     gstreamer1.0-libav libglib2.0-bin pipewire-bin
 ```
@@ -138,29 +138,40 @@ On Debian testing, `sudo apt install cargo` is new enough.
 **Arch Linux, Manjaro and EndeavourOS**
 
 ```sh
-sudo pacman -S --needed git base-devel rust gtk4 libadwaita gstreamer \
+sudo pacman -S --needed git base-devel rust blueprint-compiler gtk4 libadwaita gstreamer \
     gst-plugins-base gst-plugins-good gst-libav pipewire
 ```
 
 **openSUSE Tumbleweed**
 
 ```sh
-sudo zypper install git gcc pkgconf rust cargo gtk4-devel libadwaita-devel \
+sudo zypper install git gcc pkgconf rust cargo blueprint-compiler gtk4-devel libadwaita-devel \
     gstreamer-devel gstreamer-plugins-base gstreamer-plugins-good \
     gstreamer-plugins-libav glib2-tools pipewire-tools
 ```
 
-**Other distros**: install a C compiler, `pkg-config`, the development
+**Other distros**: install a C compiler, `pkg-config`, `blueprint-compiler`, the development
 packages for GTK 4, libadwaita and GStreamer, the GStreamer base, good and
 libav plugins, `glib-compile-schemas` and `pw-dump`, plus Rust from rustup.
 
 #### 2. Build and install
 
 ```sh
-git clone <this repository's URL> raag
+git clone https://github.com/navekuhar/raag.git
 cd raag
 cargo run --release          # try it without installing
 ./scripts/install-local.sh   # install for your user
+```
+
+Raag builds with Meson, which runs Cargo and installs the launcher, icon,
+metadata and settings schema alongside the program. Packagers and the
+Flatpak use this:
+
+```sh
+meson setup _build --prefix=/usr
+meson compile -C _build
+meson test -C _build          # Cargo's tests, plus checks of the data files
+meson install -C _build
 ```
 
 `install-local.sh` puts Raag in `~/.local`: the app in `~/.local/bin`, plus
@@ -198,9 +209,20 @@ files are never touched.
 
 ### Flatpak
 
-A Flatpak manifest for development builds is in `build-aux/`. It runs on any
-distro, but the sandbox can't reach your gytmdl install or PipeWire's tools
-yet, so YouTube Music and the list of outputs don't work in it.
+The Flatpak is the main development build. It uses the GNOME 51 runtime
+and runs on any distro with Flatpak:
+
+```sh
+flatpak-builder --user --install --force-clean build-dir build-aux/io.github.taara_apps.Raag.Devel.json
+flatpak run io.github.taara_apps.Raag
+```
+
+It keeps its own library and settings, separate from an install in
+`~/.local`. Inside it, Raag starts gytmdl's Python, `pw-dump` and Settings
+on your computer through `flatpak-spawn --host`, so YouTube Music and the
+list of outputs work and the sandbox itself never reads your browser's
+login. That needs host access (`--talk-name=org.freedesktop.Flatpak`),
+which Flathub doesn't allow, so a Flathub build will need another way.
 
 ## Brand: Taara
 
@@ -315,6 +337,9 @@ That keeps the window responsive without locks around shared state.
   and share one animation state in `vibe.rs`. They only tick while something
   moves, so an idle window costs nothing.
 - `color.rs` pulls a small, legible palette from each cover for Album Colours.
+- Interface files are written in Blueprint (`data/ui/*.blp`). `build.rs`
+  compiles them with `blueprint-compiler` and builds them into the program
+  as GResources, along with the settings schema it compiles for `cargo run`.
 - Styling is in `data/style.css`, using libadwaita's named colours.
 
 **YouTube Music** (`src/online/`, `data/ytmusic_helper.py`)
@@ -388,6 +413,7 @@ and Deno for YouTube's JavaScript challenges.
 | `src/online/`, `data/ytmusic_helper.py` | YouTube Music |
 | `src/ui/` | window, pages, Now Playing, lyrics, drawn widgets |
 | `src/prefs.rs`, `data/*.gschema.xml` | settings |
+| `data/ui/` | interface files in Blueprint, compiled into the program by `build.rs` |
 | `data/style.css` | look and motion |
 | `design/taara/` | the Taara brand kit |
 
@@ -404,7 +430,10 @@ colours rather than the kit's hex values.
 
 Debugging and measuring:
 
-- `RAAG_SNAPSHOT=/some/dir cargo run` renders the main screens to PNGs, muted.
+- The test tools below are only in builds with `--features devtools`;
+  normal and release builds leave them out.
+- `RAAG_SNAPSHOT=/some/dir cargo run --features devtools` renders the main
+  screens to PNGs, muted.
 - `RAAG_PROFILE=1` logs main-thread work over 4 ms and row and card build
   times. Together with `RAAG_SNAPSHOT` it also measures frame pacing on each
   page and while Now Playing opens and closes.

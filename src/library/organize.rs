@@ -36,24 +36,55 @@ pub struct Plan {
 }
 
 pub enum Event {
-    Progress { done: usize, total: usize },
-    Done { moved: usize, tagged: usize, errors: Vec<String> },
+    Progress {
+        done: usize,
+        total: usize,
+    },
+    Done {
+        moved: usize,
+        tagged: usize,
+        errors: Vec<String>,
+    },
 }
 
 /// Folder and file names that work everywhere (phones, FAT drives, Windows),
 /// matching how gytmdl cleans names.
 pub fn safe(s: &str) -> String {
-    let cleaned: String = s.chars().map(|c| if "\\/:*?\"<>|\0".contains(c) || c.is_control() { '_' } else { c }).collect();
-    let t = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
+    let cleaned: String = s
+        .chars()
+        .map(|c| {
+            if "\\/:*?\"<>|\0".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let t = cleaned
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' ']);
     let t: String = t.chars().take(120).collect();
     if t.is_empty() { "Unknown".into() } else { t }
 }
 
 /// `main_artist` (track id → name) files collaborations under their main
 /// artist; leave it empty to use the album artist exactly as tagged.
-pub fn plan(rows: &[TrackRow], base: &Path, roots: &[PathBuf], main_artist: &HashMap<i64, String>) -> Plan {
+pub fn plan(
+    rows: &[TrackRow],
+    base: &Path,
+    roots: &[PathBuf],
+    main_artist: &HashMap<i64, String>,
+) -> Plan {
     let mut fixes = Vec::new();
-    let mut rows: Vec<&TrackRow> = rows.iter().filter(|r| roots.iter().any(|root| Path::new(&r.path).starts_with(root))).collect();
+    let mut rows: Vec<&TrackRow> = rows
+        .iter()
+        .filter(|r| {
+            roots
+                .iter()
+                .any(|root| Path::new(&r.path).starts_with(root))
+        })
+        .collect();
     // Stable: the same library always gives the same plan.
     rows.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -61,16 +92,28 @@ pub fn plan(rows: &[TrackRow], base: &Path, roots: &[PathBuf], main_artist: &Has
     let mut wanted: Vec<(i64, PathBuf, PathBuf, String, String)> = Vec::new();
     for r in rows {
         let from = PathBuf::from(&r.path);
-        let root = roots.iter().find(|root| from.starts_with(root)).cloned().unwrap_or_default();
+        let root = roots
+            .iter()
+            .find(|root| from.starts_with(root))
+            .cloned()
+            .unwrap_or_default();
         let guess = names::guess_from_path(&from, &root);
-        let present = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let present = |s: &Option<String>| {
+            s.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
         let title = present(&r.title);
         let artist = present(&r.artist);
         let album = present(&r.album);
         if title.is_none() || artist.is_none() || album.is_none() {
             let fix = TagFix {
                 path: from.clone(),
-                title: title.is_none().then(|| guess.title.clone()).filter(|t| !t.is_empty()),
+                title: title
+                    .is_none()
+                    .then(|| guess.title.clone())
+                    .filter(|t| !t.is_empty()),
                 artist: artist.is_none().then(|| guess.artist.clone()).flatten(),
                 album: album.is_none().then(|| guess.album.clone()).flatten(),
             };
@@ -87,8 +130,14 @@ pub fn plan(rows: &[TrackRow], base: &Path, roots: &[PathBuf], main_artist: &Has
             .or(guess.artist.clone())
             .unwrap_or_else(|| "Unknown Artist".into());
         // Singles get a folder named after the song, like gytmdl does.
-        let album = album.or(guess.album.clone()).unwrap_or_else(|| title.clone());
-        let ext = from.extension().and_then(|e| e.to_str()).unwrap_or("m4a").to_lowercase();
+        let album = album
+            .or(guess.album.clone())
+            .unwrap_or_else(|| title.clone());
+        let ext = from
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("m4a")
+            .to_lowercase();
         let stem = match r.track_no.filter(|n| *n > 0) {
             Some(n) => format!("{n:02} {}", safe(&title)),
             None => safe(&title),
@@ -101,8 +150,16 @@ pub fn plan(rows: &[TrackRow], base: &Path, roots: &[PathBuf], main_artist: &Has
     // on disk that isn't moving is off limits. A copy aiming at a taken
     // name gets "Title (2).m4a"; nothing is ever overwritten.
     let target = |dir: &Path, stem: &str, ext: &str| dir.join(format!("{stem}.{ext}"));
-    let staying: HashSet<PathBuf> = wanted.iter().filter(|(_, from, dir, stem, ext)| &target(dir, stem, ext) == from).map(|w| w.1.clone()).collect();
-    let moving: HashSet<PathBuf> = wanted.iter().map(|w| w.1.clone()).filter(|f| !staying.contains(f)).collect();
+    let staying: HashSet<PathBuf> = wanted
+        .iter()
+        .filter(|(_, from, dir, stem, ext)| &target(dir, stem, ext) == from)
+        .map(|w| w.1.clone())
+        .collect();
+    let moving: HashSet<PathBuf> = wanted
+        .iter()
+        .map(|w| w.1.clone())
+        .filter(|f| !staying.contains(f))
+        .collect();
     let mut taken = staying.clone();
     let mut moves = Vec::new();
     for (id, from, dir, stem, ext) in wanted {
@@ -118,7 +175,12 @@ pub fn plan(rows: &[TrackRow], base: &Path, roots: &[PathBuf], main_artist: &Has
         taken.insert(to.clone());
         moves.push(Move { id, from, to });
     }
-    Plan { base: base.to_path_buf(), moves, fixes, in_place: staying.len() }
+    Plan {
+        base: base.to_path_buf(),
+        moves,
+        fixes,
+        in_place: staying.len(),
+    }
 }
 
 /// Track id → the artist whose folder it belongs in: the first album artist,
@@ -132,9 +194,17 @@ pub fn main_artists(lib: &Library) -> HashMap<i64, String> {
     lib.tracks
         .iter()
         .filter_map(|t| {
-            let first = t.album_artist.as_deref().and_then(|a| names::split_artists(a).into_iter().next());
+            let first = t
+                .album_artist
+                .as_deref()
+                .and_then(|a| names::split_artists(a).into_iter().next());
             let name = match first {
-                Some(a) => t.artists.iter().find(|c| close(c, &a)).cloned().unwrap_or(a),
+                Some(a) => t
+                    .artists
+                    .iter()
+                    .find(|c| close(c, &a))
+                    .cloned()
+                    .unwrap_or(a),
                 None => t.primary_artist().to_string(),
             };
             (!name.is_empty()).then_some((t.id, name))
@@ -142,7 +212,14 @@ pub fn main_artists(lib: &Library) -> HashMap<i64, String> {
         .collect()
 }
 
-const COVERS: [&str; 6] = ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png"];
+const COVERS: [&str; 6] = [
+    "cover.jpg",
+    "cover.png",
+    "folder.jpg",
+    "folder.png",
+    "front.jpg",
+    "front.png",
+];
 
 /// Runs on a worker thread with its own database connection.
 pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Sender<Event>) {
@@ -151,7 +228,11 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
     let db = match Db::open(&db_path) {
         Ok(db) => db,
         Err(e) => {
-            let _ = tx.send_blocking(Event::Done { moved: 0, tagged: 0, errors: vec![e.to_string()] });
+            let _ = tx.send_blocking(Event::Done {
+                moved: 0,
+                tagged: 0,
+                errors: vec![e.to_string()],
+            });
             return;
         }
     };
@@ -184,9 +265,14 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
     for m in &plan.moves {
         let src = staged.get(&m.id).unwrap_or(&m.from);
         let result = if m.to.exists() {
-            Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "another file is already there"))
+            Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "another file is already there",
+            ))
         } else {
-            m.to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| move_file(src, &m.to))
+            m.to.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|_| move_file(src, &m.to))
         };
         if let Err(e) = result {
             if src != &m.from && std::fs::rename(src, &m.from).is_ok() {
@@ -205,7 +291,10 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
             let _ = move_file(&lrc, &m.to.with_extension("lrc"));
         }
         if let (Some(a), Some(b)) = (m.from.parent(), m.to.parent()) {
-            old_dirs.entry(a.to_path_buf()).or_default().insert(b.to_path_buf());
+            old_dirs
+                .entry(a.to_path_buf())
+                .or_default()
+                .insert(b.to_path_buf());
         }
         done += 1;
         let _ = tx.send_blocking(Event::Progress { done, total });
@@ -229,11 +318,16 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
             d = p;
         }
     }
-    let _ = tx.send_blocking(Event::Done { moved, tagged, errors });
+    let _ = tx.send_blocking(Event::Done {
+        moved,
+        tagged,
+        errors,
+    });
 }
 
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from)))
+    std::fs::rename(from, to)
+        .or_else(|_| std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from)))
 }
 
 fn has_audio(dir: &Path) -> bool {
@@ -241,7 +335,9 @@ fn has_audio(dir: &Path) -> bool {
 }
 
 fn file_name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Fills in only what's missing; existing tags are never changed.
@@ -253,18 +349,22 @@ fn write_tags(f: &TagFix) -> Result<(), String> {
     }
     let tag = file.primary_tag_mut().ok_or("no tag")?;
     if let Some(t) = &f.title
-        && tag.title().is_none() {
-            tag.set_title(t.clone());
-        }
+        && tag.title().is_none()
+    {
+        tag.set_title(t.clone());
+    }
     if let Some(a) = &f.artist
-        && tag.artist().is_none() {
-            tag.set_artist(a.clone());
-        }
+        && tag.artist().is_none()
+    {
+        tag.set_artist(a.clone());
+    }
     if let Some(a) = &f.album
-        && tag.album().is_none() {
-            tag.set_album(a.clone());
-        }
-    file.save_to_path(&f.path, WriteOptions::default()).map_err(|e| e.to_string())
+        && tag.album().is_none()
+    {
+        tag.set_album(a.clone());
+    }
+    file.save_to_path(&f.path, WriteOptions::default())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -295,7 +395,9 @@ mod tests {
         let db_path = base.join("test.db");
         let db = Db::open(&db_path).unwrap();
         let a = messy.join("a.m4a").to_string_lossy().into_owned();
-        let id = db.upsert(&row(0, &a, "Song", "Artist", "Album", 3)).unwrap();
+        let id = db
+            .upsert(&row(0, &a, "Song", "Artist", "Album", 3))
+            .unwrap();
         db.set_fav(&a, true, 1);
 
         let rows = db.load_tracks().unwrap();
@@ -316,7 +418,10 @@ mod tests {
         assert!(base.join("Artist/Album/cover.jpg").exists());
         assert!(!messy.exists(), "emptied folder is removed");
         let rows = db.load_tracks().unwrap();
-        assert_eq!((rows[0].id, rows[0].path.as_str()), (id, new.to_str().unwrap()));
+        assert_eq!(
+            (rows[0].id, rows[0].path.as_str()),
+            (id, new.to_str().unwrap())
+        );
         assert_eq!(db.load_favs(), vec![new.to_string_lossy().into_owned()]);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -346,7 +451,12 @@ mod tests {
         let id_leaving = db.upsert(&row(0, &leaving, "One", "Y", "One", 1)).unwrap();
         let id_arriving = db.upsert(&row(0, &arriving, "One", "Y", "Two", 1)).unwrap();
 
-        let p = plan(&db.load_tracks().unwrap(), &base, std::slice::from_ref(&base), &HashMap::new());
+        let p = plan(
+            &db.load_tracks().unwrap(),
+            &base,
+            std::slice::from_ref(&base),
+            &HashMap::new(),
+        );
         assert_eq!(p.in_place, 1);
         let (tx, rx) = async_channel::unbounded();
         apply(p, false, db_path, tx);
@@ -363,8 +473,14 @@ mod tests {
         let rows = db.load_tracks().unwrap();
         let path_of = |id: i64| rows.iter().find(|r| r.id == id).unwrap().path.clone();
         assert_eq!(path_of(id_kept), kept);
-        assert_eq!(path_of(id_leaving), base.join("Y/One/01 One.m4a").to_string_lossy());
-        assert_eq!(path_of(id_arriving), base.join("Y/Two/01 One.m4a").to_string_lossy());
+        assert_eq!(
+            path_of(id_leaving),
+            base.join("Y/One/01 One.m4a").to_string_lossy()
+        );
+        assert_eq!(
+            path_of(id_arriving),
+            base.join("Y/Two/01 One.m4a").to_string_lossy()
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -380,18 +496,43 @@ mod tests {
     fn plans_moves_and_skips_tidy_files() {
         let base = PathBuf::from("/nonexistent/Music");
         let rows = [
-            row(1, "/nonexistent/Music/Karan Aujla/Hukam/01 Hukam.m4a", "Hukam", "Karan Aujla", "Hukam", 1),
-            row(2, "/nonexistent/Music/random.mp3", "Wavy", "Karan Aujla", "Wavy", 1),
-            row(3, "/nonexistent/Music/copy.mp3", "Wavy", "Karan Aujla", "Wavy", 1),
+            row(
+                1,
+                "/nonexistent/Music/Karan Aujla/Hukam/01 Hukam.m4a",
+                "Hukam",
+                "Karan Aujla",
+                "Hukam",
+                1,
+            ),
+            row(
+                2,
+                "/nonexistent/Music/random.mp3",
+                "Wavy",
+                "Karan Aujla",
+                "Wavy",
+                1,
+            ),
+            row(
+                3,
+                "/nonexistent/Music/copy.mp3",
+                "Wavy",
+                "Karan Aujla",
+                "Wavy",
+                1,
+            ),
             row(4, "/elsewhere/x.mp3", "X", "Y", "Z", 1),
         ];
         let p = plan(&rows, &base, std::slice::from_ref(&base), &HashMap::new());
         assert_eq!(p.in_place, 1);
         assert_eq!(p.moves.len(), 2);
-        let targets: Vec<_> = p.moves.iter().map(|m| m.to.to_string_lossy().into_owned()).collect();
+        let targets: Vec<_> = p
+            .moves
+            .iter()
+            .map(|m| m.to.to_string_lossy().into_owned())
+            .collect();
         assert!(targets.contains(&"/nonexistent/Music/Karan Aujla/Wavy/01 Wavy.mp3".to_string()));
-        assert!(targets.contains(&"/nonexistent/Music/Karan Aujla/Wavy/01 Wavy (2).mp3".to_string()));
+        assert!(
+            targets.contains(&"/nonexistent/Music/Karan Aujla/Wavy/01 Wavy (2).mp3".to_string())
+        );
     }
 }
-
-

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.taara_apps.Raag</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Raag</name>
+  <summary>Play your music</summary>
+  <developer id="io.github.taara_apps">
+    <name>Taara</name>
+  </developer>
+  <description>
+    <p>Raag plays the music already on your computer. Browse by album, artist or song, make playlists, and listen without gaps between tracks. Your files stay where they are, and Raag works fully offline.</p>
+  </description>
+  <launchable type="desktop-id">io.github.taara_apps.Raag.desktop</launchable>
+  <branding>
+    <color type="primary" scheme_preference="light">#fbeedd</color>
+    <color type="primary" scheme_preference="dark">#5c2d0e</color>
+  </branding>
+  <keywords>
+    <keyword>music</keyword>
+    <keyword>player</keyword>
+    <keyword>album</keyword>
+    <keyword>playlist</keyword>
+    <keyword>flac</keyword>
+  </keywords>
+  <url type="homepage">https://github.com/taara-apps/raag</url>
+  <url type="bugtracker">https://github.com/taara-apps/raag/issues</url>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <!-- Add <screenshots> and <releases> before submitting to Flathub. -->
+</component>

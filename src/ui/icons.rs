@@ -26,46 +26,133 @@ const SPEAKER: &str = "M2 6.2c0-.4.3-.7.7-.7h1.8L7.3 3c.3-.3.7 0 .7.4v9.2c0 .4-.
 
 fn shapes(name: &str) -> &'static [Shape] {
     match name {
-        "home" => &[P("M2.5 7.2 8 2.5l5.5 4.7V13c0 .3-.2.5-.5.5H9.8V10H6.2v3.5H3c-.3 0-.5-.2-.5-.5z", false)],
-        "album" => &[R(2.0, 2.0, 12.0, 12.0, 2.0, false), C(8.0, 8.0, 3.0, false), C(8.0, 8.0, 0.9, true)],
-        "artist" => &[C(8.0, 5.3, 2.8, false), P("M2.5 14c.6-2.9 2.9-4.6 5.5-4.6s4.9 1.7 5.5 4.6", false)],
-        "song" => &[P("M6 12.3V3.6l7.5-1.6v8.6", false), C(4.2, 12.3, 1.8, false), C(11.7, 10.6, 1.8, false)],
+        "home" => &[P(
+            "M2.5 7.2 8 2.5l5.5 4.7V13c0 .3-.2.5-.5.5H9.8V10H6.2v3.5H3c-.3 0-.5-.2-.5-.5z",
+            false,
+        )],
+        "album" => &[
+            R(2.0, 2.0, 12.0, 12.0, 2.0, false),
+            C(8.0, 8.0, 3.0, false),
+            C(8.0, 8.0, 0.9, true),
+        ],
+        "artist" => &[
+            C(8.0, 5.3, 2.8, false),
+            P("M2.5 14c.6-2.9 2.9-4.6 5.5-4.6s4.9 1.7 5.5 4.6", false),
+        ],
+        "song" => &[
+            P("M6 12.3V3.6l7.5-1.6v8.6", false),
+            C(4.2, 12.3, 1.8, false),
+            C(11.7, 10.6, 1.8, false),
+        ],
         "heart" => &[P(HEART, false)],
         "heart-filled" => &[P(HEART, true)],
         "menu" => &[P("M2.5 4h11M2.5 8h11M2.5 12h11", false)],
         // Six dots: "drag me".
-        "grip" => &[C(6.0, 3.5, 1.1, true), C(10.0, 3.5, 1.1, true), C(6.0, 8.0, 1.1, true), C(10.0, 8.0, 1.1, true), C(6.0, 12.5, 1.1, true), C(10.0, 12.5, 1.1, true)],
+        "grip" => &[
+            C(6.0, 3.5, 1.1, true),
+            C(10.0, 3.5, 1.1, true),
+            C(6.0, 8.0, 1.1, true),
+            C(10.0, 8.0, 1.1, true),
+            C(6.0, 12.5, 1.1, true),
+            C(10.0, 12.5, 1.1, true),
+        ],
         "back" => &[P("M10 3 5 8l5 5", false)],
         "forward" => &[P("m6 3 5 5-5 5", false)],
         "plus" => &[P("M8 3v10M3 8h10", false)],
         "laptop" => &[R(3.0, 3.5, 10.0, 7.0, 1.2, false), P("M1.5 12.5h13", false)],
-        "speaker" => &[R(4.0, 1.5, 8.0, 13.0, 2.0, false), C(8.0, 9.8, 2.2, false), C(8.0, 4.6, 0.9, true)],
-        "headphones" => &[P("M3 10V8.5a5 5 0 0 1 10 0V10", false), R(2.0, 9.5, 2.8, 4.5, 1.2, false), R(11.2, 9.5, 2.8, 4.5, 1.2, false)],
-        "tv" => &[R(1.8, 2.5, 12.4, 8.5, 1.5, false), P("M5.5 13.5h5M8 11v2.5", false)],
+        "speaker" => &[
+            R(4.0, 1.5, 8.0, 13.0, 2.0, false),
+            C(8.0, 9.8, 2.2, false),
+            C(8.0, 4.6, 0.9, true),
+        ],
+        "headphones" => &[
+            P("M3 10V8.5a5 5 0 0 1 10 0V10", false),
+            R(2.0, 9.5, 2.8, 4.5, 1.2, false),
+            R(11.2, 9.5, 2.8, 4.5, 1.2, false),
+        ],
+        "tv" => &[
+            R(1.8, 2.5, 12.4, 8.5, 1.5, false),
+            P("M5.5 13.5h5M8 11v2.5", false),
+        ],
         "down" => &[P("m3 6 5 5 5-5", false)],
         "search" => &[C(7.0, 7.0, 4.5, false), P("m10.5 10.5 3.5 3.5", false)],
         "close" => &[P("m4.5 4.5 7 7m0-7-7 7", false)],
-        "customize" => &[P("M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6", false), C(10.0, 4.5, 1.5, false), C(6.0, 11.5, 1.5, false)],
+        "customize" => &[
+            P("M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6", false),
+            C(10.0, 4.5, 1.5, false),
+            C(6.0, 11.5, 1.5, false),
+        ],
         "shuffle" => &[P(SHUFFLE, false)],
         "repeat" => &[P(REPEAT, false)],
         "repeat-one" => &[P(REPEAT, false), P("M7.2 7.1 8.3 6.4v3.3", false)],
         "play" => &[P(PLAY, true)],
-        "pause" => &[R(3.5, 2.5, 3.0, 11.0, 1.0, true), R(9.5, 2.5, 3.0, 11.0, 1.0, true)],
-        "prev" => &[P("M13.5 3.3v9.4c0 .6-.6.9-1.1.6L6 8.6c-.4-.3-.4-.9 0-1.2l6.4-4.7c.5-.3 1.1 0 1.1.6z", true), R(2.5, 2.5, 2.5, 11.0, 1.0, true)],
-        "next" => &[P("M2.5 3.3v9.4c0 .6.6.9 1.1.6l6.4-4.7c.4-.3.4-.9 0-1.2L3.6 2.7c-.5-.3-1.1 0-1.1.6z", true), R(11.0, 2.5, 2.5, 11.0, 1.0, true)],
-        "lyrics" => &[P("M3 2.5h10c.6 0 1 .4 1 1v6.5c0 .6-.4 1-1 1H8.2L5 13.5V11H3c-.6 0-1-.4-1-1V3.5c0-.6.4-1 1-1z", false), P("M5 5.5h6M5 8h4", false)],
-        "queue" => &[P("M2.5 4h11M2.5 8h11M2.5 12h6", false), P("M11 10v4l3.2-2z", true)],
+        "pause" => &[
+            R(3.5, 2.5, 3.0, 11.0, 1.0, true),
+            R(9.5, 2.5, 3.0, 11.0, 1.0, true),
+        ],
+        "prev" => &[
+            P(
+                "M13.5 3.3v9.4c0 .6-.6.9-1.1.6L6 8.6c-.4-.3-.4-.9 0-1.2l6.4-4.7c.5-.3 1.1 0 1.1.6z",
+                true,
+            ),
+            R(2.5, 2.5, 2.5, 11.0, 1.0, true),
+        ],
+        "next" => &[
+            P(
+                "M2.5 3.3v9.4c0 .6.6.9 1.1.6l6.4-4.7c.4-.3.4-.9 0-1.2L3.6 2.7c-.5-.3-1.1 0-1.1.6z",
+                true,
+            ),
+            R(11.0, 2.5, 2.5, 11.0, 1.0, true),
+        ],
+        "lyrics" => &[
+            P(
+                "M3 2.5h10c.6 0 1 .4 1 1v6.5c0 .6-.4 1-1 1H8.2L5 13.5V11H3c-.6 0-1-.4-1-1V3.5c0-.6.4-1 1-1z",
+                false,
+            ),
+            P("M5 5.5h6M5 8h4", false),
+        ],
+        "queue" => &[
+            P("M2.5 4h11M2.5 8h11M2.5 12h6", false),
+            P("M11 10v4l3.2-2z", true),
+        ],
         "add-queue" => &[P("M2.5 4h9M2.5 8h9M2.5 12h5M12.5 9.5v5M10 12h5", false)],
-        "volume" => &[P(SPEAKER, true), P("M10.5 5.6c.7.6 1 1.5 1 2.4s-.3 1.8-1 2.4M12.5 3.6c1.2 1.1 2 2.7 2 4.4s-.8 3.3-2 4.4", false)],
+        "volume" => &[
+            P(SPEAKER, true),
+            P(
+                "M10.5 5.6c.7.6 1 1.5 1 2.4s-.3 1.8-1 2.4M12.5 3.6c1.2 1.1 2 2.7 2 4.4s-.8 3.3-2 4.4",
+                false,
+            ),
+        ],
         "mute" => &[P(SPEAKER, true), P("m10.5 6 4 4m0-4-4 4", false)],
         "download" => &[P("M8 2.5v8M4.5 7.5 8 11l3.5-3.5M2.5 13.5h11", false)],
         "check" => &[P("m3.5 8.5 3 3 6-7", false)],
-        "globe" => &[C(8.0, 8.0, 5.8, false), P("M2.2 8h11.6M8 2.2c1.8 1.6 2.6 3.6 2.6 5.8S9.8 12.2 8 13.8M8 2.2C6.2 3.8 5.4 5.8 5.4 8s.8 4.2 2.6 5.8", false)],
-        "folder" => &[P("M2 4.5c0-.6.4-1 1-1h3.2l1.6 1.6H13c.6 0 1 .4 1 1v5.9c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z", false)],
-        "cycle" => &[P("M2.5 8a5.5 5.5 0 0 1 9.6-3.7M13.5 8a5.5 5.5 0 0 1-9.6 3.7M12.5 1.8v2.7H9.8M3.5 14.2v-2.7h2.7", false)],
-        "radio" => &[C(8.0, 8.0, 1.6, true), P("M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 3.1a7 7 0 0 0 0 9.8M12.9 3.1a7 7 0 0 1 0 9.8", false)],
+        "globe" => &[
+            C(8.0, 8.0, 5.8, false),
+            P(
+                "M2.2 8h11.6M8 2.2c1.8 1.6 2.6 3.6 2.6 5.8S9.8 12.2 8 13.8M8 2.2C6.2 3.8 5.4 5.8 5.4 8s.8 4.2 2.6 5.8",
+                false,
+            ),
+        ],
+        "folder" => &[P(
+            "M2 4.5c0-.6.4-1 1-1h3.2l1.6 1.6H13c.6 0 1 .4 1 1v5.9c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z",
+            false,
+        )],
+        "cycle" => &[P(
+            "M2.5 8a5.5 5.5 0 0 1 9.6-3.7M13.5 8a5.5 5.5 0 0 1-9.6 3.7M12.5 1.8v2.7H9.8M3.5 14.2v-2.7h2.7",
+            false,
+        )],
+        "radio" => &[
+            C(8.0, 8.0, 1.6, true),
+            P(
+                "M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 3.1a7 7 0 0 0 0 9.8M12.9 3.1a7 7 0 0 1 0 9.8",
+                false,
+            ),
+        ],
         "sidebar" => &[R(2.0, 2.5, 12.0, 11.0, 2.0, false), P("M6.5 2.5v11", false)],
-        "pin" => &[P("M6 2.5h4M6.8 2.5 6.4 6.6 4.5 8.5v1h7v-1L9.6 6.6 9.2 2.5M8 9.5v4", false)],
+        "pin" => &[P(
+            "M6 2.5h4M6.8 2.5 6.4 6.6 4.5 8.5v1h7v-1L9.6 6.6 9.2 2.5M8 9.5v4",
+            false,
+        )],
         _ => &[C(8.0, 8.0, 5.0, false)],
     }
 }
@@ -90,7 +177,9 @@ mod imp {
 
     impl LineIcon {
         fn draw(&self, snapshot: &gdk::Snapshot, w: f64, h: f64, color: &gdk::RGBA) {
-            let Some(s) = snapshot.downcast_ref::<gtk::Snapshot>() else { return };
+            let Some(s) = snapshot.downcast_ref::<gtk::Snapshot>() else {
+                return;
+            };
             s.save();
             s.scale(w as f32 / 16.0, h as f32 / 16.0);
             if let Some(p) = self.fills.borrow().as_ref() {
@@ -119,7 +208,13 @@ mod imp {
     }
 
     impl SymbolicPaintableImpl for LineIcon {
-        fn snapshot_symbolic(&self, snapshot: &gdk::Snapshot, w: f64, h: f64, colors: &[gdk::RGBA]) {
+        fn snapshot_symbolic(
+            &self,
+            snapshot: &gdk::Snapshot,
+            w: f64,
+            h: f64,
+            colors: &[gdk::RGBA],
+        ) {
             let c = colors.first().copied().unwrap_or(gdk::RGBA::WHITE);
             self.draw(snapshot, w, h, &c);
         }
@@ -147,9 +242,10 @@ impl LineIcon {
                     }
                 }
                 C(x, y, r, _) => b.add_circle(&graphene::Point::new(*x, *y), *r),
-                R(x, y, w, h, r, _) => {
-                    b.add_rounded_rect(&gsk::RoundedRect::from_rect(graphene::Rect::new(*x, *y, *w, *h), *r))
-                }
+                R(x, y, w, h, r, _) => b.add_rounded_rect(&gsk::RoundedRect::from_rect(
+                    graphene::Rect::new(*x, *y, *w, *h),
+                    *r,
+                )),
             }
             if filled { has_f = true } else { has_s = true }
         }
@@ -170,7 +266,12 @@ thread_local! {
 }
 
 fn shared(name: &str) -> LineIcon {
-    CACHE.with(|c| c.borrow_mut().entry(name.to_string()).or_insert_with(|| LineIcon::new(name)).clone())
+    CACHE.with(|c| {
+        c.borrow_mut()
+            .entry(name.to_string())
+            .or_insert_with(|| LineIcon::new(name))
+            .clone()
+    })
 }
 
 /// An image showing one of the design's icons at `size` px.

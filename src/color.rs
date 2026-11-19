@@ -12,19 +12,31 @@ pub struct Palette {
 
 impl Default for Palette {
     fn default() -> Self {
-        Palette { accent: [0.55, 0.42, 0.98], second: [0.22, 0.62, 0.95], dark: [0.06, 0.05, 0.11] }
+        Palette {
+            accent: [0.55, 0.42, 0.98],
+            second: [0.22, 0.62, 0.95],
+            dark: [0.06, 0.05, 0.11],
+        }
     }
 }
 
 impl Palette {
     /// Plain libadwaita dark with the default blue accent.
     pub fn neutral() -> Palette {
-        Palette { accent: [0.21, 0.52, 0.89], second: [0.57, 0.25, 0.67], dark: [0.114, 0.114, 0.125] }
+        Palette {
+            accent: [0.21, 0.52, 0.89],
+            second: [0.57, 0.25, 0.67],
+            dark: [0.114, 0.114, 0.125],
+        }
     }
 
     pub fn lerp(&self, other: &Palette, t: f32) -> Palette {
         let mix = |a: [f32; 3], b: [f32; 3]| {
-            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+            [
+                a[0] + (b[0] - a[0]) * t,
+                a[1] + (b[1] - a[1]) * t,
+                a[2] + (b[2] - a[2]) * t,
+            ]
         };
         Palette {
             accent: mix(self.accent, other.accent),
@@ -34,12 +46,20 @@ impl Palette {
     }
 
     pub fn encode(&self) -> String {
-        [self.accent, self.second, self.dark].iter().map(|c| hex(*c)).collect::<Vec<_>>().join(";")
+        [self.accent, self.second, self.dark]
+            .iter()
+            .map(|c| hex(*c))
+            .collect::<Vec<_>>()
+            .join(";")
     }
 
     pub fn decode(s: &str) -> Option<Palette> {
         let mut it = s.split(';').map(parse_hex);
-        Some(Palette { accent: it.next()??, second: it.next()??, dark: it.next()?? })
+        Some(Palette {
+            accent: it.next()??,
+            second: it.next()??,
+            dark: it.next()??,
+        })
     }
 }
 
@@ -51,7 +71,11 @@ pub fn hex(c: [f32; 3]) -> String {
 fn parse_hex(s: &str) -> Option<[f32; 3]> {
     let s = s.strip_prefix('#')?;
     let v = u32::from_str_radix(s, 16).ok()?;
-    Some([((v >> 16) & 0xff) as f32 / 255.0, ((v >> 8) & 0xff) as f32 / 255.0, (v & 0xff) as f32 / 255.0])
+    Some([
+        ((v >> 16) & 0xff) as f32 / 255.0,
+        ((v >> 8) & 0xff) as f32 / 255.0,
+        (v & 0xff) as f32 / 255.0,
+    ])
 }
 
 pub fn rgb_to_hsl(c: [f32; 3]) -> [f32; 3] {
@@ -63,7 +87,11 @@ pub fn rgb_to_hsl(c: [f32; 3]) -> [f32; 3] {
         return [0.0, 0.0, l];
     }
     let d = max - min;
-    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
     let h = if max == r {
         (g - b) / d + if g < b { 6.0 } else { 0.0 }
     } else if max == g {
@@ -79,7 +107,11 @@ pub fn hsl_to_rgb(hsl: [f32; 3]) -> [f32; 3] {
     if s <= 0.0 {
         return [l, l, l];
     }
-    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
     let p = 2.0 * l - q;
     let f = |mut t: f32| {
         if t < 0.0 {
@@ -123,7 +155,11 @@ pub fn extract(rgb: &[u8]) -> Palette {
         .filter(|b| b.3 > 0)
         .map(|b| {
             let n = b.3 as f32;
-            let c = [b.0 as f32 / n / 255.0, b.1 as f32 / n / 255.0, b.2 as f32 / n / 255.0];
+            let c = [
+                b.0 as f32 / n / 255.0,
+                b.1 as f32 / n / 255.0,
+                b.2 as f32 / n / 255.0,
+            ];
             let hsl = rgb_to_hsl(c);
             let light_w = (1.0 - (hsl[2] - 0.5).abs() * 1.7).clamp(0.05, 1.0);
             let score = n * (0.12 + hsl[1] * 1.6) * light_w;
@@ -137,7 +173,11 @@ pub fn extract(rgb: &[u8]) -> Palette {
 
     let top = colors[0].1;
     let gray = top[1] < 0.12;
-    let accent_hsl = [top[0], if gray { 0.12 } else { top[1].max(0.5) }, top[2].clamp(0.56, 0.68)];
+    let accent_hsl = [
+        top[0],
+        if gray { 0.12 } else { top[1].max(0.5) },
+        top[2].clamp(0.56, 0.68),
+    ];
 
     let second_hsl = colors
         .iter()
@@ -148,7 +188,11 @@ pub fn extract(rgb: &[u8]) -> Palette {
 
     let dark_hsl = [top[0], (accent_hsl[1] * 0.7).min(0.55), 0.09];
 
-    Palette { accent: hsl_to_rgb(accent_hsl), second: hsl_to_rgb(second_hsl), dark: hsl_to_rgb(dark_hsl) }
+    Palette {
+        accent: hsl_to_rgb(accent_hsl),
+        second: hsl_to_rgb(second_hsl),
+        dark: hsl_to_rgb(dark_hsl),
+    }
 }
 
 #[cfg(test)]
@@ -177,12 +221,20 @@ mod tests {
 }
 
 fn to_linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn to_srgb(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
-    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+    if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 /// sRGB → OKLCH (lightness, chroma, hue in radians).

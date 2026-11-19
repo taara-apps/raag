@@ -70,7 +70,11 @@ mod imp {
 
     impl WidgetImpl for Seek {
         fn measure(&self, o: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
-            let h = if self.variant.get() == Variant::Hero { 52 } else { 20 };
+            let h = if self.variant.get() == Variant::Hero {
+                52
+            } else {
+                20
+            };
             match o {
                 gtk::Orientation::Horizontal => (60, 300, -1, -1),
                 _ => (h, h, -1, -1),
@@ -78,7 +82,9 @@ mod imp {
         }
 
         fn snapshot(&self, s: &gtk::Snapshot) {
-            let Some(vibe) = self.vibe.borrow().clone() else { return };
+            let Some(vibe) = self.vibe.borrow().clone() else {
+                return;
+            };
             let obj = self.obj();
             let (w, h) = (obj.width() as f32, obj.height() as f32);
             let hero = self.variant.get() == Variant::Hero;
@@ -90,7 +96,12 @@ mod imp {
             // the text colour (white over the album backdrop).
             let album = crate::ui::album_colours();
             let played = if hero { fg } else { accent(&vibe) };
-            let trough = gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), if hero { 0.24 } else { 0.16 });
+            let trough = gdk::RGBA::new(
+                fg.red(),
+                fg.green(),
+                fg.blue(),
+                if hero { 0.24 } else { 0.16 },
+            );
             let pill = |s: &gtk::Snapshot, r: graphene::Rect, c: &gdk::RGBA| {
                 s.push_rounded_clip(&gsk::RoundedRect::from_rect(r, r.height() / 2.0));
                 s.append_color(c, &r);
@@ -102,12 +113,23 @@ mod imp {
                     let th = if hero { 5.0 } else { 4.0 };
                     pill(s, graphene::Rect::new(0.0, cy - th / 2.0, w, th), &trough);
                     if x > 0.0 {
-                        pill(s, graphene::Rect::new(0.0, cy - th / 2.0, x.max(th), th), &played);
+                        pill(
+                            s,
+                            graphene::Rect::new(0.0, cy - th / 2.0, x.max(th), th),
+                            &played,
+                        );
                     }
                     let rad = if hero { 8.0 } else { 6.5 };
                     let knob = graphene::Rect::new(x - rad, cy - rad, rad * 2.0, rad * 2.0);
                     let rr = gsk::RoundedRect::from_rect(knob, rad);
-                    s.append_outset_shadow(&rr, &gdk::RGBA::new(0.0, 0.0, 0.0, 0.35), 0.0, 1.0, 0.0, 4.0);
+                    s.append_outset_shadow(
+                        &rr,
+                        &gdk::RGBA::new(0.0, 0.0, 0.0, 0.35),
+                        0.0,
+                        1.0,
+                        0.0,
+                        4.0,
+                    );
                     s.push_rounded_clip(&rr);
                     s.append_color(&played, &knob);
                     s.pop();
@@ -125,7 +147,9 @@ mod imp {
                         let mut px = 0.0;
                         b.move_to(0.0, cy);
                         while px <= x {
-                            let y = cy + amp * ((px / wl) * std::f32::consts::TAU - self.phase.get()).sin();
+                            let y = cy
+                                + amp
+                                    * ((px / wl) * std::f32::consts::TAU - self.phase.get()).sin();
                             b.line_to(px, y);
                             px += step;
                         }
@@ -138,7 +162,14 @@ mod imp {
                         let knob = graphene::Rect::new(x - 3.0, cy - 13.0, 6.0, 26.0);
                         let rr = gsk::RoundedRect::from_rect(knob, 3.0);
                         if album {
-                            s.append_outset_shadow(&rr, &gdk::RGBA::new(1.0, 1.0, 1.0, 0.65), 0.0, 0.0, 0.0, 14.0);
+                            s.append_outset_shadow(
+                                &rr,
+                                &gdk::RGBA::new(1.0, 1.0, 1.0, 0.65),
+                                0.0,
+                                0.0,
+                                0.0,
+                                14.0,
+                            );
                         }
                         pill(s, knob, &fg);
                     }
@@ -168,7 +199,14 @@ mod imp {
                     } else if x > 0.0 {
                         let r = graphene::Rect::new(0.0, cy - th / 2.0, x, th);
                         let bright = if hero { tint_bright(&vibe) } else { played };
-                        s.append_outset_shadow(&gsk::RoundedRect::from_rect(r, th / 2.0), &bright, 0.0, 0.0, 0.0, 16.0);
+                        s.append_outset_shadow(
+                            &gsk::RoundedRect::from_rect(r, th / 2.0),
+                            &bright,
+                            0.0,
+                            0.0,
+                            0.0,
+                            16.0,
+                        );
                         s.push_rounded_clip(&gsk::RoundedRect::from_rect(r, th / 2.0));
                         s.append_linear_gradient(
                             &r,
@@ -182,13 +220,25 @@ mod imp {
                         );
                         s.pop();
                     }
-                    let pulse = if vibe.playing.get() { 1.0 + 0.14 * (vibe.time.get() as f32 * 4.5).sin().abs() + vibe.bass.get() * 0.2 } else { 1.0 };
+                    let pulse = if vibe.playing.get() {
+                        1.0 + 0.14 * (vibe.time.get() as f32 * 4.5).sin().abs()
+                            + vibe.bass.get() * 0.2
+                    } else {
+                        1.0
+                    };
                     let rad = if hero { 9.0 } else { 6.0 } * pulse;
                     let head = graphene::Rect::new(x - rad, cy - rad, rad * 2.0, rad * 2.0);
                     let rr = gsk::RoundedRect::from_rect(head, rad);
                     if album {
                         s.append_outset_shadow(&rr, &tint_bright(&vibe), 0.0, 0.0, 6.0, 22.0);
-                        s.append_outset_shadow(&rr, &gdk::RGBA::new(1.0, 1.0, 1.0, 0.22), 0.0, 0.0, 4.0, 0.0);
+                        s.append_outset_shadow(
+                            &rr,
+                            &gdk::RGBA::new(1.0, 1.0, 1.0, 0.22),
+                            0.0,
+                            0.0,
+                            4.0,
+                            0.0,
+                        );
                     }
                     s.push_rounded_clip(&rr);
                     s.append_color(if album { &gdk::RGBA::WHITE } else { &played }, &head);
@@ -225,7 +275,9 @@ glib::wrapper! {
 
 impl Seek {
     pub fn new(vibe: Rc<Vibe>, variant: Variant) -> Self {
-        let obj: Self = glib::Object::builder().property("accessible-role", gtk::AccessibleRole::Slider).build();
+        let obj: Self = glib::Object::builder()
+            .property("accessible-role", gtk::AccessibleRole::Slider)
+            .build();
         obj.set_hexpand(true);
         obj.set_valign(gtk::Align::Center);
         obj.set_cursor_from_name(Some("pointer"));
@@ -236,20 +288,26 @@ impl Seek {
 
         let drag = gtk::GestureDrag::new();
         drag.connect_drag_begin(|g, x, _| {
-            let Some(w) = g.widget().and_downcast::<Seek>() else { return };
+            let Some(w) = g.widget().and_downcast::<Seek>() else {
+                return;
+            };
             let f = (x / w.width().max(1) as f64).clamp(0.0, 1.0);
             w.imp().drag_start.set(f);
             w.imp().drag.set(Some(f));
             w.queue_draw();
         });
         drag.connect_drag_update(|g, dx, _| {
-            let Some(w) = g.widget().and_downcast::<Seek>() else { return };
+            let Some(w) = g.widget().and_downcast::<Seek>() else {
+                return;
+            };
             let f = (w.imp().drag_start.get() + dx / w.width().max(1) as f64).clamp(0.0, 1.0);
             w.imp().drag.set(Some(f));
             w.queue_draw();
         });
         drag.connect_drag_end(|g, _, _| {
-            let Some(w) = g.widget().and_downcast::<Seek>() else { return };
+            let Some(w) = g.widget().and_downcast::<Seek>() else {
+                return;
+            };
             if let Some(f) = w.imp().drag.take() {
                 w.imp().frac.set(f);
                 if let Some(cb) = w.imp().on_seek.borrow().as_ref() {
@@ -260,11 +318,18 @@ impl Seek {
         obj.add_controller(drag);
 
         let weak = obj.downgrade();
-        obj.imp().vibe.borrow().as_ref().expect("vibe").on_wake(move || {
-            let Some(w) = weak.upgrade() else { return false };
-            w.ensure_tick();
-            true
-        });
+        obj.imp()
+            .vibe
+            .borrow()
+            .as_ref()
+            .expect("vibe")
+            .on_wake(move || {
+                let Some(w) = weak.upgrade() else {
+                    return false;
+                };
+                w.ensure_tick();
+                true
+            });
         obj.connect_map(|w| w.ensure_tick());
         obj
     }
@@ -297,7 +362,10 @@ impl Seek {
     /// after a pause); the plain line only redraws when the position moves.
     fn ensure_tick(&self) {
         let imp = self.imp();
-        if imp.tick.borrow().is_some() || !self.is_mapped() || imp.style.get() == ProgressStyle::Line {
+        if imp.tick.borrow().is_some()
+            || !self.is_mapped()
+            || imp.style.get() == ProgressStyle::Line
+        {
             return;
         }
         imp.last.set(0);
@@ -305,8 +373,17 @@ impl Seek {
             let imp = w.imp();
             let now = clock.frame_time();
             let last = imp.last.replace(now);
-            let dt = if last == 0 { 0.016 } else { ((now - last) as f32 / 1e6).clamp(0.0, 0.1) };
-            let (playing, motion) = imp.vibe.borrow().as_ref().map(|v| (v.playing.get(), v.motion.get())).unwrap_or((false, false));
+            let dt = if last == 0 {
+                0.016
+            } else {
+                ((now - last) as f32 / 1e6).clamp(0.0, 0.1)
+            };
+            let (playing, motion) = imp
+                .vibe
+                .borrow()
+                .as_ref()
+                .map(|v| (v.playing.get(), v.motion.get()))
+                .unwrap_or((false, false));
             if let Some(v) = imp.vibe.borrow().as_ref() {
                 v.tick(now);
             }
@@ -315,11 +392,22 @@ impl Seek {
             let new_amp = amp + (target - amp) * (dt * 5.0).min(1.0);
             imp.amp.set(new_amp);
             if playing && motion {
-                let speed = if imp.variant.get() == Variant::Hero { 3.4 } else { 6.0 };
-                imp.phase.set((imp.phase.get() + dt * speed) % std::f32::consts::TAU);
+                let speed = if imp.variant.get() == Variant::Hero {
+                    3.4
+                } else {
+                    6.0
+                };
+                imp.phase
+                    .set((imp.phase.get() + dt * speed) % std::f32::consts::TAU);
             }
-            let live_decay = imp.style.get() == ProgressStyle::Live && imp.vibe.borrow().as_ref().is_some_and(|v| v.energy.get() > 0.002);
-            let keep = imp.style.get() != ProgressStyle::Line && (playing || (amp - new_amp).abs() > 0.001 || live_decay);
+            let live_decay = imp.style.get() == ProgressStyle::Live
+                && imp
+                    .vibe
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|v| v.energy.get() > 0.002);
+            let keep = imp.style.get() != ProgressStyle::Line
+                && (playing || (amp - new_amp).abs() > 0.001 || live_decay);
             // In step with the other animations, 30 times a second.
             let due = imp.vibe.borrow().as_ref().is_none_or(|v| v.frame_due(now));
             if due || !keep {

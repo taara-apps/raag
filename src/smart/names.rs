@@ -33,9 +33,30 @@ const VERSION_WORDS: &[(&str, &str)] = &[
 
 /// Words that mark a bracketed group as uploader noise rather than title.
 const JUNK_WORDS: &[&str] = &[
-    "official", "video", "audio", "lyric", "lyrics", "lyrical", "visualizer", "visualiser",
-    "hd", "hq", "4k", "kbps", "320kbps", "full song", "m/v", "mv", "explicit", "clean",
-    "out now", "new song", "latest", "teaser", "trailer", "status",
+    "official",
+    "video",
+    "audio",
+    "lyric",
+    "lyrics",
+    "lyrical",
+    "visualizer",
+    "visualiser",
+    "hd",
+    "hq",
+    "4k",
+    "kbps",
+    "320kbps",
+    "full song",
+    "m/v",
+    "mv",
+    "explicit",
+    "clean",
+    "out now",
+    "new song",
+    "latest",
+    "teaser",
+    "trailer",
+    "status",
 ];
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -57,7 +78,10 @@ fn has_word(hay: &str, needle: &str) -> bool {
     while let Some(pos) = hay[start..].find(needle) {
         let a = start + pos;
         let b = a + needle.len();
-        let before_ok = hay[..a].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        let before_ok = hay[..a]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
         let after_ok = hay[b..].chars().next().is_none_or(|c| !c.is_alphanumeric());
         if before_ok && after_ok {
             return true;
@@ -120,8 +144,14 @@ pub fn parse_title(raw: &str) -> ParsedTitle {
     let mut base = String::new();
     let mut rest = text.as_str();
     while let Some(open) = rest.find(['(', '[']) {
-        let close_ch = if rest[open..].starts_with('(') { ')' } else { ']' };
-        let Some(close_rel) = rest[open + 1..].find(close_ch) else { break };
+        let close_ch = if rest[open..].starts_with('(') {
+            ')'
+        } else {
+            ']'
+        };
+        let Some(close_rel) = rest[open + 1..].find(close_ch) else {
+            break;
+        };
         let close = open + 1 + close_rel;
         base.push_str(&rest[..open]);
         let inner = rest[open + 1..close].trim();
@@ -201,16 +231,33 @@ pub fn parse_title(raw: &str) -> ParsedTitle {
     }
 
     let base = base.split_whitespace().collect::<Vec<_>>().join(" ");
-    let base = base.trim_matches(|c: char| c == '-' || c == '|' || c.is_whitespace()).to_string();
-    out.base = if base.is_empty() { raw.trim().to_string() } else { base };
+    let base = base
+        .trim_matches(|c: char| c == '-' || c == '|' || c.is_whitespace())
+        .to_string();
+    out.base = if base.is_empty() {
+        raw.trim().to_string()
+    } else {
+        base
+    };
     out
 }
 
 /// Splits a combined credit like "Karan Aujla, Ikky & NAV" into names.
 pub fn split_artists(s: &str) -> Vec<String> {
     const SEPS: &[&str] = &[
-        ", ", " & ", " x ", " × ", " feat. ", " feat ", " ft. ", " featuring ", " vs. ", " vs ",
-        "; ", " / ", " + ",
+        ", ",
+        " & ",
+        " x ",
+        " × ",
+        " feat. ",
+        " feat ",
+        " ft. ",
+        " featuring ",
+        " vs. ",
+        " vs ",
+        "; ",
+        " / ",
+        " + ",
     ];
     let mut out: Vec<String> = Vec::new();
     let mut rest = s.trim();
@@ -291,7 +338,10 @@ pub struct PathGuess {
 /// Best guess for files with no tags: "01 - Artist - Title.mp3" or the
 /// yt-dlp layout "<root>/Artist/Album/01 Title.m4a".
 pub fn guess_from_path(path: &Path, root: &Path) -> PathGuess {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Unknown");
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Unknown");
     let mut s = stem.to_string();
     if !s.contains(' ') {
         s = s.replace('_', " ");
@@ -304,7 +354,10 @@ pub fn guess_from_path(path: &Path, root: &Path) -> PathGuess {
             s = after.to_string();
         }
     }
-    let mut guess = PathGuess { title: s.clone(), ..Default::default() };
+    let mut guess = PathGuess {
+        title: s.clone(),
+        ..Default::default()
+    };
     if let Some((artist, title)) = s.split_once(" - ") {
         guess.artist = Some(artist.trim().to_string());
         guess.title = title.trim().to_string();
@@ -323,7 +376,9 @@ pub fn guess_from_path(path: &Path, root: &Path) -> PathGuess {
         .unwrap_or_default();
     if rel.len() >= 2 {
         guess.album = Some(rel[rel.len() - 1].clone());
-        guess.artist.get_or_insert_with(|| rel[rel.len() - 2].clone());
+        guess
+            .artist
+            .get_or_insert_with(|| rel[rel.len() - 2].clone());
     } else if rel.len() == 1 {
         guess.artist.get_or_insert_with(|| rel[0].clone());
     }
@@ -392,7 +447,10 @@ mod tests {
 
     #[test]
     fn plain_titles_untouched() {
-        assert_eq!(parse_title("Damru Ala Mera Yaar").base, "Damru Ala Mera Yaar");
+        assert_eq!(
+            parse_title("Damru Ala Mera Yaar").base,
+            "Damru Ala Mera Yaar"
+        );
         assert_eq!(parse_title("Deliver Me").versions, Vec::<String>::new());
         assert_eq!(parse_title("Real One's").base, "Real One's");
     }

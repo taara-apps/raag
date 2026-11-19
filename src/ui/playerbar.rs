@@ -70,23 +70,48 @@ impl PlayerBar {
         trow.append(&title);
         trow.append(&eqw);
         let artist = label("", &["dim-label", "bar-artist"]);
-        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).valign(gtk::Align::Center).build();
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .valign(gtk::Align::Center)
+            .build();
         text.append(&trow);
         text.append(&artist);
         let mini_box = gtk::Box::builder().spacing(14).build();
         mini_box.append(&cover.frame);
         mini_box.append(&text);
-        let mini = gtk::Button::builder().child(&mini_box).css_classes(["flat", "mini"]).tooltip_text("Open Now Playing").build();
+        let mini = gtk::Button::builder()
+            .child(&mini_box)
+            .css_classes(["flat", "mini"])
+            .tooltip_text("Open Now Playing")
+            .build();
         let c = ctx.clone();
         mini.connect_clicked(move |_| c.ui().open_np(None));
 
-        let sep = gtk::Separator::builder().orientation(gtk::Orientation::Vertical).css_classes(["card-sep"]).build();
-        let lyric = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).css_classes(["bar-lyric"]).build();
-        let lyric_btn = gtk::Button::builder().child(&lyric).css_classes(["flat", "lyric-btn"]).hexpand(true).tooltip_text("Show lyrics").build();
+        let sep = gtk::Separator::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["card-sep"])
+            .build();
+        let lyric = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .single_line_mode(true)
+            .css_classes(["bar-lyric"])
+            .build();
+        let lyric_btn = gtk::Button::builder()
+            .child(&lyric)
+            .css_classes(["flat", "lyric-btn"])
+            .hexpand(true)
+            .tooltip_text("Show lyrics")
+            .build();
         let c = ctx.clone();
         lyric_btn.connect_clicked(move |_| c.ui().open_np(Some("lyrics")));
 
-        let card = gtk::Box::builder().spacing(4).css_classes(["song-card"]).hexpand(true).valign(gtk::Align::Center).build();
+        let card = gtk::Box::builder()
+            .spacing(4)
+            .css_classes(["song-card"])
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
         card.append(&mini);
         card.append(&sep);
         card.append(&lyric_btn);
@@ -97,16 +122,36 @@ impl PlayerBar {
         let prev = icon_button("prev", 16, "Previous", &["flat", "circular", "fb"]);
         prev.set_size_request(42, 42);
         let play_img = icon("play", 18);
-        let play = gtk::Button::builder().child(&play_img).css_classes(["circular", "suggested-action", "bar-play"]).valign(gtk::Align::Center).tooltip_text("Play").build();
+        let play = gtk::Button::builder()
+            .child(&play_img)
+            .css_classes(["circular", "suggested-action", "bar-play"])
+            .valign(gtk::Align::Center)
+            .tooltip_text("Play")
+            .build();
         play.set_size_request(56, 56);
         let next = icon_button("next", 16, "Next", &["flat", "circular", "fb"]);
         next.set_size_request(42, 42);
         let repeat_img = icon("repeat", 16);
-        let repeat = gtk::Button::builder().child(&repeat_img).css_classes(["flat", "circular", "fb"]).valign(gtk::Align::Center).tooltip_text("Repeat: off").build();
+        let repeat = gtk::Button::builder()
+            .child(&repeat_img)
+            .css_classes(["flat", "circular", "fb"])
+            .valign(gtk::Align::Center)
+            .tooltip_text("Repeat: off")
+            .build();
         repeat.set_size_request(38, 38);
         let heart_slot = gtk::Box::builder().valign(gtk::Align::Center).build();
-        let controls = gtk::Box::builder().spacing(14).halign(gtk::Align::Center).build();
-        for w in [shuffle.upcast_ref::<gtk::Widget>(), prev.upcast_ref(), play.upcast_ref(), next.upcast_ref(), repeat.upcast_ref(), heart_slot.upcast_ref()] {
+        let controls = gtk::Box::builder()
+            .spacing(14)
+            .halign(gtk::Align::Center)
+            .build();
+        for w in [
+            shuffle.upcast_ref::<gtk::Widget>(),
+            prev.upcast_ref(),
+            play.upcast_ref(),
+            next.upcast_ref(),
+            repeat.upcast_ref(),
+            heart_slot.upcast_ref(),
+        ] {
             controls.append(w);
         }
         let seek = Seek::new(ctx.vibe.clone(), Variant::Bar);
@@ -122,7 +167,12 @@ impl PlayerBar {
         seek_row.append(&len);
         // Not hexpand (the seek bar would pass its expand up): the card
         // takes the spare width.
-        let controls_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).valign(gtk::Align::Center).hexpand(false).build();
+        let controls_col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .valign(gtk::Align::Center)
+            .hexpand(false)
+            .build();
         controls_col.set_size_request(440, -1);
         controls_col.append(&controls);
         controls_col.append(&seek_row);
@@ -130,21 +180,38 @@ impl PlayerBar {
         // Queue, and the Audio Output panel.
         let queue = icon_button("queue", 16, "Show queue", &["flat", "circular", "fb"]);
         let vol_icon = icon("volume", 16);
-        let vol_btn = gtk::Button::builder().child(&vol_icon).css_classes(["flat", "circular", "fb"]).valign(gtk::Align::Center).tooltip_text("Audio output and volume").build();
+        let vol_btn = gtk::Button::builder()
+            .child(&vol_icon)
+            .css_classes(["flat", "circular", "fb"])
+            .valign(gtk::Align::Center)
+            .tooltip_text("Audio output and volume")
+            .build();
         let c = ctx.clone();
         vol_btn.connect_clicked(move |b| {
             super::output::show(&c, b);
         });
-        let right = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
+        let right = gtk::Box::builder()
+            .spacing(6)
+            .valign(gtk::Align::Center)
+            .build();
         right.append(&queue);
         right.append(&vol_btn);
 
-        let row = gtk::Box::builder().spacing(28).css_classes(["pbar-row"]).build();
+        let row = gtk::Box::builder()
+            .spacing(28)
+            .css_classes(["pbar-row"])
+            .build();
         row.append(&card);
         row.append(&controls_col);
         row.append(&right);
-        let thin = gtk::ProgressBar::builder().css_classes(["bar-thin"]).visible(false).build();
-        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["pbar"]).build();
+        let thin = gtk::ProgressBar::builder()
+            .css_classes(["bar-thin"])
+            .visible(false)
+            .build();
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["pbar"])
+            .build();
         root.append(&thin);
         root.append(&row);
 
@@ -195,14 +262,19 @@ impl PlayerBar {
         let c = ctx.clone();
         bar.repeat.connect_clicked(move |_| c.cycle_repeat());
         let c = ctx.clone();
-        bar.seek.connect_seek(move |f| c.player.seek_ms((f * c.player.duration_ms() as f64) as u64));
+        bar.seek
+            .connect_seek(move |f| c.player.seek_ms((f * c.player.duration_ms() as f64) as u64));
         let c = ctx.clone();
         queue.connect_clicked(move |_| c.ui().open_np(Some("queue")));
         // Scroll on the speaker to change the volume without opening it.
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         let c = ctx.clone();
         wheel.connect_scroll(move |w, _, dy| {
-            let step = if w.unit() == gtk::gdk::ScrollUnit::Wheel { 0.05 } else { 0.004 };
+            let step = if w.unit() == gtk::gdk::ScrollUnit::Wheel {
+                0.05
+            } else {
+                0.004
+            };
             c.set_volume((c.player.volume() - dy * step).clamp(0.0, 1.0));
             glib::Propagation::Stop
         });
@@ -223,8 +295,13 @@ impl PlayerBar {
                 self.artist.set_label(&t.artist_line());
                 self.len.set_label(&fmt_time(t.duration_ms));
                 match t.video_id().filter(|_| t.is_online()) {
-                    Some(v) => self.heart_slot.append(&super::widgets::download_button(ctx, v, &t.title, 38)),
-                    None => self.heart_slot.append(&heart(ctx, t.id, 38, &["flat", "circular", "fb"])),
+                    Some(v) => self
+                        .heart_slot
+                        .append(&super::widgets::download_button(ctx, v, &t.title, 38)),
+                    None => {
+                        self.heart_slot
+                            .append(&heart(ctx, t.id, 38, &["flat", "circular", "fb"]))
+                    }
                 }
             }
             None => {
@@ -248,19 +325,29 @@ impl PlayerBar {
             .map(|l| l.lines)
             .unwrap_or_default();
         // The bar's one line follows Lyrics → Script ("Both" shows it as written).
-        let latin = ctx.choice(super::lyrics::SCRIPT.0, &super::lyrics::SCRIPT.1, super::lyrics::SCRIPT.2) == "Latin";
+        let latin = ctx.choice(
+            super::lyrics::SCRIPT.0,
+            &super::lyrics::SCRIPT.1,
+            super::lyrics::SCRIPT.2,
+        ) == "Latin";
         let lines = if latin {
-            lines.into_iter().map(|mut l| {
-                if crate::smart::translit::has_indic(&l.text) {
-                    l.text = crate::smart::translit::line_to_latin(&l.text);
-                }
-                l
-            }).collect()
+            lines
+                .into_iter()
+                .map(|mut l| {
+                    if crate::smart::translit::has_indic(&l.text) {
+                        l.text = crate::smart::translit::line_to_latin(&l.text);
+                    }
+                    l
+                })
+                .collect()
         } else {
             lines
         };
         self.lines.replace(lines);
-        *self.hint.borrow_mut() = t.filter(|t| !t.is_single && !t.album.is_empty()).map(|t| format!("from {}", t.album)).unwrap_or_default();
+        *self.hint.borrow_mut() = t
+            .filter(|t| !t.is_single && !t.album.is_empty())
+            .map(|t| format!("from {}", t.album))
+            .unwrap_or_default();
         self.shown.set(Shown::Nothing);
         self.render_lyric(ctx.player.position_ms());
     }
@@ -296,7 +383,12 @@ impl PlayerBar {
             return;
         }
         let a = super::seek::accent(&self.vibe);
-        let hex = format!("#{:02x}{:02x}{:02x}", (a.red() * 255.0) as u8, (a.green() * 255.0) as u8, (a.blue() * 255.0) as u8);
+        let hex = format!(
+            "#{:02x}{:02x}{:02x}",
+            (a.red() * 255.0) as u8,
+            (a.green() * 255.0) as u8,
+            (a.blue() * 255.0) as u8
+        );
         let markup = words
             .iter()
             .enumerate()
@@ -321,7 +413,11 @@ impl PlayerBar {
     }
 
     pub fn set_position(&self, pos: u64, dur: u64) {
-        let f = if dur > 0 { pos as f64 / dur as f64 } else { 0.0 };
+        let f = if dur > 0 {
+            pos as f64 / dur as f64
+        } else {
+            0.0
+        };
         self.seek.set_fraction(f);
         if self.thin.is_visible() {
             self.thin.set_fraction(f);
@@ -339,11 +435,24 @@ impl PlayerBar {
     }
 
     pub fn set_modes(&self, ctx: &Ctx) {
-        let on = |b: &gtk::Button, v: bool| if v { b.add_css_class("on") } else { b.remove_css_class("on") };
+        let on = |b: &gtk::Button, v: bool| {
+            if v {
+                b.add_css_class("on")
+            } else {
+                b.remove_css_class("on")
+            }
+        };
         on(&self.shuffle, ctx.player.shuffle());
         let r = ctx.player.repeat();
         on(&self.repeat, r != Repeat::Off);
-        set_icon(&self.repeat_img, if r == Repeat::One { "repeat-one" } else { "repeat" });
+        set_icon(
+            &self.repeat_img,
+            if r == Repeat::One {
+                "repeat-one"
+            } else {
+                "repeat"
+            },
+        );
         self.repeat.set_tooltip_text(Some(match r {
             Repeat::Off => "Repeat: off",
             Repeat::All => "Repeat: queue",
@@ -364,7 +473,8 @@ impl PlayerBar {
             w.set_visible(!narrow);
         }
         self.thin.set_visible(narrow);
-        self.controls_col.set_size_request(if narrow { -1 } else { 440 }, -1);
+        self.controls_col
+            .set_size_request(if narrow { -1 } else { 440 }, -1);
     }
 }
 
@@ -372,7 +482,10 @@ impl PlayerBar {
 /// is done). Lines are timed, words aren't: they get time by length, at
 /// about 14 characters a second, never running into the next line.
 fn word_at(words: &[&str], start: u64, next: u64, pos: u64) -> usize {
-    let weights: Vec<f64> = words.iter().map(|w| w.chars().count() as f64 + 1.0).collect();
+    let weights: Vec<f64> = words
+        .iter()
+        .map(|w| w.chars().count() as f64 + 1.0)
+        .collect();
     let total: f64 = weights.iter().sum();
     let gap = next.saturating_sub(start).max(1) as f64;
     let speech = (gap * 0.9).min(total * 70.0 + 500.0).max(300.0);

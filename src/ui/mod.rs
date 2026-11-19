@@ -2,13 +2,14 @@ pub mod backdrop;
 pub mod common;
 pub mod eq;
 pub mod gestures;
-pub mod home;
+
 pub mod icons;
 pub mod lyrics;
 pub mod nowplaying;
 pub mod output;
 pub mod pages;
 pub mod playerbar;
+pub mod progress;
 pub mod seek;
 pub mod sidebar;
 pub mod vibe;

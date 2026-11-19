@@ -63,13 +63,12 @@ impl Prefs {
         let _ = self.s.set_strv(key, values);
     }
 
-    /// Sidebar pins as (kind, key, title).
-    pub fn pins(&self) -> Vec<(String, String, String)> {
-        self.s.value("sidebar-pins").get().unwrap_or_default()
+    pub fn int(&self, key: &str) -> i32 {
+        self.s.int(key)
     }
 
-    pub fn set_pins(&self, pins: &[(String, String, String)]) {
-        let _ = self.s.set_value("sidebar-pins", &pins.to_variant());
+    pub fn set_int(&self, key: &str, value: i32) {
+        let _ = self.s.set_int(key, value);
     }
 
     /// Write anything still pending before the app quits.
@@ -99,25 +98,10 @@ impl Prefs {
                         .collect::<Vec<_>>()
                         .to_variant(),
                 ),
-                "sidebar.pins" => {
-                    let json: serde_json::Value = serde_json::from_str(&v).unwrap_or_default();
-                    let pins: Vec<(String, String, String)> = json
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|p| {
-                            Some((
-                                p.get("kind")?.as_str()?.into(),
-                                p.get("key")?.as_str()?.into(),
-                                p.get("title")?.as_str()?.into(),
-                            ))
-                        })
-                        .collect();
-                    self.adopt("sidebar-pins", pins.to_variant())
-                }
                 "repeat" | "search.scope" | "youtube.browser" | "audio.device" | "lyrics.look"
-                | "lyrics.motion" | "lyrics.size" | "lyrics.align" | "sidebar.width"
-                | "organize.layout" => self.adopt(&key(&k), v.to_variant()),
+                | "lyrics.motion" | "lyrics.size" | "lyrics.align" | "organize.layout" => {
+                    self.adopt(&key(&k), v.to_variant())
+                }
                 _ => false,
             };
             if moved {
@@ -142,11 +126,7 @@ impl Prefs {
 /// The schema key for one of the app's setting names ("audio.mono" is
 /// "audio-mono").
 pub fn key(name: &str) -> String {
-    match name {
-        // "sidebar-pins" holds the pins themselves.
-        "sidebar.pins" => "sidebar-pins-shown".into(),
-        _ => name.replace('.', "-"),
-    }
+    name.replace('.', "-")
 }
 
 /// The schema from this build if there is one (it may be newer than an
@@ -180,7 +160,6 @@ mod tests {
     #[test]
     fn names_map_to_schema_keys() {
         assert_eq!(key("audio.mono"), "audio-mono");
-        assert_eq!(key("sidebar.pins"), "sidebar-pins-shown");
         assert_eq!(key("home.quick"), "home-quick");
         assert_eq!(key("lyrics-online"), "lyrics-online");
     }
@@ -207,11 +186,6 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         names.extend(
-            crate::app::HOME_SECTIONS
-                .iter()
-                .map(|(k, _)| format!("home.{k}")),
-        );
-        names.extend(
             crate::ui::sidebar::PARTS
                 .iter()
                 .map(|(k, _)| format!("sidebar.{k}")),
@@ -223,7 +197,6 @@ mod tests {
             "lyrics.motion",
             "lyrics.size",
             "lyrics.align",
-            "sidebar.width",
             "organize.layout",
             "volume",
             "audio.balance",
@@ -250,15 +223,10 @@ mod tests {
         let db = Db::open(&path).unwrap();
         for (k, v) in [
             ("pref.audio.mono", "1"),
-            ("pref.sidebar.pins", "0"),
             ("pref.progress", "squiggle"),
             ("lyrics.size", "Large"),
             ("volume", "0.486"),
             ("roots", "/music/a\n/music/b"),
-            (
-                "sidebar.pins",
-                r#"[{"kind":"artist","key":"Jxggi","title":"Jxggi"}]"#,
-            ),
             ("repeat", "sideways"),
             ("session.queue", "1,2,3"),
         ] {
@@ -271,19 +239,10 @@ mod tests {
         };
         p.migrate_from(&db);
         assert!(p.bool("audio-mono"));
-        assert!(!p.bool("sidebar-pins-shown"));
         assert_eq!(p.string("progress-style"), "squiggle");
         assert_eq!(p.string("lyrics-size"), "Large");
         assert!((p.double("volume") - 0.486).abs() < 1e-9);
         assert_eq!(p.strv("library-folders"), ["/music/a", "/music/b"]);
-        assert_eq!(
-            p.pins(),
-            [(
-                "artist".to_string(),
-                "Jxggi".to_string(),
-                "Jxggi".to_string()
-            )]
-        );
         // Nothing connects until it's turned off.
         assert!(p.bool("offline"));
         // Not a valid choice: dropped, the default stays.

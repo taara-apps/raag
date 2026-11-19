@@ -10,7 +10,7 @@ impl Ctx {
             self.rescan_queued.set(true);
             return;
         }
-        self.ui().set_scanning(Some(0.0));
+        self.ui().set_scanning(self, Some(0.0));
         let rx = scanner::spawn(
             self.paths.db.clone(),
             self.roots.borrow().clone(),
@@ -24,7 +24,7 @@ impl Ctx {
                 match ev {
                     ScanEvent::Progress { done, total } => {
                         ctx.ui()
-                            .set_scanning(Some(done as f64 / total.max(1) as f64));
+                            .set_scanning(&ctx, Some(done as f64 / total.max(1) as f64));
                     }
                     ScanEvent::Batch => {
                         // First run: show songs as they arrive. Otherwise wait
@@ -65,7 +65,7 @@ impl Ctx {
                 }
             }
             ctx.scanning.set(false);
-            ctx.ui().set_scanning(None);
+            ctx.ui().set_scanning(&ctx, None);
             if manual_toast && ctx.rescan_requested.take() {
                 let n = ctx.lib.borrow().visible().count();
                 ctx.ui()
@@ -192,22 +192,8 @@ impl Ctx {
             return;
         }
         let found = import::find(&dir);
-        let dismissed = self
-            .db
-            .setting("downloads.dismissed")
-            .and_then(|s| s.parse::<usize>().ok());
-        let show = !found.files.is_empty() && dismissed != Some(found.files.len());
-        *self.downloads.borrow_mut() = show.then_some(found);
-    }
-
-    pub fn dismiss_downloads(self: &Rc<Self>) {
-        if let Some(f) = self.downloads.borrow_mut().take() {
-            self.db
-                .set_setting("downloads.dismissed", &f.files.len().to_string());
-        }
-        self.ui().home.refresh(self);
-        self.ui()
-            .toast("Hidden until new files show up in ~/Downloads");
+        // Offered in Preferences → Tidy Up while there's something there.
+        *self.downloads.borrow_mut() = (!found.files.is_empty()).then_some(found);
     }
 
     pub fn import_downloads(self: &Rc<Self>) {
@@ -215,7 +201,10 @@ impl Ctx {
             return;
         };
         self.importing.set(true);
-        self.ui().home.refresh(self);
+        self.ui().set_busy(Some(format!(
+            "Adding {} to your library…",
+            crate::ui::widgets::plural(files.len(), "song")
+        )));
         let root = self.music_root();
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
@@ -229,7 +218,7 @@ impl Ctx {
             ctx.importing.set(false);
             ctx.downloads.replace(None);
             ctx.check_downloads();
-            ctx.ui().home.refresh(&ctx);
+            ctx.ui().set_busy(None);
             ctx.scan();
             let mut msg = format!(
                 "{moved} song{} added to your library",

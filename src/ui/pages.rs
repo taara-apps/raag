@@ -8,7 +8,6 @@ use adw::prelude::*;
 
 use super::common::{CoverThumb, label};
 use super::icons::icon;
-use super::sidebar;
 use super::widgets::*;
 use crate::app::Ctx;
 
@@ -19,8 +18,7 @@ fn page(max: i32, top: i32, spacing: i32) -> (gtk::ScrolledWindow, gtk::Box) {
         .spacing(spacing)
         .margin_top(top)
         .margin_bottom(56)
-        .margin_start(28)
-        .margin_end(28)
+        .css_classes(["page-column"])
         .build();
     let clamp = adw::Clamp::builder()
         .maximum_size(max)
@@ -103,12 +101,14 @@ pub struct GridPage {
     kind: GridKind,
     albums: CardGrid<crate::library::Album>,
     artists: CardGrid<(String, Vec<i64>)>,
+    mixes: CardGrid<crate::smart::Mix>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum GridKind {
     Albums,
     Artists,
+    Mixes,
 }
 
 impl GridPage {
@@ -133,10 +133,19 @@ impl GridPage {
                     as Box<dyn Fn(&_)>,
             )
         });
-        let view: gtk::Widget = if kind == GridKind::Albums {
-            albums.view.clone().upcast()
-        } else {
-            artists.view.clone().upcast()
+        let c = ctx.clone();
+        let mixes = CardGrid::new(move || {
+            let (card, c) = (MixCard::new(&c, 160), c.clone());
+            let w = card.root.clone().upcast();
+            (
+                w,
+                Box::new(move |m: &crate::smart::Mix| card.fill(&c, m)) as Box<dyn Fn(&_)>,
+            )
+        });
+        let view: gtk::Widget = match kind {
+            GridKind::Albums => albums.view.clone().upcast(),
+            GridKind::Artists => artists.view.clone().upcast(),
+            GridKind::Mixes => mixes.view.clone().upcast(),
         };
         // ClampScrollable keeps the grid virtual (it stays the scrolling child).
         let clamp = adw::ClampScrollable::builder()
@@ -154,6 +163,7 @@ impl GridPage {
             kind,
             albums,
             artists,
+            mixes,
         })
     }
 
@@ -178,6 +188,15 @@ impl GridPage {
                     .collect();
                 self.artists.set_items(artists, |a, b| a == b);
             }
+            GridKind::Mixes => {
+                let mixes = ctx.mixes.borrow().clone();
+                self.mixes.set_items(mixes, |a, b| {
+                    a.len() == b.len()
+                        && a.iter()
+                            .zip(b)
+                            .all(|(x, y)| x.id == y.id && x.tracks == y.tracks)
+                });
+            }
         }
     }
 
@@ -185,6 +204,7 @@ impl GridPage {
     pub fn unload(&self) {
         self.albums.clear();
         self.artists.clear();
+        self.mixes.clear();
     }
 }
 
@@ -206,27 +226,21 @@ impl ListPage {
             .margin_top(24)
             .margin_bottom(14)
             .build();
-        let list = SongListView::new(ctx, RowMode::Both, "All Songs");
-        list.view.set_margin_bottom(48);
+        // Play All and Shuffle scroll away with the songs, so on short
+        // windows the list gets all the room.
+        let list = SongListView::with_header(ctx, RowMode::Both, "All Songs", content.upcast_ref());
+        let clamp = adw::ClampScrollable::builder()
+            .maximum_size(960)
+            .tightening_threshold(960)
+            .child(&list.view)
+            .build();
         let list_scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
-            .child(&list.view)
-            .build();
-        let col = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .margin_start(28)
-            .margin_end(28)
-            .build();
-        col.append(&content);
-        col.append(&list_scroller);
-        let root = adw::Clamp::builder()
-            .maximum_size(960)
-            .tightening_threshold(960)
-            .child(&col)
+            .child(&clamp)
             .build();
         Rc::new(ListPage {
-            root: root.upcast(),
+            root: list_scroller.clone().upcast(),
             content,
             favs: false,
             list_scroller: Some(list_scroller),
@@ -408,48 +422,51 @@ fn detail_header(
     }
     info.append(&buttons);
     b.append(&info);
-    b.upcast()
-}
-
-/// "Pin to Sidebar", at the end of a detail header's buttons.
-fn add_pin_button(ctx: &Rc<Ctx>, header: &gtk::Widget, kind: &str, key: &str, title: &str) {
-    let Some(buttons) = header
-        .last_child()
-        .and_then(|info| info.last_child())
-        .and_downcast::<adw::WrapBox>()
-    else {
-        return;
-    };
-    let pinned = sidebar::is_pinned(ctx, kind, key);
-    let b = gtk::ToggleButton::builder()
-        .child(&icon("pin", 16))
-        .active(pinned)
-        .css_classes(["circular"])
-        .build();
-    b.set_size_request(44, 44);
-    let tip = |on: bool| {
-        if on {
-            "Unpin from Sidebar"
+    // DetailHeader: below 550sp the art goes above the text, all centred.
+    let (art, info, title, buttons) = (art.clone(), info.clone(), t.clone(), buttons.clone());
+    on_width(&b, move |b, wide| {
+        let Some(b) = b.downcast_ref::<gtk::Box>() else {
+            return;
+        };
+        b.set_orientation(if wide {
+            gtk::Orientation::Horizontal
         } else {
-            "Pin to Sidebar"
+            gtk::Orientation::Vertical
+        });
+        b.set_spacing(if wide { 28 } else { 18 });
+        let (align, x) = if wide {
+            (gtk::Align::Fill, 0.0)
+        } else {
+            (gtk::Align::Center, 0.5)
+        };
+        art.set_halign(if wide {
+            gtk::Align::Start
+        } else {
+            gtk::Align::Center
+        });
+        info.set_halign(align);
+        let mut c = info.first_child();
+        while let Some(w) = c {
+            c = w.next_sibling();
+            if let Some(l) = w.downcast_ref::<gtk::Label>() {
+                l.set_xalign(x);
+                l.set_justify(if wide {
+                    gtk::Justification::Left
+                } else {
+                    gtk::Justification::Center
+                });
+            } else if w.is::<gtk::Button>() {
+                w.set_halign(if wide {
+                    gtk::Align::Start
+                } else {
+                    gtk::Align::Center
+                });
+            }
         }
-    };
-    b.set_tooltip_text(Some(tip(pinned)));
-    let (c, pin) = (
-        ctx.clone(),
-        sidebar::Pin {
-            kind: kind.into(),
-            key: key.into(),
-            title: title.into(),
-        },
-    );
-    b.connect_toggled(move |b| {
-        if sidebar::is_pinned(&c, &pin.kind, &pin.key) != b.is_active() {
-            let now = sidebar::toggle_pin(&c, pin.clone());
-            b.set_tooltip_text(Some(tip(now)));
-        }
+        title.set_xalign(x);
+        buttons.set_align(x);
     });
-    buttons.append(&b);
+    b.upcast()
 }
 
 pub fn album_page(ctx: &Rc<Ctx>, key: &str) -> Option<(gtk::Widget, String, String)> {
@@ -487,7 +504,6 @@ pub fn album_page(ctx: &Rc<Ctx>, key: &str) -> Option<(gtk::Widget, String, Stri
         &a.title,
         true,
     );
-    add_pin_button(ctx, &header, "album", key, &a.title);
     content.append(&header);
     content.append(&track_list(ctx, ids, RowMode::Album, &a.title));
     Some((sw.upcast(), a.title, a.artist))
@@ -548,7 +564,6 @@ pub fn artist_page(ctx: &Rc<Ctx>, name: &str) -> Option<(gtk::Widget, String, St
         radio.connect_clicked(move |_| c.start_radio(seed));
         buttons.append(&radio);
     }
-    add_pin_button(ctx, &header, "artist", name, &artist.name);
     content.append(&header);
     content.append(&label("Releases", &["section-title-17"]));
     let g = grid(2);

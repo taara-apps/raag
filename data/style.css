@@ -520,3 +520,10 @@ window.album-colours .np-play {
   color: #17171b;
   box-shadow: 0 12px 28px -10px var(--accent-bg-color);
 }
+
+/* Page side margins (Layout: 36 on wide windows, 24 on small ones; Raag's
+   columns use 28 when there's room). */
+.page-column { margin-left: 28px; margin-right: 28px; }
+window.small-window .page-column { margin-left: 24px; margin-right: 24px; }
+window.small-window gridview.card-gridview { padding-left: 12px; padding-right: 12px; }
+window.small-window listview.song-page { padding-left: 24px; padding-right: 24px; }

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use notify::{EventKind, RecursiveMode, Watcher};
+use notify::{Config, EventKind, RecursiveMode, Watcher};
 
 use super::scanner::{is_audio, is_partial};
 
@@ -10,7 +10,7 @@ pub fn watch(
     roots: &[PathBuf],
 ) -> notify::Result<(notify::RecommendedWatcher, async_channel::Receiver<()>)> {
     let (tx, rx) = async_channel::unbounded();
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+    let handler = move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
         if matches!(ev.kind, EventKind::Access(_)) {
             return;
@@ -23,7 +23,12 @@ pub fn watch(
         if relevant {
             let _ = tx.send_blocking(());
         }
-    })?;
+    };
+    // Links aren't followed: one looping back into the music folder (or
+    // into /proc) would add watches without end. The scan follows them,
+    // carefully; new files behind a link turn up on the next scan.
+    let mut watcher =
+        notify::RecommendedWatcher::new(handler, Config::default().with_follow_symlinks(false))?;
     for root in roots {
         if root.exists() {
             watcher.watch(root, RecursiveMode::Recursive)?;

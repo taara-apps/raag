@@ -37,7 +37,7 @@ impl Ctx {
 
     pub(crate) fn end_tool(self: &Rc<Self>) {
         self.tool_running.set(false);
-        self.ui().sidebar.set_task(None);
+        self.ui().set_task(None);
     }
 
     pub fn organize(self: &Rc<Self>, plan: organize::Plan, fix_tags: bool) {
@@ -47,7 +47,6 @@ impl Ctx {
         // Our own moves would trigger rescans halfway through.
         self.watcher.replace(None);
         self.ui()
-            .sidebar
             .set_task(Some(("Organizing your library…".into(), 0.0)));
         let (tx, rx) = async_channel::unbounded();
         let db = self.paths.db.clone();
@@ -59,7 +58,6 @@ impl Ctx {
                     organize::Event::Progress { done, total } => {
                         let text = format!("Organizing {done} of {total}");
                         ctx.ui()
-                            .sidebar
                             .set_task(Some((text, done as f64 / total.max(1) as f64)));
                     }
                     organize::Event::Done {
@@ -209,9 +207,7 @@ impl Ctx {
             }
         });
         let ctx = self.clone();
-        ctx.ui()
-            .sidebar
-            .set_task(Some(("Finding lyrics…".into(), 0.0)));
+        ctx.ui().set_task(Some(("Finding lyrics…".into(), 0.0)));
         glib::spawn_future_local(async move {
             // Path → what was found (None: nothing).
             let mut results: std::collections::HashMap<String, Option<Found>> = Default::default();
@@ -235,7 +231,6 @@ impl Ctx {
                     Ev::Progress(done, total) => {
                         let text = format!("Finding lyrics · {done} of {total}");
                         ctx.ui()
-                            .sidebar
                             .set_task(Some((text, done as f64 / total.max(1) as f64)));
                     }
                     Ev::Stopped(e) => stopped = Some(e),
@@ -251,7 +246,7 @@ impl Ctx {
                 ask.sort();
                 let n = ask.len();
                 for (i, path) in ask.into_iter().enumerate() {
-                    ctx.ui().sidebar.set_task(Some((
+                    ctx.ui().set_task(Some((
                         format!("Asking YouTube Music · {} of {n}", i + 1),
                         i as f64 / n.max(1) as f64,
                     )));

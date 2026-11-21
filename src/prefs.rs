@@ -38,7 +38,7 @@ impl Prefs {
 
     pub fn set_string(&self, key: &str, value: &str) {
         if let Err(e) = self.s.set_string(key, value) {
-            eprintln!("raag: can't set {key} to {value:?}: {e}");
+            crate::log::warn(&format!("can't set {key} to {value:?}: {e}"));
         }
     }
 
@@ -247,11 +247,14 @@ mod tests {
         assert!(p.bool("offline"));
         // Not a valid choice: dropped, the default stays.
         assert_eq!(p.string("repeat"), "off");
-        // The queue stays in the library; everything else moved.
-        assert_eq!(
-            db.settings(),
-            [("session.queue".to_string(), "1,2,3".to_string())]
-        );
+        // The queue stays in the library; everything else moved. (The
+        // library's own markers, like lyrics.recheck, aren't settings.)
+        let left: Vec<_> = db
+            .settings()
+            .into_iter()
+            .filter(|(k, _)| k != "lyrics.recheck")
+            .collect();
+        assert_eq!(left, [("session.queue".to_string(), "1,2,3".to_string())]);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }

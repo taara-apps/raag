@@ -15,6 +15,25 @@ metainfo_file = configure_file(
 )
 install_data(base_id + '.gschema.xml', install_dir: datadir / 'glib-2.0' / 'schemas')
 
+# GNOME Shell search (src/shell_search.rs): where the provider is, and how
+# the Shell starts Raag to answer when it isn't running.
+search_conf = configuration_data({
+  'APP_ID': app_id,
+  'BINDIR': get_option('prefix') / get_option('bindir'),
+})
+configure_file(
+  input: base_id + '.search-provider.ini.in',
+  output: app_id + '.search-provider.ini',
+  configuration: search_conf,
+  install_dir: datadir / 'gnome-shell' / 'search-providers',
+)
+configure_file(
+  input: base_id + '.service.in',
+  output: app_id + '.service',
+  configuration: search_conf,
+  install_dir: datadir / 'dbus-1' / 'services',
+)
+
 icons = 'icons' / 'hicolor'
 install_data(
   icons / 'scalable' / 'apps' / (base_id + '.svg'),

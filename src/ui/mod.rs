@@ -1,17 +1,25 @@
 pub mod backdrop;
 pub mod common;
+pub mod drop;
 pub mod eq;
 pub mod gestures;
+pub mod home;
 
 pub mod icons;
 pub mod lyrics;
+pub mod menus;
 pub mod nowplaying;
 pub mod output;
 pub mod pages;
+pub mod picker;
 pub mod playerbar;
 pub mod progress;
+pub mod reorder;
 pub mod seek;
+pub mod selection;
 pub mod sidebar;
+pub mod tageditor;
+pub mod tracktable;
 pub mod vibe;
 pub mod widgets;
 pub mod window;

@@ -285,3 +285,141 @@ pub fn icon(name: &str, size: i32) -> gtk::Image {
 pub fn set_icon(img: &gtk::Image, name: &str) {
     img.set_paintable(Some(&shared(name)));
 }
+
+/// Play turning into Pause: the triangle's two halves become the two bars
+/// (`progress` 0 is Play, 1 is Pause). At rest it draws the icons
+/// themselves; in between, the two shapes on their way.
+mod morph_imp {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[derive(Default)]
+    pub struct PlayPause {
+        pub progress: Cell<f32>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for PlayPause {
+        const NAME: &'static str = "RaagPlayPause";
+        type Type = super::PlayPause;
+        type Interfaces = (gdk::Paintable, gtk::SymbolicPaintable);
+    }
+
+    impl ObjectImpl for PlayPause {}
+
+    /// Corners of the four-sided shapes, in the icons' 16-unit box:
+    /// top left, top right, bottom right, bottom left.
+    type Quad = [(f32, f32); 4];
+    const PLAY: [Quad; 2] = [
+        [(4.5, 2.9), (9.2, 5.42), (9.2, 10.58), (4.5, 13.1)],
+        [(9.2, 5.42), (14.0, 8.0), (14.0, 8.0), (9.2, 10.58)],
+    ];
+    const PAUSE: [Quad; 2] = [
+        [(3.5, 2.5), (6.5, 2.5), (6.5, 13.5), (3.5, 13.5)],
+        [(9.5, 2.5), (12.5, 2.5), (12.5, 13.5), (9.5, 13.5)],
+    ];
+
+    impl PlayPause {
+        fn draw(&self, snapshot: &gdk::Snapshot, w: f64, h: f64, color: &gdk::RGBA) {
+            let p = self.progress.get().clamp(0.0, 1.0);
+            if p <= 0.0 || p >= 1.0 {
+                let icon = super::shared(if p >= 1.0 { "pause" } else { "play" });
+                icon.snapshot_symbolic(snapshot, w, h, &[*color]);
+                return;
+            }
+            let Some(s) = snapshot.downcast_ref::<gtk::Snapshot>() else {
+                return;
+            };
+            let b = gsk::PathBuilder::new();
+            for (from, to) in PLAY.iter().zip(PAUSE.iter()) {
+                for (i, ((x0, y0), (x1, y1))) in from.iter().zip(to.iter()).enumerate() {
+                    let (x, y) = (x0 + (x1 - x0) * p, y0 + (y1 - y0) * p);
+                    if i == 0 {
+                        b.move_to(x, y);
+                    } else {
+                        b.line_to(x, y);
+                    }
+                }
+                b.close();
+            }
+            let path = b.to_path();
+            s.save();
+            s.scale(w as f32 / 16.0, h as f32 / 16.0);
+            s.append_fill(&path, gsk::FillRule::Winding, color);
+            // A thin round-joined edge stands in for the icons' rounded corners.
+            let edge = gsk::Stroke::new(0.8);
+            edge.set_line_join(gsk::LineJoin::Round);
+            s.append_stroke(&path, &edge, color);
+            s.restore();
+        }
+    }
+
+    impl PaintableImpl for PlayPause {
+        fn intrinsic_width(&self) -> i32 {
+            16
+        }
+        fn intrinsic_height(&self) -> i32 {
+            16
+        }
+        fn snapshot(&self, snapshot: &gdk::Snapshot, w: f64, h: f64) {
+            self.draw(snapshot, w, h, &gdk::RGBA::WHITE);
+        }
+    }
+
+    impl SymbolicPaintableImpl for PlayPause {
+        fn snapshot_symbolic(
+            &self,
+            snapshot: &gdk::Snapshot,
+            w: f64,
+            h: f64,
+            colors: &[gdk::RGBA],
+        ) {
+            let c = colors.first().copied().unwrap_or(gdk::RGBA::WHITE);
+            self.draw(snapshot, w, h, &c);
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct PlayPause(ObjectSubclass<morph_imp::PlayPause>) @implements gdk::Paintable, gtk::SymbolicPaintable;
+}
+
+/// A Play button's icon that morphs into Pause and back (about 200 ms,
+/// with an AdwTimedAnimation, so reduced motion makes it a plain swap).
+pub struct PlayMorph {
+    pub image: gtk::Image,
+    paint: PlayPause,
+    anim: adw::TimedAnimation,
+}
+
+impl PlayMorph {
+    #[allow(clippy::new_without_default)]
+    pub fn new(size: i32) -> Self {
+        let paint: PlayPause = glib::Object::new();
+        let image = gtk::Image::from_paintable(Some(&paint));
+        image.set_pixel_size(size);
+        let p = paint.clone();
+        let target = adw::CallbackAnimationTarget::new(move |v| {
+            p.imp().progress.set(v as f32);
+            p.invalidate_contents();
+        });
+        let anim = adw::TimedAnimation::new(&image, 0.0, 1.0, 200, target);
+        anim.set_easing(adw::Easing::EaseInOutCubic);
+        PlayMorph { image, paint, anim }
+    }
+
+    /// Show Pause (playing) or Play, morphing from what's shown now.
+    pub fn set_playing(&self, playing: bool) {
+        use adw::prelude::*;
+        let to = if playing { 1.0 } else { 0.0 };
+        let now = self.paint.imp().progress.get() as f64;
+        if (now - to).abs() < f64::EPSILON && self.anim.state() != adw::AnimationState::Playing {
+            return;
+        }
+        self.anim.pause();
+        self.anim.set_value_from(now);
+        self.anim.set_value_to(to);
+        self.anim.play();
+    }
+}

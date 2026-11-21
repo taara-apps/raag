@@ -10,6 +10,16 @@
       <summary>Music folders</summary>
       <description>Folders Raag reads music from. Empty means your Music folder.</description>
     </key>
+    <key name="songs-sort" type="s">
+      <default>""</default>
+      <summary>How Songs is sorted</summary>
+      <description>The column and direction of the Songs table ("title:asc"), or none for newest first.</description>
+    </key>
+    <key name="learn-sound" type="b">
+      <default>true</default>
+      <summary>Learn how songs sound</summary>
+      <description>Listen to each song once, in the background, to find tempo and energy for picking songs that sound alike.</description>
+    </key>
     <key name="watch" type="b">
       <default>true</default>
       <summary>Watch for new files</summary>
@@ -142,6 +152,16 @@
       <default>"Medium"</default>
       <summary>Lyrics size</summary>
     </key>
+    <key name="replaygain" type="s">
+      <choices>
+        <choice value="By Album"/>
+        <choice value="By Track"/>
+        <choice value="Off"/>
+      </choices>
+      <default>"By Album"</default>
+      <summary>ReplayGain</summary>
+      <description>Even out loudness using the songs' ReplayGain tags: by album, by track, or not at all.</description>
+    </key>
     <key name="lyrics-script" type="s">
       <choices>
         <choice value="Original"/>
@@ -193,15 +213,16 @@
     <!-- Window -->
     <key name="section" type="s">
       <choices>
+        <choice value="home"/>
         <choice value="all"/>
         <choice value="mixes"/>
         <choice value="albums"/>
         <choice value="artists"/>
         <choice value="favs"/>
       </choices>
-      <default>"all"</default>
+      <default>"home"</default>
       <summary>Last section</summary>
-      <description>The section Raag opens on: all songs, mixes, albums, artists or favourites.</description>
+      <description>The last section shown: home, all songs, mixes, albums, artists or favourites. Raag always opens on Home.</description>
     </key>
     <key name="window-width" type="i">
       <default>900</default>
@@ -217,12 +238,14 @@
     </key>
 
     <!-- Sidebar -->
+    <key name="sidebar-home" type="b"><default>true</default><summary>Show Home in the sidebar</summary></key>
     <key name="sidebar-hidden" type="b">
       <default>false</default>
       <summary>Sidebar hidden</summary>
     </key>
     <key name="sidebar-albums" type="b"><default>true</default><summary>Show Albums in the sidebar</summary></key>
     <key name="sidebar-artists" type="b"><default>true</default><summary>Show Artists in the sidebar</summary></key>
+    <key name="sidebar-mixes" type="b"><default>true</default><summary>Show Mixes in the sidebar</summary></key>
     <key name="sidebar-songs" type="b"><default>true</default><summary>Show Songs in the sidebar</summary></key>
     <key name="sidebar-favs" type="b"><default>true</default><summary>Show Favourites in the sidebar</summary></key>
     <key name="sidebar-own" type="b"><default>true</default><summary>Show your playlists in the sidebar</summary></key>

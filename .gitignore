@@ -4,3 +4,5 @@
 /.flatpak-builder
 /repo
 /_build-devel
+__pycache__/
+*.pyc

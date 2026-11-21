@@ -91,7 +91,7 @@ impl Ctx {
                     trim_stream_cache(&dir);
                 }
                 Err(e) => {
-                    eprintln!("raag: stream lookup failed: {e}");
+                    crate::log::warn(&format!("stream lookup failed: {e}"));
                     ctx.ui()
                         .toast("Couldn’t stream this song from YouTube Music");
                     ctx.player.resolve_failed(id);
@@ -273,7 +273,7 @@ impl Ctx {
                 Ok(p) if ctx.ytm().is_some() => ctx.ui().sidebar.set_youtube(&ctx, &p),
                 Ok(_) => {}
                 Err(e) => {
-                    eprintln!("raag: YouTube Music playlists unavailable: {e}");
+                    crate::log::warn(&format!("YouTube Music playlists unavailable: {e}"));
                     // Probably offline at startup: try again once the network is back.
                     let monitor = gio::NetworkMonitor::default();
                     let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();

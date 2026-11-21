@@ -9,7 +9,9 @@
     <name>Taara</name>
   </developer>
   <description>
-    <p>Raag plays the music already on your computer. Browse by album, artist or song, make playlists, and listen without gaps between tracks. Your files stay where they are, and Raag works fully offline.</p>
+    <p>Raag plays the music already on your computer. Browse by album, artist or song, make playlists, and listen without gaps between tracks. Home learns what you like and suggests what to play next, and lyrics follow the song as it plays.</p>
+    <p>Raag works fully offline and only changes your files when you ask it to: fixing a song's details, or tidying your music folder.</p>
+    <p>Find your songs, albums and artists from the GNOME search too: turn on Raag in Settings → Search.</p>
     <p>Lyrics downloads and YouTube Music are optional, and stay off until you turn them on.</p>
   </description>
   <launchable type="desktop-id">@APP_ID@.desktop</launchable>
@@ -24,9 +26,10 @@
     <keyword>playlist</keyword>
     <keyword>flac</keyword>
   </keywords>
-  <url type="homepage">https://github.com/navekuhar/raag</url>
-  <url type="bugtracker">https://github.com/navekuhar/raag/issues</url>
-  <url type="vcs-browser">https://github.com/navekuhar/raag</url>
+  <url type="homepage">https://github.com/taara-apps/raag</url>
+  <url type="bugtracker">https://github.com/taara-apps/raag/issues</url>
+  <url type="vcs-browser">https://github.com/taara-apps/raag</url>
+  <url type="donation">https://ko-fi.com/taaraapps</url>
   <content_rating type="oars-1.1"/>
   <requires>
     <display_length compare="ge">360</display_length>
@@ -36,8 +39,46 @@
     <control>pointing</control>
     <control>touch</control>
   </supports>
-  <!-- Add <screenshots> before submitting to Flathub. -->
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/01-home.png</image>
+      <caption>Home: picks for right now, a line from a song you love, and shelves that learn</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/02-lyrics.png</image>
+      <caption>Lyrics in time with the song</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/03-album.png</image>
+      <caption>An album, with its songs</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/04-songs.png</image>
+      <caption>All your songs, sortable by title, artist, album or length</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/05-artists.png</image>
+      <caption>Your artists</caption>
+    </screenshot>
+  </screenshots>
   <releases>
+    <release version="0.2.0" date="2026-11-21">
+      <description>
+        <p>A new Home, playlists you can share, and a faster, lighter app.</p>
+        <ul>
+          <li>Home is planned fresh on each visit: picks for right now, a line from a song you love, and shelves that learn from what you play</li>
+          <li>Playlists are standard .m3u8 files, and you can export them</li>
+          <li>Add songs to several playlists at once, with a tick for each</li>
+          <li>Edit a song's or album's details and cover, with Undo</li>
+          <li>Drop music on the window to add it to your library</li>
+          <li>Find songs, albums and artists from the GNOME search</li>
+          <li>Replay Gain, a volume slider in the player, and keeps playing in the background</li>
+          <li>Select several songs or albums to play or add them together</li>
+          <li>Smooth motion that respects reduced motion, and more of the app works from the keyboard</li>
+          <li>Switching pages is faster, and Raag uses about a third less memory</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-13">
       <description>
         <p>The first release.</p>

@@ -17,6 +17,9 @@ type Clock = Box<dyn Fn() -> Option<u64>>;
 type Waker = Box<dyn Fn() -> bool>;
 const PALETTE_MS: f32 = 1100.0;
 const COVER_MS: f32 = 800.0;
+/// The cover itself cross-fades faster than the glow behind it (Motion:
+/// about 300 ms at most).
+const COVER_SWAP_MS: f32 = 250.0;
 
 pub struct Vibe {
     pal_from: Cell<Palette>,
@@ -29,6 +32,9 @@ pub struct Vibe {
     pub prev_blur: RefCell<Option<gdk::Texture>>,
     cover_start: Cell<Option<i64>>,
     pub cover_fade: Cell<f32>,
+    /// The cover a new one is fading in over, and how far it has come.
+    pub prev_cover: RefCell<Option<gdk::Texture>>,
+    pub cover_swap: Cell<f32>,
 
     frames: RefCell<VecDeque<(u64, Vec<f32>)>>,
     raw: RefCell<Vec<f32>>,
@@ -69,6 +75,8 @@ impl Default for Vibe {
             prev_blur: RefCell::new(None),
             cover_start: Cell::new(None),
             cover_fade: Cell::new(1.0),
+            prev_cover: RefCell::new(None),
+            cover_swap: Cell::new(1.0),
             frames: RefCell::default(),
             raw: RefCell::default(),
             bars: RefCell::new([0.0; BARS]),
@@ -156,7 +164,15 @@ impl Vibe {
     pub fn set_cover(&self, cover: Option<gdk::Texture>, blur: Option<gdk::Texture>) {
         let old = self.blur.replace(blur);
         self.prev_blur.replace(old);
-        self.cover.replace(cover);
+        let old_cover = self.cover.replace(cover);
+        // Fade only from one cover to another (not in from nothing, and
+        // not when the same cover comes again).
+        let changed = match (&old_cover, self.cover.borrow().as_ref()) {
+            (Some(a), Some(b)) => a != b,
+            _ => false,
+        };
+        self.prev_cover.replace(old_cover.filter(|_| changed));
+        self.cover_swap.set(if changed { 0.0 } else { 1.0 });
         self.cover_fade.set(0.0);
         self.cover_start.set(Some(-1));
         self.animating.set(true);
@@ -239,6 +255,15 @@ impl Vibe {
                 1.0
             };
             self.cover_fade.set(smoothstep(t));
+            let swap = if motion {
+                (frame_us - start) as f32 / 1000.0 / COVER_SWAP_MS
+            } else {
+                1.0
+            };
+            self.cover_swap.set(smoothstep(swap.min(1.0)));
+            if swap >= 1.0 {
+                self.prev_cover.replace(None);
+            }
             if t >= 1.0 {
                 self.cover_start.set(None);
                 self.prev_blur.replace(None);

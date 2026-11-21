@@ -27,8 +27,13 @@ Adw.ShortcutsDialog shortcuts_dialog {
     }
 
     Adw.ShortcutsItem {
+      title: _("New Playlist");
+      accelerator: "<Control><Shift>n";
+    }
+
+    Adw.ShortcutsItem {
       title: _("Rescan Library");
-      accelerator: "<Control>r";
+      accelerator: "F5";
     }
 
     Adw.ShortcutsItem {
@@ -53,6 +58,63 @@ Adw.ShortcutsDialog shortcuts_dialog {
   }
 
   Adw.ShortcutsSection {
+    title: _("Go To");
+
+    Adw.ShortcutsItem {
+      title: _("Home");
+      accelerator: "<Control>1";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Mixes");
+      accelerator: "<Control>2";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Songs");
+      accelerator: "<Control>3";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Albums");
+      accelerator: "<Control>4";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Artists");
+      accelerator: "<Control>5";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Favourites");
+      accelerator: "<Control>6";
+    }
+  }
+
+  Adw.ShortcutsSection {
+    title: _("Songs and Albums");
+
+    Adw.ShortcutsItem {
+      title: _("Open the Item’s Menu");
+      accelerator: "<Shift>F10 Menu";
+    }
+  }
+
+  Adw.ShortcutsSection {
+    title: _("Selection");
+
+    Adw.ShortcutsItem {
+      title: _("Select All");
+      accelerator: "<Control>a";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Stop Selecting");
+      accelerator: "Escape";
+    }
+  }
+
+  Adw.ShortcutsSection {
     title: _("Playback");
 
     Adw.ShortcutsItem {
@@ -68,6 +130,46 @@ Adw.ShortcutsDialog shortcuts_dialog {
     Adw.ShortcutsItem {
       title: _("Previous Song");
       accelerator: "<Control>Left";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Seek Back or Forward 10 Seconds");
+      accelerator: "Left Right";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Volume Up");
+      accelerator: "<Control>Up";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Volume Down");
+      accelerator: "<Control>Down";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Shuffle On or Off");
+      accelerator: "<Control>s";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Repeat: Off, All, One");
+      accelerator: "<Control>r";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Show or Hide the Queue");
+      accelerator: "<Control>l";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Move a Queued Song Up or Down");
+      accelerator: "<Alt>Up <Alt>Down";
+    }
+
+    Adw.ShortcutsItem {
+      title: _("Remove a Queued Song");
+      accelerator: "Delete";
     }
 
     Adw.ShortcutsItem {

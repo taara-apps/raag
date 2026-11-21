@@ -6,8 +6,11 @@ pub mod import;
 pub mod lrclib;
 pub mod lyrics;
 pub mod lyrics_index;
+pub mod m3u;
 pub mod organize;
 pub mod scanner;
+pub mod sound;
+pub mod tags;
 pub mod watcher;
 
 use std::collections::HashMap;
@@ -46,6 +49,108 @@ pub struct Track {
     source_id: Option<String>,
     alt_key: Option<String>,
     quality: (u32, i64),
+    /// What it's like beyond who made it (tags, and its sound once heard).
+    pub traits: Traits,
+}
+
+/// What a song is like beyond who made it: from its tags, and once Raag
+/// has listened to it, its sound.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Traits {
+    /// Genres in lower case ("punjabi", "hip hop").
+    pub genres: Vec<String>,
+    pub mood: Option<String>,
+    pub bpm: Option<u32>,
+    pub language: Option<String>,
+    pub sound: Option<Sound>,
+}
+
+/// How a song sounds, measured from the audio (see `library::sound`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sound {
+    /// Beats per minute.
+    pub tempo: f32,
+    /// 0 (quiet, sparse) to 1 (loud, dense).
+    pub energy: f32,
+    /// 0 (dark, bassy) to 1 (bright, airy).
+    pub brightness: f32,
+}
+
+impl Traits {
+    pub fn from_tags(
+        genre: Option<&str>,
+        mood: Option<&str>,
+        bpm: Option<u32>,
+        language: Option<&str>,
+    ) -> Self {
+        let mut genres: Vec<String> = Vec::new();
+        for g in genre
+            .unwrap_or("")
+            .split([';', ',', '/', '\0', '|'])
+            .map(|g| g.trim().to_lowercase())
+            .filter(|g| !g.is_empty())
+        {
+            if !genres.contains(&g) {
+                genres.push(g);
+            }
+        }
+        let low = |v: Option<&str>| v.map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty());
+        Traits {
+            genres,
+            mood: low(mood),
+            bpm,
+            language: low(language),
+            sound: None,
+        }
+    }
+
+    /// Beats per minute: measured, else as tagged.
+    pub fn tempo(&self) -> Option<f32> {
+        self.sound
+            .map(|s| s.tempo)
+            .or(self.bpm.map(|b| b as f32))
+            .filter(|t| *t > 0.0)
+    }
+
+    /// How alike two songs are, from 0 (nothing in common, or nothing
+    /// known) to about 4.
+    pub fn likeness(&self, other: &Traits) -> f32 {
+        let mut like = 0.0;
+        if !self.genres.is_empty() && !other.genres.is_empty() {
+            let shared = self
+                .genres
+                .iter()
+                .filter(|g| other.genres.contains(g))
+                .count() as f32;
+            let all = (self.genres.len() + other.genres.len()) as f32 - shared;
+            like += 1.5 * shared / all;
+        }
+        if self.mood.is_some() && self.mood == other.mood {
+            like += 1.0;
+        }
+        if self.language.is_some() && self.language == other.language {
+            like += 0.4;
+        }
+        if let (Some(a), Some(b)) = (self.tempo(), other.tempo()) {
+            like += 0.8 * tempo_closeness(a, b);
+        }
+        if let (Some(a), Some(b)) = (self.sound, other.sound) {
+            like += 0.8 * (1.0 - (a.energy - b.energy).abs() / 0.35).clamp(0.0, 1.0);
+            like += 0.4 * (1.0 - (a.brightness - b.brightness).abs() / 0.3).clamp(0.0, 1.0);
+        }
+        like
+    }
+}
+
+/// 1 for the same tempo, falling to 0 at 15% apart. Half or double time
+/// counts as the same (a 70 and a 140 BPM song share a pulse).
+fn tempo_closeness(a: f32, b: f32) -> f32 {
+    let (lo, hi) = (a.min(b), a.max(b));
+    let ratio = [hi / lo, hi / (lo * 2.0), (hi * 2.0) / lo]
+        .into_iter()
+        .map(|r| if r < 1.0 { 1.0 / r } else { r })
+        .fold(f32::MAX, f32::min);
+    (1.0 - (ratio - 1.0) / 0.15).clamp(0.0, 1.0)
 }
 
 impl Track {
@@ -108,6 +213,7 @@ impl Track {
             source_id: Some(video_id.to_string()),
             alt_key: None,
             quality: (0, 0),
+            traits: Traits::default(),
         }
     }
 
@@ -220,6 +326,21 @@ pub struct Library {
 }
 
 impl Library {
+    /// Measured sounds (from the database) onto their songs.
+    pub fn apply_sounds(&mut self, sounds: &[(i64, Sound)]) {
+        let at: HashMap<i64, usize> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id, i))
+            .collect();
+        for (id, s) in sounds {
+            if let Some(i) = at.get(id) {
+                self.tracks[*i].traits.sound = Some(*s);
+            }
+        }
+    }
+
     pub fn get(&self, id: i64) -> Option<&Track> {
         match self.index.get(&id) {
             Some(&i) => Some(&self.tracks[i]),
@@ -291,18 +412,37 @@ impl Library {
             .map(|(k, m)| (k.clone(), m.values().sum()))
             .collect();
         keys.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        // Each canonical name is indexed by itself and by every way of
+        // leaving out one letter: two names one edit apart always share one
+        // of those, so a name is checked against a few candidates instead of
+        // every name before it (quadratic in big libraries).
         let mut canon_key: HashMap<String, String> = HashMap::new();
+        let mut near: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, (k, _)) in keys.iter().enumerate() {
-            let target = keys[..i]
-                .iter()
-                .find(|(other, _)| {
-                    k.chars().count() >= 10
-                        && canon_key.get(other) == Some(other)
-                        && names::levenshtein(k, other) <= 1
-                })
-                .map(|(o, _)| o.clone())
-                .unwrap_or_else(|| k.clone());
-            canon_key.insert(k.clone(), target);
+            let variants = one_letter_less(k);
+            let target = if k.chars().count() >= 10 {
+                variants
+                    .iter()
+                    .filter_map(|v| near.get(v))
+                    .flatten()
+                    .copied()
+                    .filter(|j| names::levenshtein(k, &keys[*j].0) <= 1)
+                    .min()
+                    .map(|j| keys[j].0.clone())
+            } else {
+                None
+            };
+            match target {
+                Some(t) => {
+                    canon_key.insert(k.clone(), t);
+                }
+                None => {
+                    canon_key.insert(k.clone(), k.clone());
+                    for v in variants {
+                        near.entry(v).or_default().push(i);
+                    }
+                }
+            }
         }
         let display = |k: &str| -> String {
             let ck = canon_key.get(k).map(String::as_str).unwrap_or(k);
@@ -361,6 +501,12 @@ impl Library {
                 source_id: row.source_id,
                 alt_key: p.alt.map(|a| names::key(&a)),
                 quality: (row.bitrate, row.size),
+                traits: Traits::from_tags(
+                    row.genre.as_deref(),
+                    row.mood.as_deref(),
+                    row.bpm,
+                    row.language.as_deref(),
+                ),
             });
         }
 
@@ -501,6 +647,17 @@ pub fn album_key(t: &Track) -> String {
 }
 
 /// Same YouTube video, or same song+version+artists with matching length.
+/// `s` itself, and `s` with each one of its letters left out.
+fn one_letter_less(s: &str) -> Vec<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = Vec::with_capacity(chars.len() + 1);
+    out.push(s.to_string());
+    for i in 0..chars.len() {
+        out.push(chars[..i].iter().chain(&chars[i + 1..]).collect());
+    }
+    out
+}
+
 fn mark_duplicates(tracks: &mut [Track]) {
     let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, t) in tracks.iter().enumerate() {
@@ -565,5 +722,83 @@ fn assign_groups(tracks: &mut [Track]) {
     }
     for (i, t) in tracks.iter_mut().enumerate() {
         t.group = find(&mut parent, i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: i64, artist: &str) -> TrackRow {
+        TrackRow {
+            id,
+            path: format!("/m/{id}.flac"),
+            title: Some(format!("Song {id}")),
+            artist: Some(artist.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn misspelt_artists_merge_and_others_dont() {
+        let lib = Library::build(vec![
+            row(1, "Gurlez Akhtar"),
+            row(2, "Gurlez Akhtar"),
+            row(3, "Gurlej Akhtar"),
+            // One letter apart but short: could be two people.
+            row(4, "Jxggi"),
+            row(5, "Jaggi"),
+            row(6, "Karan Aujla"),
+        ]);
+        let artist_of = |id: i64| lib.get(id).unwrap().artists[0].clone();
+        assert_eq!(artist_of(3), "Gurlez Akhtar");
+        assert_eq!(artist_of(4), "Jxggi");
+        assert_eq!(artist_of(5), "Jaggi");
+        assert_eq!(lib.artists.len(), 4);
+    }
+
+    /// 50,000 songs by 5,000 artists build in well under a second (the
+    /// misspelling check used to compare every artist with every other).
+    #[test]
+    fn a_big_library_builds_quickly() {
+        let name = |a: usize| {
+            let w: String = (0..5)
+                .map(|k| (b'a' + ((a / 26usize.pow(k)) % 26) as u8) as char)
+                .collect();
+            format!("{w} {w}")
+        };
+        let rows: Vec<TrackRow> = (0..50_000).map(|i| row(i as i64, &name(i / 10))).collect();
+        let t = std::time::Instant::now();
+        let lib = Library::build(rows);
+        let took = t.elapsed();
+        assert_eq!(lib.artists.len(), 5_000);
+        // Generous for unoptimised test builds; the quadratic check took
+        // far longer.
+        assert!(took.as_secs_f64() < 5.0, "took {took:?}");
+    }
+
+    #[test]
+    fn alike_by_genre_mood_and_tempo() {
+        let rap = Traits::from_tags(Some("Punjabi; Hip Hop"), Some("Energetic"), Some(95), None);
+        let rap2 = Traits::from_tags(Some("hip hop"), Some("energetic"), Some(190), None);
+        let ballad = Traits::from_tags(Some("Romantic"), Some("Calm"), Some(70), None);
+        assert_eq!(rap.genres, ["punjabi", "hip hop"]);
+        // Same genre, same mood, double time.
+        assert!(rap.likeness(&rap2) > 2.5, "{}", rap.likeness(&rap2));
+        assert_eq!(rap.likeness(&ballad), 0.0);
+        // Nothing known, nothing in common.
+        assert_eq!(Traits::default().likeness(&rap), 0.0);
+        // The measured sound counts too, and its tempo wins over the tag.
+        let loud = |e| Traits {
+            sound: Some(Sound {
+                tempo: 128.0,
+                energy: e,
+                brightness: 0.5,
+            }),
+            bpm: Some(60),
+            ..Default::default()
+        };
+        assert_eq!(loud(0.8).tempo(), Some(128.0));
+        assert!(loud(0.8).likeness(&loud(0.75)) > loud(0.8).likeness(&loud(0.2)));
     }
 }

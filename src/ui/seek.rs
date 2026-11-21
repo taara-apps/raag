@@ -291,6 +291,9 @@ impl Seek {
             let Some(w) = g.widget().and_downcast::<Seek>() else {
                 return;
             };
+            // Ours: the bottom sheet would otherwise take the drag as a
+            // swipe (sliding the bar away and leaving the knob stuck).
+            g.set_state(gtk::EventSequenceState::Claimed);
             let f = (x / w.width().max(1) as f64).clamp(0.0, 1.0);
             w.imp().drag_start.set(f);
             w.imp().drag.set(Some(f));
@@ -315,6 +318,13 @@ impl Seek {
                 }
             }
         });
+        // Taken away mid-drag anyway: let go, so the knob follows the song.
+        drag.connect_cancel(|g, _| {
+            if let Some(w) = g.widget().and_downcast::<Seek>() {
+                w.imp().drag.take();
+                w.queue_draw();
+            }
+        });
         obj.add_controller(drag);
 
         let weak = obj.downgrade();
@@ -331,7 +341,20 @@ impl Seek {
                 true
             });
         obj.connect_map(|w| w.ensure_tick());
+        // Hidden mid-drag (Now Playing opened over it): let go, so the knob
+        // follows the song again instead of staying where the drag left it.
+        obj.connect_unmap(|w| {
+            if w.imp().drag.take().is_some() {
+                w.queue_draw();
+            }
+        });
         obj
+    }
+
+    /// Test runs: (where the song is, where a drag holds the knob).
+    #[cfg(feature = "devtools")]
+    pub fn debug_state(&self) -> (f64, Option<f64>) {
+        (self.imp().frac.get(), self.imp().drag.get())
     }
 
     pub fn connect_seek(&self, f: impl Fn(f64) + 'static) {

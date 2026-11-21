@@ -36,6 +36,15 @@ CREATE TABLE IF NOT EXISTS plays (
 );
 CREATE INDEX IF NOT EXISTS plays_track ON plays(track_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- How each song sounds (library::sound), by file; NULL tempo when it
+-- couldn't be heard. Heard again when the file changes (mtime).
+CREATE TABLE IF NOT EXISTS sound (
+    path TEXT PRIMARY KEY,
+    mtime INTEGER NOT NULL,
+    tempo REAL,
+    energy REAL,
+    brightness REAL
+);
 CREATE TABLE IF NOT EXISTS favs (path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS playlists (
     id INTEGER PRIMARY KEY,
@@ -101,12 +110,19 @@ pub struct TrackRow {
     pub cover_key: Option<String>,
     pub palette: Option<String>,
     pub added_at: i64,
+    /// Genres as tagged ("Punjabi; Hip Hop"), mood, beats per minute and
+    /// language, when the file says.
+    pub genre: Option<String>,
+    pub mood: Option<String>,
+    pub bpm: Option<u32>,
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PlayRow {
     pub track_id: i64,
     pub ts: i64,
+    pub listened_ms: u64,
     pub completed: bool,
     pub skipped: bool,
 }
@@ -124,6 +140,35 @@ impl Db {
         // Where downloaded lyrics came from ("LRCLIB", "YouTube Music");
         // added later, so older rows have none (they're all LRCLIB).
         let _ = conn.execute("ALTER TABLE lyrics_cache ADD COLUMN source TEXT", []);
+        // Genre, mood, BPM and language (added later): read every file's
+        // tags again on the next scan, once.
+        if conn
+            .execute("ALTER TABLE tracks ADD COLUMN genre TEXT", [])
+            .is_ok()
+        {
+            conn.execute_batch(
+                "ALTER TABLE tracks ADD COLUMN mood TEXT;
+                 ALTER TABLE tracks ADD COLUMN bpm INTEGER;
+                 ALTER TABLE tracks ADD COLUMN language TEXT;
+                 UPDATE tracks SET mtime = 0;",
+            )?;
+        }
+        // Lyrics looked up while YouTube Music's lookups always failed
+        // (signed in, before 2026-11-20): forget what came back empty or
+        // untimed, once, so the next lookup asks again.
+        let rechecked: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'lyrics.recheck'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if rechecked.as_deref() != Some("1") {
+            conn.execute_batch(
+                "DELETE FROM lyrics_cache WHERE lrc IS NULL OR lrc NOT LIKE '[%';
+                 INSERT OR REPLACE INTO settings (key, value) VALUES ('lyrics.recheck', '1');",
+            )?;
+        }
         Ok(Db { conn })
     }
 
@@ -140,7 +185,8 @@ impl Db {
     pub fn load_tracks(&self) -> Result<Vec<TrackRow>> {
         let mut st = self.conn.prepare(
             "SELECT id, path, mtime, size, title, artist, album, album_artist, track_no, track_total,
-                    year, duration_ms, bitrate, lyrics, source_id, cover_key, palette, added_at
+                    year, duration_ms, bitrate, lyrics, source_id, cover_key, palette, added_at,
+                    genre, mood, bpm, language
              FROM tracks",
         )?;
         let rows = st.query_map([], |r| {
@@ -163,6 +209,10 @@ impl Db {
                 cover_key: r.get(15)?,
                 palette: r.get(16)?,
                 added_at: r.get(17)?,
+                genre: r.get(18)?,
+                mood: r.get(19)?,
+                bpm: r.get(20)?,
+                language: r.get(21)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -182,14 +232,18 @@ impl Db {
     pub fn upsert(&self, t: &TrackRow) -> Result<i64> {
         let id = self.conn.query_row(
             "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, track_no,
-                 track_total, year, duration_ms, bitrate, lyrics, source_id, cover_key, palette, added_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                 track_total, year, duration_ms, bitrate, lyrics, source_id, cover_key, palette, added_at,
+                 genre, mood, bpm, language)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                 ?18, ?19, ?20, ?21)
              ON CONFLICT(path) DO UPDATE SET
                  mtime = excluded.mtime, size = excluded.size, title = excluded.title,
                  artist = excluded.artist, album = excluded.album, album_artist = excluded.album_artist,
                  track_no = excluded.track_no, track_total = excluded.track_total, year = excluded.year,
                  duration_ms = excluded.duration_ms, bitrate = excluded.bitrate, lyrics = excluded.lyrics,
-                 source_id = excluded.source_id, cover_key = excluded.cover_key, palette = excluded.palette
+                 source_id = excluded.source_id, cover_key = excluded.cover_key, palette = excluded.palette,
+                 genre = excluded.genre, mood = excluded.mood, bpm = excluded.bpm,
+                 language = excluded.language
              RETURNING id",
             params![
                 t.path,
@@ -208,7 +262,11 @@ impl Db {
                 t.source_id,
                 t.cover_key,
                 t.palette,
-                t.added_at
+                t.added_at,
+                t.genre,
+                t.mood,
+                t.bpm,
+                t.language
             ],
             |r| r.get(0),
         )?;
@@ -260,8 +318,14 @@ impl Db {
             && free * 2 > pages
             && let Err(e) = self.conn.execute_batch("VACUUM")
         {
-            eprintln!("raag: couldn’t compact the library: {e}");
+            crate::log::warn(&format!("couldn’t compact the library: {e}"));
         }
+    }
+
+    /// Rebuild the index from the folders: the next scan reads every file
+    /// again (ids, and so plays and favourites, stay).
+    pub fn forget_index(&self) {
+        let _ = self.conn.execute("UPDATE tracks SET mtime = 0", []);
     }
 
     pub fn delete_track(&self, id: i64) -> Result<()> {
@@ -295,20 +359,21 @@ impl Db {
             params![track_id, ts, listened_ms as i64, completed, skipped],
         );
         if let Err(e) = r {
-            eprintln!("raag: could not record play: {e}");
+            crate::log::warn(&format!("could not record play: {e}"));
         }
     }
 
     pub fn load_plays(&self) -> Result<Vec<PlayRow>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT track_id, ts, completed, skipped FROM plays")?;
+        let mut st = self.conn.prepare(
+            "SELECT track_id, ts, listened_ms, completed, skipped FROM plays ORDER BY ts",
+        )?;
         let rows = st.query_map([], |r| {
             Ok(PlayRow {
                 track_id: r.get(0)?,
                 ts: r.get(1)?,
-                completed: r.get(2)?,
-                skipped: r.get(3)?,
+                listened_ms: r.get::<_, i64>(2)?.max(0) as u64,
+                completed: r.get(3)?,
+                skipped: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -335,7 +400,7 @@ impl Db {
                 .execute("DELETE FROM favs WHERE path = ?1", [path])
         };
         if let Err(e) = r {
-            eprintln!("raag: could not save favourite: {e}");
+            crate::log::warn(&format!("could not save favourite: {e}"));
         }
     }
 
@@ -461,8 +526,80 @@ impl Db {
             tx.commit()
         })();
         if let Err(e) = r {
-            eprintln!("raag: could not save playlist: {e}");
+            crate::log::warn(&format!("could not save playlist: {e}"));
         }
+    }
+
+    /// Every song's sound that has been measured: (track id, sound).
+    pub fn load_sounds(&self) -> Vec<(i64, super::Sound)> {
+        let Ok(mut st) = self.conn.prepare(
+            "SELECT t.id, s.tempo, s.energy, s.brightness FROM tracks t
+             JOIN sound s ON s.path = t.path AND s.mtime = t.mtime
+             WHERE s.tempo IS NOT NULL",
+        ) else {
+            return vec![];
+        };
+        st.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                super::Sound {
+                    tempo: r.get::<_, f64>(1)? as f32,
+                    energy: r.get::<_, f64>(2)? as f32,
+                    brightness: r.get::<_, f64>(3)? as f32,
+                },
+            ))
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+    }
+
+    /// Songs not heard yet (or changed since): (id, path, mtime, duration).
+    pub fn unheard(&self) -> Vec<(i64, String, i64, u64)> {
+        let Ok(mut st) = self.conn.prepare(
+            "SELECT t.id, t.path, t.mtime, t.duration_ms FROM tracks t
+             LEFT JOIN sound s ON s.path = t.path
+             WHERE (s.path IS NULL OR s.mtime != t.mtime) AND t.mtime != 0
+             ORDER BY t.added_at DESC",
+        ) else {
+            return vec![];
+        };
+        st.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get::<_, i64>(3)?.max(0) as u64,
+            ))
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+    }
+
+    /// How many songs have been heard, of how many.
+    pub fn heard_count(&self) -> (usize, usize) {
+        self.conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM tracks t JOIN sound s
+                           ON s.path = t.path AND s.mtime = t.mtime),
+                        (SELECT COUNT(*) FROM tracks)",
+                [],
+                |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
+            )
+            .unwrap_or((0, 0))
+    }
+
+    pub fn save_sound(&self, path: &str, mtime: i64, sound: Option<super::Sound>) {
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO sound (path, mtime, tempo, energy, brightness)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                path,
+                mtime,
+                sound.map(|s| s.tempo as f64),
+                sound.map(|s| s.energy as f64),
+                sound.map(|s| s.brightness as f64)
+            ],
+        );
     }
 
     pub fn setting(&self, key: &str) -> Option<String> {

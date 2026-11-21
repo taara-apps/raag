@@ -30,7 +30,7 @@ pub fn start(ctx: &Rc<Ctx>) {
         let p = match built {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("raag: MPRIS unavailable: {e}");
+                crate::log::warn(&format!("MPRIS unavailable: {e}"));
                 return;
             }
         };
@@ -54,14 +54,29 @@ pub fn start(ctx: &Rc<Ctx>) {
         let c = ctx.clone();
         p.connect_set_position(move |_, _, pos| c.player.seek_ms(pos.as_millis().max(0) as u64));
         let c = ctx.clone();
-        p.connect_set_shuffle(move |_, on| c.set_shuffle(on));
+        p.connect_set_shuffle(move |_, on| {
+            if on != c.player.shuffle() {
+                c.set_shuffle(on);
+            }
+        });
         let c = ctx.clone();
         p.connect_set_loop_status(move |_, status| {
-            c.set_repeat(match status {
+            let r = match status {
                 LoopStatus::None => Repeat::Off,
                 LoopStatus::Track => Repeat::One,
                 LoopStatus::Playlist => Repeat::All,
-            })
+            };
+            if r != c.player.repeat() {
+                c.set_repeat(r);
+            }
+        });
+        let c = ctx.clone();
+        p.connect_set_volume(move |_, v| {
+            // Only a real change: echoes of our own volume would loop.
+            let v = v.clamp(0.0, 1.0);
+            if (v - c.player.volume()).abs() > 0.005 {
+                c.set_volume(v);
+            }
         });
         let c = ctx.clone();
         p.connect_raise(move |_| c.raise());
@@ -79,6 +94,8 @@ pub fn start(ctx: &Rc<Ctx>) {
             .and_then(|id| ctx.lib.borrow().get(id).cloned());
         set_track(&ctx, current.as_ref());
         set_state(&ctx, ctx.player.state());
+        set_modes(&ctx);
+        set_volume(&ctx, ctx.player.volume());
     });
 }
 
@@ -126,5 +143,33 @@ pub fn set_state(ctx: &Ctx, s: PlayState) {
 pub fn seeked(ctx: &Ctx, ms: u64) {
     with_player(ctx, async move |p| {
         let _ = p.seeked(Time::from_millis(ms as i64)).await;
+    });
+}
+
+/// Shuffle and repeat, so GNOME's media controls agree with Raag.
+pub fn set_modes(ctx: &Ctx) {
+    let shuffle = ctx.player.shuffle();
+    let status = match ctx.player.repeat() {
+        Repeat::Off => LoopStatus::None,
+        Repeat::One => LoopStatus::Track,
+        Repeat::All => LoopStatus::Playlist,
+    };
+    with_player(ctx, async move |p| {
+        let _ = p.set_shuffle(shuffle).await;
+        let _ = p.set_loop_status(status).await;
+    });
+}
+
+thread_local! {
+    /// The volume last told to MPRIS, so only changes are sent.
+    static SENT_VOLUME: std::cell::Cell<f64> = const { std::cell::Cell::new(-1.0) };
+}
+
+pub fn set_volume(ctx: &Ctx, v: f64) {
+    if SENT_VOLUME.with(|s| (s.replace(v) - v).abs() < 0.005) {
+        return;
+    }
+    with_player(ctx, async move |p| {
+        let _ = p.set_volume(v).await;
     });
 }

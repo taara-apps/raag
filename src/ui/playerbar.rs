@@ -35,7 +35,7 @@ pub struct PlayerBar {
     artist: gtk::Label,
     eq: super::eq::Eq,
     heart_slot: gtk::Box,
-    play: gtk::Image,
+    play: super::icons::PlayMorph,
     shuffle: gtk::Button,
     repeat: gtk::Button,
     repeat_img: gtk::Image,
@@ -61,6 +61,7 @@ impl PlayerBar {
     pub fn new(ctx: &Rc<Ctx>) -> Rc<Self> {
         // The card: song, divider, the line being sung.
         let cover = CoverThumb::new(56);
+        cover.fade_changes();
         cover.frame.add_css_class("mcov");
         let title = label("", &["row-title", "bar-title"]);
         let eqw = eq();
@@ -121,9 +122,9 @@ impl PlayerBar {
         shuffle.set_size_request(38, 38);
         let prev = icon_button("prev", 16, "Previous", &["flat", "circular", "fb"]);
         prev.set_size_request(42, 42);
-        let play_img = icon("play", 18);
+        let play_img = super::icons::PlayMorph::new(18);
         let play = gtk::Button::builder()
-            .child(&play_img)
+            .child(&play_img.image)
             .css_classes(["circular", "suggested-action", "bar-play"])
             .valign(gtk::Align::Center)
             .tooltip_text("Play")
@@ -178,14 +179,15 @@ impl PlayerBar {
         controls_col.append(&seek_row);
 
         // Queue, and the Audio Output panel.
-        let queue = icon_button("queue", 16, "Show queue", &["flat", "circular", "fb"]);
+        let queue = icon_button("queue", 16, "Show Queue", &["flat", "circular", "fb"]);
         let vol_icon = icon("volume", 16);
         let vol_btn = gtk::Button::builder()
             .child(&vol_icon)
             .css_classes(["flat", "circular", "fb"])
             .valign(gtk::Align::Center)
-            .tooltip_text("Audio output and volume")
+            .tooltip_text("Audio Output and Volume")
             .build();
+        vol_btn.update_property(&[gtk::accessible::Property::Label("Audio Output and Volume")]);
         let c = ctx.clone();
         vol_btn.connect_clicked(move |b| {
             super::output::show(&c, b);
@@ -397,7 +399,7 @@ impl PlayerBar {
                 match i.cmp(&word) {
                     std::cmp::Ordering::Less => w.to_string(),
                     std::cmp::Ordering::Equal => format!("<span foreground=\"{hex}\">{w}</span>"),
-                    std::cmp::Ordering::Greater => format!("<span fgalpha=\"45%\">{w}</span>"),
+                    std::cmp::Ordering::Greater => format!("<span fgalpha=\"55%\">{w}</span>"),
                 }
             })
             .collect::<Vec<_>>()
@@ -407,9 +409,20 @@ impl PlayerBar {
     }
 
     pub fn set_playing(&self, playing: bool) {
-        set_icon(&self.play, if playing { "pause" } else { "play" });
+        self.play.set_playing(playing);
+        if let Some(b) = self.play.image.parent() {
+            let label = if playing { "Pause" } else { "Play" };
+            b.set_tooltip_text(Some(label));
+            b.update_property(&[gtk::accessible::Property::Label(label)]);
+        }
         self.eq.set_visible(playing);
         set_eq_running(&self.eq, playing);
+    }
+
+    /// Test runs: the bar's seek bar.
+    #[cfg(feature = "devtools")]
+    pub fn debug_seek(&self) -> &super::seek::Seek {
+        &self.seek
     }
 
     pub fn set_position(&self, pos: u64, dur: u64) {
@@ -431,7 +444,18 @@ impl PlayerBar {
 
     /// Reflect the real stream volume (ours, GNOME's, PipeWire's).
     pub fn show_volume(&self, v: f64) {
-        set_icon(&self.vol_icon, if v <= 0.001 { "mute" } else { "volume" });
+        let muted = v <= 0.001;
+        set_icon(&self.vol_icon, if muted { "mute" } else { "volume" });
+        // Say it's muted, not just show it.
+        if let Some(b) = self.vol_icon.parent() {
+            let say = if muted {
+                "Audio Output and Volume, muted"
+            } else {
+                "Audio Output and Volume"
+            };
+            b.set_tooltip_text(Some(say));
+            b.update_property(&[gtk::accessible::Property::Label(say)]);
+        }
     }
 
     pub fn set_modes(&self, ctx: &Ctx) {
@@ -453,11 +477,7 @@ impl PlayerBar {
                 "repeat"
             },
         );
-        self.repeat.set_tooltip_text(Some(match r {
-            Repeat::Off => "Repeat: off",
-            Repeat::All => "Repeat: queue",
-            Repeat::One => "Repeat: this song",
-        }));
+        super::widgets::say_modes(&self.shuffle, &self.repeat, ctx.player.shuffle(), r);
     }
 
     pub fn set_style(&self, s: ProgressStyle) {

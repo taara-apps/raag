@@ -134,7 +134,7 @@ impl Ctx {
             match error {
                 None => ctx.ui().toast(&format!("Downloaded “{label}”")),
                 Some(e) => {
-                    eprintln!("raag: download problem with “{label}”: {e}");
+                    crate::log::warn(&format!("download problem with “{label}”: {e}"));
                     ctx.ui()
                         .toast(&format!("Download problem with “{label}”: {e}"))
                 }
@@ -180,7 +180,10 @@ impl Ctx {
             return;
         }
         if let Err(e) = save_lrc_beside(song, lrc) {
-            eprintln!("raag: couldn’t save lyrics next to {}: {e}", song.display());
+            crate::log::warn(&format!(
+                "couldn’t save lyrics next to {}: {e}",
+                song.display()
+            ));
         }
     }
 
@@ -209,7 +212,7 @@ impl Ctx {
         let q = lrc_query(t);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let _ = tx.send_blocking(lrclib::fetch(&q));
+            let _ = tx.send_blocking(lrclib::fetch(&q).map_err(|e| e.to_string()));
         });
         let (ctx, id, t) = (self.clone(), t.id, t.clone());
         glib::spawn_future_local(async move {
@@ -253,7 +256,7 @@ impl Ctx {
                 }
                 // Offline or rate-limited: back off quietly.
                 Err(e) => {
-                    eprintln!("raag: lyrics lookup failed: {e}");
+                    crate::log::warn(&format!("lyrics lookup failed: {e}"));
                     ctx.lyrics_failed.borrow_mut().insert(id, now());
                 }
             }
@@ -287,7 +290,7 @@ impl Ctx {
                 source: "YouTube Music",
             }),
             Err(e) => {
-                eprintln!("raag: YouTube Music lyrics lookup failed: {e}");
+                crate::log::warn(&format!("YouTube Music lyrics lookup failed: {e}"));
                 None
             }
         }

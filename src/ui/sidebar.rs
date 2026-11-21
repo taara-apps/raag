@@ -1,8 +1,8 @@
-//! The sidebar (Sidebar guide): Library (Songs, Albums, Artists, Favourites)
-//! and Playlists (yours, then YouTube Music's when it's on). Choosing Songs,
-//! Albums or Artists also picks that option in the All/Mixes/Albums/Artists
-//! switch. Sections and counts can be hidden in Preferences. The sidebar's
-//! header, with the app name and New Playlist, is in data/ui/window.blp.
+//! The sidebar (Sidebar guide): Library (Home, Mixes, Songs, Albums, Artists,
+//! Favourites) and Playlists (yours, then YouTube Music's when it's on). It's
+//! the way between sections; the header shows the section's name. Sections
+//! and counts can be hidden in Preferences. The sidebar's header, with the
+//! app name and New Playlist, is in data/ui/window.blp.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,7 +16,9 @@ use super::widgets::mosaic;
 use crate::app::Ctx;
 
 /// The Library rows: (section, title, icon). "all" is the Songs row.
-pub const SECTIONS: [(&str, &str, &str); 4] = [
+pub const SECTIONS: [(&str, &str, &str); 6] = [
+    ("home", "Home", "go-home-symbolic"),
+    ("mixes", "Mixes", "media-playlist-shuffle-symbolic"),
     ("all", "Songs", "audio-x-generic-symbolic"),
     ("albums", "Albums", "media-optical-symbolic"),
     ("artists", "Artists", "avatar-default-symbolic"),
@@ -25,7 +27,9 @@ pub const SECTIONS: [(&str, &str, &str); 4] = [
 
 /// Parts of the sidebar that can be switched off: (key, title). Each is
 /// the setting `sidebar-<key>`.
-pub const PARTS: [(&str, &str); 7] = [
+pub const PARTS: [(&str, &str); 9] = [
+    ("home", "Home"),
+    ("mixes", "Mixes"),
     ("songs", "Songs"),
     ("albums", "Albums"),
     ("artists", "Artists"),
@@ -41,7 +45,11 @@ pub fn shows(ctx: &Ctx, part: &str) -> bool {
 
 /// The setting that hides a Library row ("all" is the Songs row).
 fn part_of(section: &str) -> &str {
-    if section == "all" { "songs" } else { section }
+    match section {
+        "all" => "songs",
+        "home" => "home",
+        _ => section,
+    }
 }
 
 /// The primary menu, from data/ui/menus.blp.
@@ -188,6 +196,7 @@ impl Sidebar {
             }
         };
         set("albums", lib.albums.len());
+        set("mixes", ctx.mixes.borrow().len());
         set("artists", lib.artists.len());
         set("all", n_songs);
         drop(lib);
@@ -214,6 +223,7 @@ impl Sidebar {
                 i
             };
             menu.append_item(&item("Rename…", "app.playlist-rename"));
+            menu.append_item(&item("Export…", "app.playlist-export"));
             menu.append_item(&item("Delete", "app.playlist-delete"));
             let click = gtk::GestureClick::builder().button(3).build();
             click.connect_pressed(move |g, _, x, y| {
@@ -243,7 +253,7 @@ impl Sidebar {
         }
     }
 
-    /// Highlight the Library row for a section ("mixes" has none).
+    /// Highlight the Library row for a section.
     pub fn select_root(&self, key: &str) {
         self.unselect_except(&self.nav);
         match self.nav_rows.borrow().get(key) {
@@ -296,6 +306,9 @@ fn icon(name: &str) -> gtk::Widget {
 /// A sidebar row: an icon or covers, a name, maybe a count.
 fn row(art: gtk::Widget, text: &str, count: Option<&gtk::Label>) -> gtk::ListBoxRow {
     let b = gtk::Box::builder().spacing(12).build();
+    // Icons and covers sit in the middle of the row, beside the name.
+    art.set_valign(gtk::Align::Center);
+    art.set_halign(gtk::Align::Center);
     b.append(&art);
     let l = label(text, &[]);
     l.set_hexpand(true);

@@ -27,6 +27,8 @@ pub const MOTION: Choice<3> = ("lyrics.motion", ["Funky", "Smooth", "Still"], "F
 pub const SIZE: Choice<3> = ("lyrics.size", ["Small", "Medium", "Large"], "Medium");
 pub const ALIGN: Choice<2> = ("lyrics.align", ["Left", "Centre"], "Left");
 /// Punjabi and Hindi lyrics as written, in Latin letters, or both.
+/// ReplayGain: evening out loudness between songs.
+pub const REPLAYGAIN: Choice<3> = ("replaygain", ["By Album", "By Track", "Off"], "By Album");
 pub const SCRIPT: Choice<3> = ("lyrics.script", ["Original", "Latin", "Both"], "Original");
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]

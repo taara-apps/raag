@@ -1,0 +1,99 @@
+{
+  "id": "io.github.taara_apps.Raag",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "51",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "raag",
+  "finish-args": [
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--socket=pulseaudio",
+    "--share=network",
+    "--filesystem=xdg-music",
+    "--filesystem=xdg-download",
+    "--own-name=org.mpris.MediaPlayer2.io.github.taara_apps.Raag",
+    "--system-talk-name=org.bluez",
+    "--talk-name=org.gnome.Settings",
+    "--talk-name=org.freedesktop.secrets",
+    "--filesystem=~/.config/BraveSoftware/Brave-Browser:ro",
+    "--filesystem=~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser:ro",
+    "--filesystem=~/snap/brave/current/.config/BraveSoftware/Brave-Browser:ro",
+    "--filesystem=~/.config/google-chrome:ro",
+    "--filesystem=~/.config/google-chrome-beta:ro",
+    "--filesystem=~/.config/google-chrome-unstable:ro",
+    "--filesystem=~/.var/app/com.google.Chrome/config/google-chrome:ro",
+    "--filesystem=~/.config/chromium:ro",
+    "--filesystem=~/.var/app/org.chromium.Chromium/config/chromium:ro",
+    "--filesystem=~/.var/app/io.github.ungoogled_software.ungoogled_chromium/config/chromium:ro",
+    "--filesystem=~/snap/chromium/common/chromium:ro",
+    "--filesystem=~/.config/microsoft-edge:ro",
+    "--filesystem=~/.config/microsoft-edge-beta:ro",
+    "--filesystem=~/.var/app/com.microsoft.Edge/config/microsoft-edge:ro",
+    "--filesystem=~/.config/vivaldi:ro",
+    "--filesystem=~/.var/app/com.vivaldi.Vivaldi/config/vivaldi:ro",
+    "--filesystem=~/.config/opera:ro",
+    "--filesystem=~/.var/app/com.opera.Opera/config/opera:ro",
+    "--filesystem=~/snap/opera/current/.config/opera:ro",
+    "--filesystem=~/.config/naver-whale:ro",
+    "--filesystem=~/.config/mozilla/firefox:ro",
+    "--filesystem=~/.mozilla/firefox:ro",
+    "--filesystem=~/.var/app/org.mozilla.firefox/config/mozilla/firefox:ro",
+    "--filesystem=~/.var/app/org.mozilla.firefox/.mozilla/firefox:ro",
+    "--filesystem=~/snap/firefox/common/.mozilla/firefox:ro",
+    "--filesystem=~/.config/librewolf/librewolf:ro",
+    "--filesystem=~/.librewolf:ro",
+    "--filesystem=~/.var/app/io.gitlab.librewolf-community/config/librewolf/librewolf:ro",
+    "--filesystem=~/.var/app/io.gitlab.librewolf-community/.librewolf:ro",
+    "--filesystem=~/.config/zen:ro",
+    "--filesystem=~/.zen:ro",
+    "--filesystem=~/.var/app/app.zen_browser.zen/config/zen:ro",
+    "--filesystem=~/.var/app/app.zen_browser.zen/.zen:ro",
+    "--filesystem=~/.floorp:ro",
+    "--filesystem=~/.var/app/one.ablaze.floorp/.floorp:ro",
+    "--filesystem=~/.waterfox:ro",
+    "--filesystem=~/.var/app/net.waterfox.waterfox/.waterfox:ro"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/raag/cargo",
+      "CARGO_NET_OFFLINE": "true"
+    }
+  },
+  "cleanup": [
+    "/include",
+    "/lib/pkgconfig",
+    "/share/doc"
+  ],
+  "modules": [
+    "quickjs.json",
+    "python-youtube.json",
+    {
+      "name": "raag",
+      "buildsystem": "meson",
+      "config-opts": [
+        "--buildtype=release"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "..",
+          "skip": [
+            "target",
+            "_build",
+            "build-dir",
+            ".flatpak-builder",
+            "repo",
+            ".git"
+          ]
+        },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

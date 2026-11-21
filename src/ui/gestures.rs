@@ -116,6 +116,17 @@ pub fn add_swipes(area: &impl IsA<gtk::Widget>, zones: Vec<Zone>) {
                     s.axis = Axis::Ignored;
                     return glib::Propagation::Proceed;
                 }
+                // A button held down (the touchpad pressed to drag the seek
+                // bar's knob, a second finger moving): that's the drag, not
+                // a swipe to open Now Playing or skip a song.
+                if c.current_event_state().intersects(
+                    gdk::ModifierType::BUTTON1_MASK
+                        | gdk::ModifierType::BUTTON2_MASK
+                        | gdk::ModifierType::BUTTON3_MASK,
+                ) {
+                    s.axis = Axis::Ignored;
+                    return glib::Propagation::Proceed;
+                }
                 s.acc = (s.acc.0 + dx, s.acc.1 + dy);
                 let (x, y) = s.acc;
                 if x.abs().max(y.abs()) < DECIDE_PX {

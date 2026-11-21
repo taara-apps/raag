@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 use super::common::label;
 use super::icons::icon;
@@ -55,17 +55,14 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
     titles.append(&label("Audio Output", &["output-title"]));
     titles.append(&label("Choose where Raag plays", &["dim-label"]));
     head.append(&titles);
-    if glib::find_program_in_path("gnome-control-center").is_some() {
+    if settings_available() {
         let settings = gtk::Button::builder()
             .label("Sound Settings")
             .valign(gtk::Align::Start)
             .css_classes(["output-settings"])
             .build();
-        settings.connect_clicked(|_| {
-            let _ = crate::host::command("gnome-control-center")
-                .arg("sound")
-                .spawn();
-        });
+        let c = ctx.clone();
+        settings.connect_clicked(move |_| open_sound_settings(&c));
         head.append(&settings);
     }
     root.append(&head);
@@ -229,6 +226,64 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
 }
 
 /// List the outputs off the main thread (PipeWire and BlueZ), then show them.
+/// GNOME Settings, by its D-Bus name (it starts on demand): works from
+/// inside the Flatpak with permission to talk to it alone.
+const SETTINGS: &str = "org.gnome.Settings";
+
+/// Whether GNOME Settings is there to open.
+fn settings_available() -> bool {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return false;
+    };
+    bus.call_sync(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListActivatableNames",
+        None,
+        Some(glib::VariantTy::new("(as)").expect("valid type")),
+        gio::DBusCallFlags::NONE,
+        1000,
+        gio::Cancellable::NONE,
+    )
+    .ok()
+    .and_then(|r| r.get::<(Vec<String>,)>())
+    .is_some_and(|(names,)| names.iter().any(|n| n == SETTINGS))
+}
+
+/// Settings → Sound.
+fn open_sound_settings(ctx: &Rc<Ctx>) {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return;
+    };
+    // launch-panel takes the panel's name and its arguments: ("sound", []).
+    let panel = ("sound", Vec::<glib::Variant>::new()).to_variant();
+    let args = (
+        "launch-panel",
+        vec![panel],
+        glib::VariantDict::new(None).end(),
+    )
+        .to_variant();
+    let c = ctx.clone();
+    bus.call(
+        Some(SETTINGS),
+        "/org/gnome/Settings",
+        "org.freedesktop.Application",
+        "ActivateAction",
+        Some(&args),
+        None,
+        gio::DBusCallFlags::NONE,
+        5000,
+        gio::Cancellable::NONE,
+        move |r| {
+            if let Err(e) = r {
+                crate::log::warn(&format!("cannot open Sound settings: {e}"));
+                c.ui().toast("Couldn’t open Sound settings");
+            }
+        },
+    );
+}
+
 fn fill(ctx: &Rc<Ctx>, cards: &gtk::FlowBox) {
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {

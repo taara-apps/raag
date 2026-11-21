@@ -19,9 +19,55 @@ from yt_dlp.cookies import extract_cookies_from_browser
 from ytmusicapi import YTMusic
 
 ACCOUNT = os.environ.get("RAAG_ACCOUNT") == "1"
+# Inside the Flatpak: the JavaScript engine for YouTube's challenges
+# ("quickjs" and its path); elsewhere yt-dlp's default (Deno).
+JS_RUNTIME = os.environ.get("RAAG_JS_RUNTIME")
+JS_PATH = os.environ.get("RAAG_JS_PATH")
 BROWSER = os.environ.get("RAAG_BROWSER", "brave")
 PROFILE = os.environ.get("RAAG_BROWSER_PROFILE") or None
 QUALITY = "141/251/140/bestaudio[ext=m4a]/bestaudio"
+
+
+def _keyring_via_libsecret(browser_keyring_name, logger):
+    """A Chrome-family browser's cookie key from the GNOME keyring, through
+    libsecret (the Flatpak's runtime has it; yt-dlp's own way needs the
+    secretstorage package). Same lookup as yt-dlp's: the item labelled
+    "<Browser> Safe Storage"."""
+    try:
+        import gi
+
+        gi.require_version("Secret", "1")
+        from gi.repository import Secret
+
+        service = Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None)
+        label = f"{browser_keyring_name} Safe Storage"
+        for collection in service.get_collections() or []:
+            if collection.get_locked():
+                continue
+            collection.load_items_sync(None)
+            for item in collection.get_items() or []:
+                if item.get_label() == label:
+                    item.load_secret_sync(None)
+                    value = item.get_secret()
+                    if value is not None:
+                        return value.get()
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"cannot read the keyring: {e}")
+    return b""
+
+
+def _use_libsecret_if_needed():
+    import yt_dlp.cookies as cookies
+
+    if not getattr(cookies, "secretstorage", None):
+        cookies._get_gnome_keyring_password = _keyring_via_libsecret
+
+
+def with_runtime(options):
+    """yt-dlp options with the JavaScript engine this Raag provides."""
+    if JS_RUNTIME:
+        options["js_runtimes"] = {JS_RUNTIME: {"path": JS_PATH} if JS_PATH else {}}
+    return options
 
 
 class Quiet:
@@ -75,6 +121,19 @@ def ytm():
     return _ytm
 
 
+_public = None
+
+
+def public():
+    """A connection that isn't signed in, for what's public anyway (lyrics):
+    signed in with browser cookies, YouTube Music answers lyrics requests
+    with "400 Bad Request: invalid argument"."""
+    global _public
+    if _public is None:
+        _public = YTMusic()
+    return _public
+
+
 def ydl():
     global _ydl
     if _ydl is None:
@@ -87,7 +146,7 @@ def ydl():
         }
         if ACCOUNT:
             options["cookiesfrombrowser"] = (BROWSER, PROFILE, None, None)
-        _ydl = yt_dlp.YoutubeDL(options)
+        _ydl = yt_dlp.YoutubeDL(with_runtime(options))
     return _ydl
 
 
@@ -216,7 +275,7 @@ def cmd_fetch(arg):
     }
     if ACCOUNT:
         options["cookiesfrombrowser"] = (BROWSER, PROFILE, None, None)
-    with yt_dlp.YoutubeDL(options) as y:
+    with yt_dlp.YoutubeDL(with_runtime(options)) as y:
         info = y.extract_info(f"https://music.youtube.com/watch?v={vid}", download=True)
         return {"path": y.prepare_filename(info)}
 
@@ -298,8 +357,8 @@ def album_track(vid):
 def lyrics_of(vid):
     """YouTube Music's lyrics for a song: {"lrc", "synced"} or None. Timed
     lyrics become LRC ("♪" marks an instrumental break)."""
-    lid = ytm().get_watch_playlist(videoId=vid, limit=1).get("lyrics")
-    found = ytm().get_lyrics(lid, timestamps=True) if lid else None
+    lid = public().get_watch_playlist(videoId=vid, limit=1).get("lyrics")
+    found = public().get_lyrics(lid, timestamps=True) if lid else None
     if not found or not found.get("lyrics"):
         return None
     lines = found["lyrics"]
@@ -323,7 +382,7 @@ def cmd_lyrics(arg):
         title, artist, length = plain_title(arg.get("title")), arg.get("artist") or "", arg.get("duration") or 0
         if not title or not artist:
             return None
-        for s in ytm().search(f"{title} {artist}", filter="songs", limit=5):
+        for s in public().search(f"{title} {artist}", filter="songs", limit=5):
             close = not length or abs((s.get("duration_seconds") or 0) - length) <= 5
             by = {(a.get("name") or "").lower() for a in s.get("artists") or []}
             if s.get("videoId") and close and plain_title(s.get("title")) == title and artist.lower() in by:
@@ -389,7 +448,7 @@ def cmd_download(arg):
     }
     if ACCOUNT:
         options["cookiesfrombrowser"] = (BROWSER, PROFILE, None, None)
-    with yt_dlp.YoutubeDL(options) as y:
+    with yt_dlp.YoutubeDL(with_runtime(options)) as y:
         info = y.extract_info(f"https://music.youtube.com/watch?v={vid}", download=True)
         path = y.prepare_filename(info)
     from mutagen.mp4 import MP4, MP4Cover
@@ -439,6 +498,8 @@ COMMANDS = {
 
 
 def main():
+    if ACCOUNT:
+        _use_libsecret_if_needed()
     # Ctrl+C in Raag's terminal is for Raag; we stop when stdin closes.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     for line in sys.stdin:

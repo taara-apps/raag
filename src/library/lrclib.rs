@@ -26,9 +26,36 @@ pub struct Found {
     pub synced: bool,
 }
 
+/// Why a lookup didn't get an answer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Problem {
+    /// Asked too often (HTTP 429): wait this long, then ask again.
+    Busy(Duration),
+    /// The network or the server failed; try again another time.
+    Failed(String),
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Problem::Busy(_) => write!(f, "asked to slow down"),
+            Problem::Failed(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// How long LRCLIB asks us to wait (its Retry-After, in seconds), within
+/// reason; 15 s when it doesn't say.
+fn wait_for(retry_after: Option<&str>) -> Duration {
+    let secs = retry_after
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(15);
+    Duration::from_secs(secs.clamp(2, 120))
+}
+
 /// `Ok(None)` means LRCLIB has no synced lyrics for it (worth caching);
-/// `Err` is a network or server problem (try again another time).
-pub fn fetch(q: &Query) -> Result<Option<Found>, String> {
+/// `Err` is a problem asking (see `Problem`).
+pub fn fetch(q: &Query) -> Result<Option<Found>, Problem> {
     if q.title.trim().is_empty() {
         return Ok(None);
     }
@@ -141,23 +168,29 @@ fn text(v: &Value, key: &str) -> Option<String> {
 
 fn request(
     req: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
-) -> Result<Option<Value>, String> {
-    let res = req
+) -> Result<Option<Value>, Problem> {
+    let failed = |e: &dyn std::fmt::Display| Problem::Failed(e.to_string());
+    let mut r = req
         .header("User-Agent", USER_AGENT)
         .config()
         .timeout_global(Some(Duration::from_secs(8)))
+        .http_status_as_error(false)
         .build()
-        .call();
-    match res {
-        Ok(mut r) => {
-            let body = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+        .call()
+        .map_err(|e| failed(&e))?;
+    match r.status().as_u16() {
+        200..=299 => {
+            let body = r.body_mut().read_to_string().map_err(|e| failed(&e))?;
             serde_json::from_str(&body)
                 .map(Some)
-                .map_err(|e| e.to_string())
+                .map_err(|e| failed(&e))
         }
         // 400: a question LRCLIB won't answer; asking again won't help.
-        Err(ureq::Error::StatusCode(404 | 400)) => Ok(None),
-        Err(e) => Err(e.to_string()),
+        404 | 400 => Ok(None),
+        429 => Err(Problem::Busy(wait_for(
+            r.headers().get("retry-after").and_then(|v| v.to_str().ok()),
+        ))),
+        code => Err(Problem::Failed(format!("http status: {code}"))),
     }
 }
 
@@ -181,6 +214,18 @@ fn to_lrc(lines: &[Line], ratio: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_after_is_taken_within_reason() {
+        assert_eq!(wait_for(Some("30")), Duration::from_secs(30));
+        assert_eq!(wait_for(Some(" 1 ")), Duration::from_secs(2));
+        assert_eq!(wait_for(Some("9999")), Duration::from_secs(120));
+        assert_eq!(wait_for(None), Duration::from_secs(15));
+        assert_eq!(
+            wait_for(Some("Wed, 21 Oct 2026 07:28:00 GMT")),
+            Duration::from_secs(15)
+        );
+    }
 
     #[test]
     fn stretch() {

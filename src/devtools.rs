@@ -762,6 +762,30 @@ async fn run_bench(ctx: &Rc<Ctx>) {
         wait(2).await;
     }
     measure("playing, after all pages", 6).await;
+    // Scrolling at a steady, brisk 3,000 px a second (a quick flick),
+    // back and forth: Home's shelves, the Albums grid, the Songs list.
+    for root in ["home", "albums", "all"] {
+        ui.go_root(ctx, root);
+        wait(3).await;
+        let sw = match root {
+            "home" => Some(ui.home.root.clone()),
+            "albums" => ui.albums_scroller(),
+            _ => ui.songs_scroller(),
+        };
+        let Some(sw) = sw else { continue };
+        let start = std::time::Instant::now();
+        let tick = sw.add_tick_callback(move |sw, _| {
+            let adj = sw.vadjustment();
+            let span = (adj.upper() - adj.page_size()).max(1.0);
+            let travelled = start.elapsed().as_secs_f64() * 3000.0;
+            // There and back, as far as it goes.
+            let at = travelled % (2.0 * span);
+            adj.set_value(if at > span { 2.0 * span - at } else { at });
+            glib::ControlFlow::Continue
+        });
+        measure(&format!("scrolling {root}"), 6).await;
+        tick.remove();
+    }
     smaps("after pages");
     // The heavy pages free themselves after two minutes out of sight.
     wait(125).await;
@@ -775,6 +799,70 @@ async fn run_bench(ctx: &Rc<Ctx>) {
     eprintln!("bench: done");
     ctx.player.pause();
     ctx.app.quit();
+}
+
+/// `RAAG_MAKE_LIBRARY=<folder>,<songs>`: write a generated library of that
+/// many small, real, tagged songs (artists of two ten-song albums), then
+/// exit. For testing scans and big libraries.
+pub fn maybe_make_library() {
+    let Ok(spec) = std::env::var("RAAG_MAKE_LIBRARY") else {
+        return;
+    };
+    let (dir, n) = spec.split_once(',').unwrap_or((&spec, "50000"));
+    let dir = std::path::PathBuf::from(dir);
+    let n: usize = n.trim().parse().unwrap_or(50_000);
+    let start = std::time::Instant::now();
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for w in 0..workers {
+            let (dir, done) = (&dir, &done);
+            s.spawn(move || {
+                for i in (w..n).step_by(workers) {
+                    let (artist, album, track) = (i / 20, (i / 10) % 2, i % 10);
+                    // Names at least two letters apart, so they aren't
+                    // taken for misspellings of each other.
+                    let w: String = (0..5)
+                        .map(|k| (b'a' + ((artist / 26usize.pow(k)) % 26) as u8) as char)
+                        .collect();
+                    let name = format!("{w} {w}");
+                    let album_name = format!("Album {artist:04}-{}", album + 1);
+                    let path = dir
+                        .join(&name)
+                        .join(&album_name)
+                        .join(format!("{:02} Song {i:05}.wav", track + 1));
+                    if path.exists() {
+                        continue;
+                    }
+                    if let Err(e) = crate::library::scanner::make_song(
+                        &path,
+                        &format!("Song {i:05}"),
+                        &name,
+                        &album_name,
+                        track as u32 + 1,
+                    ) {
+                        eprintln!("raag: couldn't make {}: {e}", path.display());
+                    }
+                    let d = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    if d % 5000 == 0 {
+                        eprintln!("raag: made {d} of {n} songs");
+                    }
+                }
+            });
+        }
+    });
+    eprintln!(
+        "raag: library of {n} songs in {} ({:.1} s)",
+        dir.display(),
+        start.elapsed().as_secs_f64()
+    );
+    std::process::exit(0);
+}
+
+/// `RAAG_MUSIC_DIR`: test runs use this music folder instead of the
+/// chosen ones.
+pub fn music_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("RAAG_MUSIC_DIR").map(std::path::PathBuf::from)
 }
 
 pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
@@ -798,6 +886,13 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         glib::spawn_future_local(async move { run_bench(&ctx).await });
         return;
     }
+    if let Some(out) = std::env::var_os("RAAG_STORE_SHOTS") {
+        let ctx = ctx.clone();
+        glib::spawn_future_local(
+            async move { store_shots(&ctx, &std::path::PathBuf::from(out)).await },
+        );
+        return;
+    }
     // Instant transitions: a window behind others gets very few frames.
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(false);
@@ -808,26 +903,179 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         ctx.ui().window.set_default_size(900, 640);
         wait(6).await;
         shot(&ctx, &format!("{dir}/01-start.png")).await;
+        // A wide window: Home uses all of it.
+        ctx.ui().window.set_default_size(1480, 920);
+        wait(2).await;
+        shot(&ctx, &format!("{dir}/01g-home-wide.png")).await;
+        ctx.ui().window.set_default_size(900, 640);
+        wait(2).await;
+        // Right Now moves on by itself.
+        wait(9).await;
+        shot(&ctx, &format!("{dir}/01a-banner-next.png")).await;
+        // Halfway through a slide (animations on for a moment).
+        if let Some(car) = ctx.ui().home.banner()
+            && car.n_pages() > 1
+        {
+            if let Some(s) = gtk::Settings::default() {
+                s.set_gtk_enable_animations(true);
+            }
+            let next = (car.position().round() as u32 + 1) % car.n_pages();
+            car.scroll_to(&car.nth_page(next), true);
+            glib::timeout_future(std::time::Duration::from_millis(60)).await;
+            shot(&ctx, &format!("{dir}/01c-banner-sliding.png")).await;
+            glib::timeout_future(std::time::Duration::from_millis(60)).await;
+            shot(&ctx, &format!("{dir}/01d-banner-sliding.png")).await;
+            glib::timeout_future(std::time::Duration::from_millis(600)).await;
+            if let Some(s) = gtk::Settings::default() {
+                s.set_gtk_enable_animations(false);
+            }
+        }
+        // Album Colours: each Right Now card in its own cover's colour.
+        ctx.set_album_colours(true);
+        wait(2).await;
+        shot(&ctx, &format!("{dir}/01e-banner-album-colours.png")).await;
+        if let Some(car) = ctx.ui().home.banner()
+            && car.n_pages() > 1
+        {
+            car.scroll_to(&car.nth_page(1), false);
+        }
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/01f-banner-album-colours.png")).await;
+        ctx.set_album_colours(false);
+        // Further down Home: the line for today and the shelves.
+        {
+            let adj = ctx.ui().home.root.vadjustment();
+            adj.set_value(adj.page_size() * 0.8);
+        }
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/01b-home-shelves.png")).await;
+        ctx.ui().home.root.vadjustment().set_value(0.0);
         ctx.player.set_volume(0.0);
         ctx.shuffle_all();
         ctx.player.set_volume(0.0);
         wait(4).await;
         shot(&ctx, &format!("{dir}/02-playing.png")).await;
+        audit_controls(&ctx, "home");
         ctx.ui().go_root(&ctx, "all");
         wait(2).await;
         shot(&ctx, &format!("{dir}/03-songs.png")).await;
+        audit_controls(&ctx, "songs");
+        // Shift+F10 on a focused song opens its menu (a popover: logged,
+        // not shot).
+        {
+            fn find(w: &gtk::Widget) -> Option<gtk::Widget> {
+                if w.is::<gtk::ColumnView>() && w.is_mapped() {
+                    return Some(w.clone());
+                }
+                let mut c = w.first_child();
+                while let Some(x) = c {
+                    if let Some(f) = find(&x) {
+                        return Some(f);
+                    }
+                    c = x.next_sibling();
+                }
+                None
+            }
+            let window = ctx.ui().window.clone();
+            if let Some(cv) = find(window.upcast_ref()) {
+                cv.grab_focus();
+                wait(1).await;
+                let opened = crate::ui::menus::open_for_focus(window.upcast_ref());
+                crate::log::info(&format!("tour: keyboard song menu opened: {opened}"));
+                wait(1).await;
+                gtk::prelude::WidgetExt::activate_action(&cv, "menu.close", None).ok();
+            }
+        }
+        ctx.ui().sort_songs("artist", true);
+        wait(2).await;
+        shot(&ctx, &format!("{dir}/03b-songs-by-artist.png")).await;
+        ctx.ui().sort_songs("", false);
+        // SelectionMode: three songs chosen, then two albums.
+        ctx.ui().debug_choose(&ctx.app, &[1, 2, 4]);
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/03c-songs-selecting.png")).await;
+        audit_controls(&ctx, "selecting");
+        // The PlaylistPicker for those three (in a dialog: popovers are
+        // surfaces of their own, which window shots don't catch).
+        let ids = ctx.ui().chosen_songs();
+        if let Some(w) = crate::ui::menus::picker_for(&ids) {
+            w.set_margin_top(12);
+            w.set_margin_bottom(12);
+            w.set_margin_start(12);
+            w.set_margin_end(12);
+            let d = adw::Dialog::builder().child(&w).build();
+            adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
+            wait(1).await;
+            shot(&ctx, &format!("{dir}/03d-playlist-picker.png")).await;
+            adw::prelude::AdwDialogExt::close(&d);
+        }
+        // New Playlist (a FormDialog), closed without making one.
+        gtk::prelude::ActionGroupExt::activate_action(
+            &ctx.ui().window.application().unwrap(),
+            "playlist-new",
+            Some(&(-1i64).to_variant()),
+        );
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/03h-new-playlist.png")).await;
+        if let Some(d) = adw::prelude::AdwApplicationWindowExt::visible_dialog(&ctx.ui().window) {
+            adw::prelude::AdwDialogExt::close(&d);
+        }
+        wait(1).await;
+        // Music dragged over the window.
+        crate::ui::drop::debug_show(true);
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/03g-drop-music.png")).await;
+        crate::ui::drop::debug_show(false);
+        // The TagEditor for those three (fields they differ on say Mixed),
+        // then for one.
+        for (name, ids) in [
+            ("03e-edit-details-mixed", ids.clone()),
+            ("03f-edit-details", ids[..1].to_vec()),
+        ] {
+            crate::ui::tageditor::open(&ctx, &ids);
+            wait(2).await;
+            shot(&ctx, &format!("{dir}/{name}.png")).await;
+            if let Some(d) = adw::prelude::AdwApplicationWindowExt::visible_dialog(&ctx.ui().window)
+            {
+                adw::prelude::AdwDialogExt::close(&d);
+            }
+            wait(1).await;
+        }
+        ctx.ui().exit_selection(&ctx.app);
         ctx.ui().go_root(&ctx, "albums");
         wait(2).await;
         shot(&ctx, &format!("{dir}/04-albums.png")).await;
+        audit_controls(&ctx, "albums");
+        ctx.ui().debug_choose(&ctx.app, &[0, 3]);
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/04e-albums-selecting.png")).await;
+        ctx.ui().exit_selection(&ctx.app);
         ctx.ui().go_root(&ctx, "mixes");
         wait(2).await;
         shot(&ctx, &format!("{dir}/04-mixes.png")).await;
+        // Back to Home: a new visit, planned fresh.
+        ctx.ui().go_root(&ctx, "home");
+        wait(3).await;
+        shot(&ctx, &format!("{dir}/04b-home-again.png")).await;
+        // Today's line, played from where it's sung: it lights up.
+        if let Some((id, ms)) = ctx.ui().home.line_at() {
+            ctx.play_from(id, ms, "Home");
+            ctx.player.set_volume(0.0);
+            wait(3).await;
+            shot(&ctx, &format!("{dir}/04c-home-line-playing.png")).await;
+            let adj = ctx.ui().home.root.vadjustment();
+            adj.set_value(adj.page_size() * 0.9);
+            wait(1).await;
+            shot(&ctx, &format!("{dir}/04d-home-following.png")).await;
+            adj.set_value(0.0);
+        }
         let artist = ctx.lib.borrow().artists.first().map(|a| a.name.clone());
         if let Some(a) = artist {
             ctx.ui().show_artist(&ctx, &a);
         }
         wait(2).await;
         shot(&ctx, &format!("{dir}/05-artist.png")).await;
+        audit_controls(&ctx, "artist");
         let mix = ctx.mixes.borrow().first().map(|m| m.id.clone());
         if let Some(m) = mix {
             ctx.ui().show_mix(&ctx, &m);
@@ -856,14 +1104,31 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         ctx.ui().open_np(Some("lyrics"));
         wait(3).await;
         shot(&ctx, &format!("{dir}/07-np-lyrics.png")).await;
+        audit_controls(&ctx, "np-lyrics");
         ctx.ui().np.set_tab("queue");
         wait(2).await;
         shot(&ctx, &format!("{dir}/08-np-queue.png")).await;
+        audit_controls(&ctx, "np-queue");
+        // Holding the 5th row two slots down: it lifts, the rows make room.
+        ctx.ui().np.reorder.hold(4, 2);
+        glib::timeout_future(std::time::Duration::from_millis(400)).await;
+        shot(&ctx, &format!("{dir}/08b-np-queue-drag.png")).await;
+        ctx.ui().np.reorder.release();
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/08c-np-queue-dropped.png")).await;
+        ctx.ui().np.set_queue_tab("related");
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/08d-np-related.png")).await;
+        ctx.ui().np.set_queue_tab("random");
+        wait(1).await;
+        shot(&ctx, &format!("{dir}/08e-np-random.png")).await;
+        ctx.ui().np.set_queue_tab("queue");
         ctx.ui().np.set_tab("details");
         let style_before = ctx.progress_style();
         ctx.set_progress_style(crate::app::ProgressStyle::Comet);
         wait(2).await;
         shot(&ctx, &format!("{dir}/09-np-details-comet.png")).await;
+        audit_controls(&ctx, "np-details");
         ctx.set_progress_style(crate::app::ProgressStyle::Live);
         ctx.ui().close_np();
         ctx.ui().go_root(&ctx, "artists");
@@ -875,6 +1140,18 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         shot(&ctx, &format!("{dir}/15-f9-hidden.png")).await;
         gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
         wait(1).await;
+        // The sidebar slides (animations on just for this): mid-close, then
+        // mid-open.
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(true);
+            for name in ["15b-sidebar-closing", "15c-sidebar-opening"] {
+                gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
+                glib::timeout_future(std::time::Duration::from_millis(90)).await;
+                shot(&ctx, &format!("{dir}/{name}.png")).await;
+                wait(1).await;
+            }
+            settings.set_gtk_enable_animations(false);
+        }
         // Ctrl+F on an album page: search opens on the top page.
         let album = ctx.lib.borrow().albums.get(3).map(|a| a.key.clone());
         if let Some(a) = album {
@@ -891,6 +1168,10 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         ctx.ui().go_root(&ctx, "all");
         wait(3).await;
         shot(&ctx, &format!("{dir}/11-narrow.png")).await;
+        audit_controls(&ctx, "narrow");
+        ctx.ui().go_root(&ctx, "home");
+        wait(3).await;
+        shot(&ctx, &format!("{dir}/11b-narrow-home.png")).await;
         // Narrow: the sidebar is a page of its own; its button opens it.
         gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
         wait(1).await;
@@ -908,7 +1189,7 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         // Every page must fit GNOME's smallest window (360 px wide).
         {
             let min = |c: &Rc<Ctx>| c.ui().split.measure(gtk::Orientation::Horizontal, -1).0;
-            for page in ["all", "mixes", "albums", "artists", "favs"] {
+            for page in ["home", "all", "mixes", "albums", "artists", "favs"] {
                 ctx.ui().go_root(&ctx, page);
                 wait(1).await;
                 eprintln!("width: {page} needs {} px", min(&ctx));
@@ -1113,6 +1394,8 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
             ("lyrics", "19-prefs-lyrics"),
             ("sidebar", "20-prefs-sidebar"),
             ("online", "23-prefs-online"),
+            ("library", "23b-prefs-library"),
+            ("log", "23c-prefs-log"),
         ] {
             let d = crate::ui::window::preferences(&ctx, page);
             adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
@@ -1197,9 +1480,12 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
             wait(1).await;
         }
         wait(2).await;
+        shell_search_test(&ctx).await;
+        perf_test(&ctx).await;
         scroll_test(&ctx).await;
         gesture_test(&ctx).await;
         dnd_test(&ctx).await;
+        seek_test(&ctx).await;
         download_test(&ctx).await;
         gone_test(&ctx).await;
         lyrics_test(&ctx).await;
@@ -1270,4 +1556,647 @@ async fn first_of(
         std::task::Poll::Pending
     })
     .await
+}
+
+/// Accessibility audit: every icon-only control on screen needs a tooltip
+/// (Raag sets the accessible name with it) and must take keyboard focus.
+/// Logs each one that doesn't, with where it is.
+pub fn audit_controls(ctx: &Rc<Ctx>, place: &str) {
+    fn has_text(w: &gtk::Widget) -> bool {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            return !l.label().is_empty() && l.is_visible();
+        }
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            if has_text(&x) {
+                return true;
+            }
+            c = x.next_sibling();
+        }
+        false
+    }
+    fn path(w: &gtk::Widget) -> String {
+        let mut parts = Vec::new();
+        let mut cur = Some(w.clone());
+        while let Some(x) = cur {
+            let classes = x.css_classes().join(".");
+            if !classes.is_empty() {
+                parts.push(format!("{}.{classes}", x.type_().name()));
+            }
+            cur = x.parent();
+            if parts.len() >= 4 {
+                break;
+            }
+        }
+        parts.join(" < ")
+    }
+    /// Clicked with the main button through a gesture (cards, rows).
+    fn clickable(w: &gtk::Widget) -> bool {
+        let list = w.observe_controllers();
+        (0..list.n_items()).any(|i| {
+            list.item(i)
+                .and_downcast::<gtk::GestureClick>()
+                .is_some_and(|g| g.button() == 1)
+        })
+    }
+    /// Something here or around it takes focus and activates.
+    fn reachable(w: &gtk::Widget) -> bool {
+        let mut cur = Some(w.clone());
+        while let Some(x) = cur {
+            if x.is_focusable()
+                || x.is::<gtk::ListBoxRow>()
+                || x.is::<gtk::FlowBoxChild>()
+                || x.type_().name().contains("RowWidget")
+                || x.type_().name().contains("GridChild")
+            {
+                return true;
+            }
+            cur = x.parent();
+        }
+        false
+    }
+    fn walk(w: &gtk::Widget, out: &mut Vec<String>) {
+        if !w.is_visible() || !w.is_child_visible() {
+            return;
+        }
+        // GTK's and libadwaita's own (window controls, Back, a menu
+        // button's inner toggle) come named.
+        if w.is::<gtk::WindowControls>() || w.has_css_class("back") {
+            return;
+        }
+        // While the full player is open, libadwaita's bottom sheet dims
+        // what's behind it with a widget of its own (AdwGizmo) that closes
+        // it on a click; Escape does from the keyboard.
+        let sheet_click = w.type_().name() == "AdwGizmo";
+        if clickable(w) && !sheet_click && !w.is::<gtk::Button>() && !reachable(w) {
+            let list = w.observe_controllers();
+            let what: Vec<String> = (0..list.n_items())
+                .filter_map(|i| list.item(i).and_downcast::<gtk::EventController>())
+                .map(|c| {
+                    format!(
+                        "{}({:?},{:?})",
+                        c.type_().name(),
+                        c.name(),
+                        c.propagation_phase()
+                    )
+                })
+                .collect();
+            out.push(format!(
+                "click only, no keyboard: {} in {} [{}]",
+                w.type_().name(),
+                path(w),
+                what.join(" ")
+            ));
+        }
+        let inner_toggle = w.parent().is_some_and(|p| p.is::<gtk::MenuButton>());
+        let control = !inner_toggle
+            && (w.is::<gtk::Button>() || w.is::<gtk::MenuButton>() || w.is::<gtk::ToggleButton>());
+        if control && !has_text(w) {
+            if w.tooltip_text().is_none_or(|t| t.is_empty()) {
+                out.push(format!("no tooltip: {}", path(w)));
+            }
+            if !w.is_focusable() && !w.can_focus() {
+                out.push(format!("no keyboard focus: {}", path(w)));
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            walk(&x, out);
+            c = x.next_sibling();
+        }
+    }
+    let mut out = Vec::new();
+    walk(ctx.ui().window.upcast_ref(), &mut out);
+    out.sort();
+    out.dedup();
+    for o in &out {
+        crate::log::info(&format!("a11y {place}: {o}"));
+    }
+    crate::log::info(&format!("a11y {place}: {} problems", out.len()));
+}
+
+/// Wait for the window's next painted frame; returns ms waited.
+async fn next_paint(ctx: &Ctx) -> f64 {
+    let t = std::time::Instant::now();
+    let win = ctx.ui().window.clone();
+    let Some(clock) = win.frame_clock() else {
+        return 0.0;
+    };
+    let (tx, rx) = async_channel::bounded::<()>(1);
+    let id: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+    let i2 = id.clone();
+    let c2 = clock.clone();
+    let h = clock.connect_after_paint(move |_| {
+        let _ = tx.try_send(());
+        if let Some(h) = i2.borrow_mut().take() {
+            c2.disconnect(h);
+        }
+    });
+    id.replace(Some(h));
+    win.queue_draw();
+    let _ = rx.recv().await;
+    t.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Each of Raag's threads: name and CPU seconds so far.
+fn thread_times() -> Vec<(String, f64)> {
+    let tick = 100.0;
+    let Ok(dir) = std::fs::read_dir("/proc/self/task") else {
+        return vec![];
+    };
+    let mut out: Vec<(String, f64)> = dir
+        .flatten()
+        .filter_map(|e| {
+            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+            let (head, rest) = stat.rsplit_once(')')?;
+            let name = head.split_once('(')?.1.to_string();
+            let f: Vec<&str> = rest.split_whitespace().collect();
+            let t = f.get(11)?.parse::<f64>().ok()? + f.get(12)?.parse::<f64>().ok()?;
+            Some((name, t / tick))
+        })
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out
+}
+
+/// `RAAG_PERF=1`: how long page switches take, how smooth Home scrolls,
+/// whether memory grows with use, and which threads do the work.
+async fn perf_test(ctx: &Rc<Ctx>) {
+    if std::env::var_os("RAAG_PERF").is_none() {
+        return;
+    }
+    let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(true);
+    }
+    if let Some(clock) = ctx.ui().window.frame_clock() {
+        hook_probe(&clock);
+    }
+    let ui = ctx.ui();
+    ui.window.set_default_size(1480, 900);
+    wait(2000).await;
+    let rss = || proc_stats(std::process::id()).map_or(0, |s| s.1);
+    eprintln!("perf: memory at start {} MB", rss() / 1024);
+
+    // Page switches: click to the first frame showing it, and the frames
+    // of the switch.
+    let roots = ["home", "all", "albums", "artists", "mixes", "favs"];
+    for round in 0..3 {
+        for root in roots {
+            let t = std::time::Instant::now();
+            ui.go_root(ctx, root);
+            let first = next_paint(ctx).await;
+            let _ = first;
+            let shown = t.elapsed().as_secs_f64() * 1000.0;
+            if round > 0 {
+                probe(ctx, &format!("switch to {root} (round {round})"), 500).await;
+            } else {
+                wait(500).await;
+            }
+            eprintln!("perf: switch to {root} (round {round}): first frame after {shown:.0} ms");
+        }
+    }
+
+    // Home: a smooth scroll down and back, as a touchpad would.
+    ui.go_root(ctx, "home");
+    wait(1500).await;
+    let adj = ui.home.root.vadjustment();
+    let total = (adj.upper() - adj.page_size()).max(0.0);
+    eprintln!(
+        "perf: home is {:.0} px tall ({:.0} to scroll)",
+        adj.upper(),
+        total
+    );
+    let start = std::time::Instant::now();
+    let a = adj.clone();
+    let id = ui.window.add_tick_callback(move |_, _| {
+        let t = start.elapsed().as_secs_f64() / 3.0;
+        let k = if t < 0.5 { t * 2.0 } else { 2.0 - t * 2.0 };
+        a.set_value(total * k.clamp(0.0, 1.0));
+        glib::ControlFlow::Continue
+    });
+    probe(ctx, "home scroll", 3000).await;
+    id.remove();
+
+    // Leak check: Home's widgets should all go when Home is rebuilt.
+    {
+        fn collect(w: &gtk::Widget, out: &mut Vec<(String, glib::WeakRef<gtk::Widget>)>) {
+            let name = format!("{}.{}", w.type_().name(), w.css_classes().join("."));
+            out.push((name, w.downgrade()));
+            let mut c = w.first_child();
+            while let Some(x) = c {
+                collect(&x, out);
+                c = x.next_sibling();
+            }
+        }
+        ui.go_root(ctx, "home");
+        wait(1500).await;
+        let mut old = Vec::new();
+        collect(ui.home.root.upcast_ref(), &mut old);
+        let total = old.len();
+        ui.go_root(ctx, "albums");
+        wait(300).await;
+        ui.go_root(ctx, "home");
+        wait(2500).await;
+        let root_ptr = ui.home.root.clone().upcast::<gtk::Widget>();
+        let mut alive: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut now = Vec::new();
+        collect(root_ptr.upcast_ref(), &mut now);
+        let current: std::collections::HashSet<gtk::Widget> =
+            now.iter().filter_map(|(_, w)| w.upgrade()).collect();
+        for (name, w) in &old {
+            if let Some(w) = w.upgrade()
+                && !current.contains(&w)
+            {
+                *alive.entry(name.clone()).or_default() += 1;
+            }
+        }
+        let leaked: usize = alive.values().sum();
+        eprintln!("perf: home rebuilt: {leaked} of its {total} old widgets still alive");
+        for (name, n) in alive.iter().take(40) {
+            eprintln!("perf:   leaked {n} × {name}");
+        }
+    }
+
+    // The same for the whole window: each library page rebuilt by a
+    // library reload, and the queue and lyrics as songs change.
+    {
+        fn collect(w: &gtk::Widget, out: &mut Vec<(String, glib::WeakRef<gtk::Widget>)>) {
+            let name = format!("{}.{}", w.type_().name(), w.css_classes().join("."));
+            out.push((name, w.downgrade()));
+            let mut c = w.first_child();
+            while let Some(x) = c {
+                collect(&x, out);
+                c = x.next_sibling();
+            }
+        }
+        async fn survivors(
+            ctx: &Rc<Ctx>,
+            label: &str,
+            old: Vec<(String, glib::WeakRef<gtk::Widget>)>,
+        ) {
+            glib::timeout_future(std::time::Duration::from_millis(2500)).await;
+            let mut now = Vec::new();
+            collect(ctx.ui().window.upcast_ref(), &mut now);
+            let current: std::collections::HashSet<gtk::Widget> =
+                now.iter().filter_map(|(_, w)| w.upgrade()).collect();
+            let mut alive: std::collections::BTreeMap<String, usize> = Default::default();
+            for (name, w) in &old {
+                if let Some(w) = w.upgrade()
+                    && !current.contains(&w)
+                    && w.root().is_none()
+                {
+                    *alive.entry(name.clone()).or_default() += 1;
+                }
+            }
+            let n: usize = alive.values().sum();
+            eprintln!("perf: {label}: {n} of {} old widgets left over", old.len());
+            for (name, k) in alive.iter().take(15) {
+                eprintln!("perf:   leaked {k} × {name}");
+            }
+        }
+        for root in ["all", "albums", "artists", "mixes", "favs"] {
+            ui.go_root(ctx, root);
+            wait(1500).await;
+            let mut old = Vec::new();
+            collect(ui.window.upcast_ref(), &mut old);
+            let (tx, rx) = async_channel::bounded::<()>(1);
+            ctx.reload_library_then(move |_| {
+                let _ = tx.try_send(());
+            });
+            let _ = rx.recv().await;
+            survivors(ctx, &format!("{root} after a library reload"), old).await;
+        }
+        ui.open_np(Some("queue"));
+        wait(1500).await;
+        let mut old = Vec::new();
+        collect(ui.window.upcast_ref(), &mut old);
+        for _ in 0..3 {
+            ctx.player.next();
+            wait(800).await;
+        }
+        survivors(ctx, "queue after three songs", old).await;
+        ui.open_np(Some("lyrics"));
+        wait(1500).await;
+        let mut old = Vec::new();
+        collect(ui.window.upcast_ref(), &mut old);
+        for _ in 0..3 {
+            ctx.player.next();
+            wait(800).await;
+        }
+        survivors(ctx, "lyrics after three songs", old).await;
+        ui.close_np();
+        wait(500).await;
+    }
+
+    // Widgets per section, after visiting each.
+    {
+        fn count(w: &gtk::Widget) -> usize {
+            let mut n = 1;
+            let mut c = w.first_child();
+            while let Some(x) = c {
+                n += count(&x);
+                c = x.next_sibling();
+            }
+            n
+        }
+        for root in ["home", "all", "albums", "artists", "mixes", "favs"] {
+            ui.go_root(ctx, root);
+            wait(1200).await;
+        }
+        let pages = [
+            ("home", ui.home.root.clone().upcast::<gtk::Widget>()),
+            ("albums", ui.albums.root.clone().upcast()),
+            ("artists", ui.artists.root.clone().upcast()),
+            ("mixes", ui.mixes.root.clone().upcast()),
+        ];
+        for (name, w) in pages {
+            eprintln!("perf: widgets in {name}: {}", count(&w));
+        }
+        eprintln!(
+            "perf: widgets in the whole window: {}",
+            count(ui.window.upcast_ref())
+        );
+        eprintln!(
+            "perf: widgets in the full player: {}",
+            count(ui.np.root.upcast_ref())
+        );
+    }
+
+    // Memory over use: rounds of switching.
+    let before = rss();
+    for round in 0..60 {
+        if round % 10 == 0 {
+            eprintln!("perf: memory after {round} rounds {} MB", rss() / 1024);
+        }
+        for root in roots {
+            ui.go_root(ctx, root);
+            next_paint(ctx).await;
+            wait(60).await;
+        }
+    }
+    wait(3000).await;
+    let after = rss();
+    eprintln!(
+        "perf: memory {} MB before 60 rounds of switching, {} MB after ({:+} MB)",
+        before / 1024,
+        after / 1024,
+        (after as i64 - before as i64) / 1024
+    );
+    // Stay on one section: the others free their cards after half a
+    // minute, and the memory goes back to the system.
+    ui.go_root(ctx, "favs");
+    wait(40_000).await;
+    eprintln!("perf: memory after 40 s on one section {} MB", rss() / 1024);
+    if let Ok(maps) = std::fs::read_to_string("/proc/self/smaps") {
+        let mut by: std::collections::HashMap<String, u64> = Default::default();
+        let mut name = String::new();
+        for line in maps.lines() {
+            let first = line.split_whitespace().next().unwrap_or("");
+            if first.contains('-') && first.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                name = line
+                    .split_whitespace()
+                    .nth(5)
+                    .unwrap_or("[anonymous]")
+                    .to_string();
+            } else if let Some(v) = line.strip_prefix("Rss:") {
+                let kb: u64 = v.trim().trim_end_matches(" kB").trim().parse().unwrap_or(0);
+                *by.entry(name.clone()).or_default() += kb;
+            }
+        }
+        let mut v: Vec<_> = by.into_iter().collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.1));
+        for (n, kb) in v.iter().take(8) {
+            eprintln!("perf:   {:>5} MB {n}", kb / 1024);
+        }
+    }
+    eprintln!(
+        "perf: cores available {}",
+        std::thread::available_parallelism().map_or(0, |n| n.get())
+    );
+    for (name, secs) in thread_times().iter().take(12) {
+        eprintln!("perf: thread {name:<16} {secs:.2} s CPU");
+    }
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+}
+
+/// GNOME Shell search, asked over D-Bus as the Shell would: results for a
+/// query, and what the Shell shows for them.
+async fn shell_search_test(ctx: &Rc<Ctx>) {
+    use gtk::gio;
+    let Some(conn) = ctx.app.dbus_connection() else {
+        eprintln!("shell search: no D-Bus connection");
+        return;
+    };
+    let name = ctx.app.application_id().map(|s| s.to_string());
+    let call = |method: &str, args: glib::Variant| {
+        conn.call_future(
+            name.as_deref(),
+            crate::shell_search::OBJECT_PATH,
+            "org.gnome.Shell.SearchProvider2",
+            method,
+            Some(&args),
+            None,
+            gio::DBusCallFlags::NONE,
+            5000,
+        )
+    };
+    let query = ctx
+        .lib
+        .borrow()
+        .artists
+        .first()
+        .map(|a| {
+            a.name
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_lowercase()
+        })
+        .unwrap_or_default();
+    match call("GetInitialResultSet", (vec![query.clone()],).to_variant()).await {
+        Ok(r) => {
+            let (ids,): (Vec<String>,) = r.get().unwrap_or_default();
+            eprintln!("shell search: \"{query}\" → {ids:?}");
+            match call("GetResultMetas", (ids,).to_variant()).await {
+                Ok(m) => {
+                    let metas = m.child_value(0);
+                    for i in 0..metas.n_children().min(4) {
+                        let d = glib::VariantDict::new(Some(&metas.child_value(i)));
+                        eprintln!(
+                            "shell search:   {:?} — {:?} (icon: {})",
+                            d.lookup::<String>("name").ok().flatten(),
+                            d.lookup::<String>("description").ok().flatten(),
+                            d.contains("icon")
+                        );
+                    }
+                }
+                Err(e) => eprintln!("shell search: metas failed: {e}"),
+            }
+        }
+        Err(e) => eprintln!("shell search: failed: {e}"),
+    }
+}
+
+/// `RAAG_SEEK_TEST=1`: where the player bar's seek bar is, then its state
+/// while an outside script drags across it (scripts/seek-driver.py).
+async fn seek_test(ctx: &Rc<Ctx>) {
+    if std::env::var_os("RAAG_SEEK_TEST").is_none() {
+        return;
+    }
+    let ui = ctx.ui();
+    ui.window.maximize();
+    let ids: Vec<i64> = ctx.lib.borrow().visible().take(8).map(|t| t.id).collect();
+    ctx.play_ids(ids, 0, "Test");
+    glib::timeout_future_seconds(3).await;
+    let seek = ui.bar.debug_seek().clone();
+    let win = ui.window.clone();
+    if let Some(b) = seek.compute_bounds(&win) {
+        eprintln!("seek: bar {},{},{},{}", b.x(), b.y(), b.width(), b.height());
+    }
+    for _ in 0..90 {
+        let (frac, drag) = seek.debug_state();
+        let (open, bar) = ui.debug_sheet();
+        eprintln!(
+            "seek: {:.2} state open={open} bar={bar} frac={frac:.3} drag={drag:?} pos={} mapped={}",
+            glib::real_time() as f64 / 1e6,
+            ctx.player.position_ms(),
+            seek.is_mapped()
+        );
+        glib::timeout_future(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+/// `RAAG_STORE_SHOTS=<folder>` (with a demo library as RAAG_MUSIC_DIR, see
+/// demo.rs): a few weeks of made-up listening, then the store screenshots.
+async fn store_shots(ctx: &Rc<Ctx>, out: &std::path::Path) {
+    let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
+    std::fs::create_dir_all(out).ok();
+    let ui = ctx.ui();
+    ui.window.set_default_size(1200, 780);
+    // The demo library, scanned.
+    for _ in 0..120 {
+        if ctx.lib.borrow().tracks.len() >= 60 {
+            break;
+        }
+        wait(500).await;
+    }
+    wait(2000).await;
+    let tracks: Vec<(i64, String, String, u64)> = ctx
+        .lib
+        .borrow()
+        .visible()
+        .map(|t| (t.id, t.artist_line(), t.title.clone(), t.duration_ms))
+        .collect();
+    eprintln!("store: {} songs", tracks.len());
+
+    // Listening: favourite artists most, over the last three weeks.
+    if ctx.db.load_plays().unwrap_or_default().is_empty() {
+        let mut rng = fastrand::Rng::with_seed(7);
+        let now = crate::app::now();
+        let liked = ["Mira Sol", "Kavi Rao", "Arjun Vale", "Velvet Harbor"];
+        for (id, artist, _, dur) in &tracks {
+            let n = if liked.contains(&artist.as_str()) {
+                rng.u32(3..9)
+            } else {
+                rng.u32(0..3)
+            };
+            for _ in 0..n {
+                let ts = now - rng.i64(3600..21 * 86_400);
+                let skipped = rng.u8(0..10) == 0;
+                let listened = if skipped { dur / 5 } else { *dur };
+                ctx.db.insert_play(*id, ts, listened, !skipped, skipped);
+            }
+        }
+        *ctx.stats.borrow_mut() = crate::smart::Stats::from_plays(
+            &ctx.db.load_plays().unwrap_or_default(),
+            crate::app::now(),
+        );
+    }
+    for (id, _, title, _) in &tracks {
+        if [
+            "Write Me in Gold",
+            "Barsaat",
+            "Slow Tide",
+            "Neon Bazaar",
+            "Paper Moons",
+        ]
+        .contains(&title.as_str())
+            && !ctx.is_fav(*id)
+        {
+            ctx.toggle_fav(*id);
+        }
+    }
+    if ctx.playlists.borrow().is_empty() {
+        let ids: Vec<i64> = tracks
+            .iter()
+            .filter(|(_, a, _, _)| {
+                ["Mira Sol", "Juniper Lane", "Velvet Harbor"].contains(&a.as_str())
+            })
+            .take(12)
+            .map(|(id, ..)| *id)
+            .collect();
+        ctx.create_playlist("Road Trip", &ids);
+    }
+    let (tx, rx) = async_channel::bounded::<()>(1);
+    ctx.reload_library_then(move |_| {
+        let _ = tx.try_send(());
+    });
+    let _ = rx.recv().await;
+
+    // Playing the song with lyrics, a little way in.
+    let album: Vec<i64> = {
+        let lib = ctx.lib.borrow();
+        let mut v: Vec<&crate::library::Track> = lib
+            .visible()
+            .filter(|t| t.album == "Golden Hour Letters")
+            .collect();
+        v.sort_by_key(|t| t.track_no);
+        v.iter().map(|t| t.id).collect()
+    };
+    ctx.play_ids(album, 0, "Golden Hour Letters");
+    wait(1500).await;
+    ctx.player.seek_ms(30_500);
+    wait(1500).await;
+
+    // A fresh visit, so Home plans with the library and listening above.
+    ui.go_root(ctx, "all");
+    wait(800).await;
+    ui.go_root(ctx, "home");
+    wait(4000).await;
+    shot(ctx, &out.join("home.png").to_string_lossy()).await;
+
+    let key = ctx
+        .lib
+        .borrow()
+        .visible()
+        .find(|t| t.album == "Paper Moons")
+        .map(crate::library::album_key);
+    if let Some(key) = key {
+        ui.show_album(ctx, &key);
+        wait(2500).await;
+        shot(ctx, &out.join("album.png").to_string_lossy()).await;
+    }
+
+    ui.open_np(Some("lyrics"));
+    wait(1500).await;
+    ctx.player.seek_ms(29_000);
+    wait(3000).await;
+    shot(ctx, &out.join("lyrics.png").to_string_lossy()).await;
+    ui.close_np();
+    wait(1500).await;
+
+    ui.go_root(ctx, "all");
+    wait(2500).await;
+    shot(ctx, &out.join("songs.png").to_string_lossy()).await;
+
+    ui.go_root(ctx, "artists");
+    wait(2500).await;
+    shot(ctx, &out.join("artists.png").to_string_lossy()).await;
+
+    eprintln!("store: done");
+    ctx.player.pause();
+    ctx.app.quit();
 }

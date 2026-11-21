@@ -36,7 +36,7 @@ impl Ctx {
             .iter()
             .map(|p| (p.id, p.name.clone()))
             .collect();
-        crate::ui::widgets::set_playlist_menu(names);
+        crate::ui::menus::set_playlists(names);
         self.ui().sidebar.refresh_playlists(self);
         let live: Vec<(gtk::Widget, usize)> = {
             let mut ws = self.playlist_watchers.borrow_mut();
@@ -57,8 +57,173 @@ impl Ctx {
     pub(crate) fn save_playlist(self: &Rc<Self>, id: i64) {
         if let Some(p) = self.playlist(id) {
             self.db.set_playlist_tracks(id, &p.paths);
+            self.write_playlist_file(&p);
         }
         self.playlists_changed();
+    }
+
+    // ---------- playlist files (.m3u8) ----------
+
+    /// Where playlists are kept as `.m3u8` files: Raag's data folder.
+    pub(crate) fn playlists_dir(&self) -> std::path::PathBuf {
+        self.paths
+            .db
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("playlists")
+    }
+
+    /// A playlist's file (named after it; two with one name get the id).
+    fn playlist_file(&self, p: &Playlist) -> std::path::PathBuf {
+        use crate::library::m3u::file_stem;
+        let stem = file_stem(&p.name);
+        let shared = self
+            .playlists
+            .borrow()
+            .iter()
+            .any(|o| o.id != p.id && file_stem(&o.name).eq_ignore_ascii_case(&stem));
+        let stem = if shared {
+            format!("{stem} ({})", p.id)
+        } else {
+            stem
+        };
+        self.playlists_dir().join(format!("{stem}.m3u8"))
+    }
+
+    /// The `.m3u8` text of a playlist.
+    pub(crate) fn playlist_text(&self, p: &Playlist) -> String {
+        use crate::library::m3u::{Entry, write};
+        let lib = self.lib.borrow();
+        let info: Vec<(String, String, u64)> = p
+            .paths
+            .iter()
+            .map(|path| {
+                match lib
+                    .id_for_path(std::path::Path::new(path))
+                    .and_then(|id| lib.get(id))
+                {
+                    Some(t) => (t.title.clone(), t.artist_line(), t.duration_ms),
+                    None => (
+                        std::path::Path::new(path)
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        String::new(),
+                        0,
+                    ),
+                }
+            })
+            .collect();
+        let entries: Vec<Entry> = p
+            .paths
+            .iter()
+            .zip(&info)
+            .map(|(path, (title, artist, ms))| Entry {
+                path,
+                title,
+                artist,
+                duration_ms: *ms,
+            })
+            .collect();
+        write(&p.name, &entries)
+    }
+
+    fn write_playlist_file(&self, p: &Playlist) {
+        let file = self.playlist_file(p);
+        let result = std::fs::create_dir_all(self.playlists_dir())
+            .and_then(|_| std::fs::write(&file, self.playlist_text(p)));
+        if let Err(e) = result {
+            crate::log::warn(&format!("couldn't save {}: {e}", file.display()));
+        }
+    }
+
+    /// At startup: the files are the playlists. One edited by another app
+    /// wins; one without a file gets one; a new file becomes a playlist.
+    pub(crate) fn sync_playlist_files(self: &Rc<Self>) {
+        use crate::library::m3u::parse;
+        let dir = self.playlists_dir();
+        let mut known = std::collections::HashSet::new();
+        let lists = self.playlists.borrow().clone();
+        for p in &lists {
+            let file = self.playlist_file(p);
+            known.insert(file.clone());
+            match std::fs::read_to_string(&file) {
+                Ok(text) => {
+                    let (_, paths) = parse(&text, &dir);
+                    if paths != p.paths {
+                        self.db.set_playlist_tracks(p.id, &paths);
+                        if let Some(q) = self
+                            .playlists
+                            .borrow_mut()
+                            .iter_mut()
+                            .find(|q| q.id == p.id)
+                        {
+                            q.paths = paths;
+                        }
+                    }
+                }
+                Err(_) => self.write_playlist_file(p),
+            }
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for e in entries.filter_map(Result::ok) {
+            let path = e.path();
+            let m3u = path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("m3u8") || x.eq_ignore_ascii_case("m3u"));
+            if !m3u || known.contains(&path) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let (name, paths) = parse(&text, &dir);
+            let name = name.unwrap_or_else(|| {
+                path.file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Playlist".into())
+            });
+            if let Some(id) = self.db.create_playlist(&name, now()) {
+                self.db.set_playlist_tracks(id, &paths);
+                self.playlists
+                    .borrow_mut()
+                    .push(Playlist { id, name, paths });
+                crate::log::info(&format!("playlist found: {}", path.display()));
+            }
+        }
+    }
+
+    /// Export…: a copy of the playlist's file wherever you choose.
+    pub fn export_playlist(self: &Rc<Self>, id: i64) {
+        let Some(p) = self.playlist(id) else { return };
+        let text = self.playlist_text(&p);
+        let dialog = gtk::FileDialog::builder()
+            .title("Export Playlist")
+            .initial_name(format!("{}.m3u8", crate::library::m3u::file_stem(&p.name)))
+            .modal(true)
+            .build();
+        let c = self.clone();
+        dialog.save(
+            Some(&self.ui().window),
+            gio::Cancellable::NONE,
+            move |res| {
+                let Ok(file) = res else { return };
+                match file.replace_contents(
+                    text.as_bytes(),
+                    None,
+                    false,
+                    gio::FileCreateFlags::REPLACE_DESTINATION,
+                    gio::Cancellable::NONE,
+                ) {
+                    Ok(_) => c.ui().toast(&format!("Exported “{}”", p.name)),
+                    Err(e) => c
+                        .ui()
+                        .toast(&format!("Couldn’t export the playlist: {}", e.message())),
+                }
+            },
+        );
     }
 
     /// Paths of local songs (streams can't go in a playlist).
@@ -80,6 +245,9 @@ impl Ctx {
             paths: paths.clone(),
         });
         self.db.set_playlist_tracks(id, &paths);
+        if let Some(p) = self.playlist(id) {
+            self.write_playlist_file(&p);
+        }
         self.playlists_changed();
         self.ui().toast(&if paths.is_empty() {
             format!("Made “{name}”")
@@ -93,18 +261,76 @@ impl Ctx {
     }
 
     pub fn add_to_playlist(self: &Rc<Self>, id: i64, ids: &[i64]) {
+        let before = self.playlist(id).map(|p| p.paths);
         let Some((name, added)) = self.add_to_playlist_quietly(id, ids) else {
             return;
         };
         if added == 0 {
             self.ui().toast(&format!("Already in “{name}”"));
-        } else {
-            self.ui().toast(&if added == 1 {
-                format!("Added to “{name}”")
-            } else {
-                format!("Added {added} songs to “{name}”")
-            });
+            return;
         }
+        let title = if added == 1 {
+            format!("Added to “{name}”")
+        } else {
+            format!("Added {added} songs to “{name}”")
+        };
+        self.toast_undo_playlist(id, &title, before);
+    }
+
+    /// How many of `ids` (your files) are in playlist `id`, of how many.
+    pub fn in_playlist(&self, id: i64, ids: &[i64]) -> (usize, usize) {
+        let paths = self.paths_of(ids);
+        let n = self
+            .playlist(id)
+            .map_or(0, |p| paths.iter().filter(|x| p.paths.contains(x)).count());
+        (n, paths.len())
+    }
+
+    /// PlaylistPicker: all of `ids` already in the playlist → take them
+    /// out; otherwise put the missing ones in. A toast with Undo says which.
+    pub fn toggle_in_playlist(self: &Rc<Self>, id: i64, ids: &[i64]) {
+        let (n, of) = self.in_playlist(id, ids);
+        if of == 0 {
+            return;
+        }
+        if n < of {
+            return self.add_to_playlist(id, ids);
+        }
+        let before = self.playlist(id).map(|p| p.paths);
+        let paths: std::collections::HashSet<String> = self.paths_of(ids).into_iter().collect();
+        let name = {
+            let mut lists = self.playlists.borrow_mut();
+            let Some(p) = lists.iter_mut().find(|p| p.id == id) else {
+                return;
+            };
+            p.paths.retain(|x| !paths.contains(x));
+            p.name.clone()
+        };
+        self.save_playlist(id);
+        let title = if of == 1 {
+            format!("Removed from “{name}”")
+        } else {
+            format!("Removed {of} songs from “{name}”")
+        };
+        self.toast_undo_playlist(id, &title, before);
+    }
+
+    /// A toast whose Undo puts playlist `id` back as it was (`before`).
+    fn toast_undo_playlist(self: &Rc<Self>, id: i64, title: &str, before: Option<Vec<String>>) {
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(title))
+            .button_label("Undo")
+            .timeout(5)
+            .build();
+        let ctx = self.clone();
+        toast.connect_button_clicked(move |_| {
+            let Some(before) = before.clone() else { return };
+            if let Some(p) = ctx.playlists.borrow_mut().iter_mut().find(|p| p.id == id) {
+                p.paths = before;
+            }
+            ctx.save_playlist(id);
+        });
+        self.ui().add_toast(toast);
     }
 
     /// Add songs without a toast; returns the playlist's name and how many
@@ -126,6 +352,47 @@ impl Ctx {
             self.save_playlist(id);
         }
         Some((name, added))
+    }
+
+    /// Remove songs, with one Undo for all of them.
+    pub fn remove_songs_from_playlist(self: &Rc<Self>, id: i64, ids: &[i64]) {
+        let paths: std::collections::HashSet<String> = {
+            let lib = self.lib.borrow();
+            ids.iter()
+                .filter_map(|i| lib.get(*i))
+                .map(|t| t.path.to_string_lossy().into_owned())
+                .collect()
+        };
+        let (name, before) = {
+            let mut lists = self.playlists.borrow_mut();
+            let Some(p) = lists.iter_mut().find(|p| p.id == id) else {
+                return;
+            };
+            let before = p.paths.clone();
+            p.paths.retain(|x| !paths.contains(x));
+            if p.paths.len() == before.len() {
+                return;
+            }
+            (p.name.clone(), before)
+        };
+        let n = before.len() - self.playlist(id).map_or(0, |p| p.paths.len());
+        self.save_playlist(id);
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&format!(
+                "Removed {} from “{name}”",
+                crate::ui::widgets::plural(n, "song")
+            )))
+            .button_label("Undo")
+            .timeout(5)
+            .build();
+        let ctx = self.clone();
+        toast.connect_button_clicked(move |_| {
+            if let Some(p) = ctx.playlists.borrow_mut().iter_mut().find(|p| p.id == id) {
+                p.paths = before.clone();
+            }
+            ctx.save_playlist(id);
+        });
+        self.ui().add_toast(toast);
     }
 
     /// Remove a song, with Undo.
@@ -178,10 +445,18 @@ impl Ctx {
     }
 
     pub fn rename_playlist(self: &Rc<Self>, id: i64, name: &str) {
+        let old = self.playlist(id).map(|p| self.playlist_file(&p));
         if let Some(p) = self.playlists.borrow_mut().iter_mut().find(|p| p.id == id) {
             p.name = name.to_string();
         }
         self.db.rename_playlist(id, name);
+        // The file follows the name.
+        if let Some(old) = old {
+            let _ = std::fs::remove_file(old);
+        }
+        if let Some(p) = self.playlist(id) {
+            self.write_playlist_file(&p);
+        }
         self.playlists_changed();
         self.ui().playlist_renamed(id, name);
     }
@@ -190,6 +465,7 @@ impl Ctx {
         let Some(gone) = self.playlist(id) else {
             return;
         };
+        let _ = std::fs::remove_file(self.playlist_file(&gone));
         self.playlists.borrow_mut().retain(|p| p.id != id);
         self.db.delete_playlist(id);
         self.ui().playlist_deleted(id);
@@ -205,12 +481,11 @@ impl Ctx {
         let ctx = self.clone();
         toast.connect_button_clicked(move |_| {
             if let Some(new_id) = ctx.db.create_playlist(&gone.name, now()) {
-                ctx.db.set_playlist_tracks(new_id, &gone.paths);
                 ctx.playlists.borrow_mut().push(Playlist {
                     id: new_id,
                     ..gone.clone()
                 });
-                ctx.playlists_changed();
+                ctx.save_playlist(new_id);
             }
         });
         self.ui().add_toast(toast);

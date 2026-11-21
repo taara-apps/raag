@@ -104,6 +104,44 @@ pub struct GridPage {
     mixes: CardGrid<crate::smart::Mix>,
 }
 
+/// Albums: choose several and play or queue all their songs.
+impl super::selection::Selectable for GridPage {
+    fn set_selecting(&self, on: bool) {
+        self.albums.set_selecting(on);
+    }
+
+    fn select_all(&self) {
+        self.albums.selection().select_all();
+    }
+
+    fn selected_songs(&self) -> Vec<i64> {
+        let items = self.albums.items();
+        self.albums
+            .chosen()
+            .into_iter()
+            .filter_map(|i| items.get(i))
+            .flat_map(|a| a.tracks.iter().copied())
+            .collect()
+    }
+
+    fn n_selected(&self) -> u32 {
+        self.albums.selection().selection().size() as u32
+    }
+
+    fn on_changed(&self, f: Box<dyn Fn(u32)>) {
+        self.albums
+            .selection()
+            .connect_selection_changed(move |m, _, _| f(m.selection().size() as u32));
+    }
+
+    #[cfg(feature = "devtools")]
+    fn choose(&self, positions: &[u32]) {
+        for p in positions {
+            self.albums.selection().select_item(*p, false);
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum GridKind {
     Albums,
@@ -217,6 +255,10 @@ pub struct ListPage {
     /// Songs: the virtualized list's scroller.
     list_scroller: Option<gtk::ScrolledWindow>,
     list: Option<SongListView>,
+    /// Songs on wide windows: the sortable table (TrackList), with its own
+    /// Play All / Shuffle above it.
+    table: Option<Rc<super::tracktable::TrackTable>>,
+    views: Option<gtk::Stack>,
 }
 
 impl ListPage {
@@ -239,17 +281,95 @@ impl ListPage {
             .vexpand(true)
             .child(&clamp)
             .build();
+        // Wide: columns, sortable. Narrow: the two-line list above.
+        let table = super::tracktable::TrackTable::new(ctx, "All Songs", "songs-sort");
+        let bar = gtk::Box::builder()
+            .spacing(10)
+            .margin_top(18)
+            .margin_bottom(10)
+            .margin_start(24)
+            .margin_end(24)
+            .build();
+        let play = pill(Some("play"), "Play All", true);
+        let (c, t) = (ctx.clone(), Rc::downgrade(&table));
+        play.connect_clicked(move |_| {
+            if let Some(t) = t.upgrade() {
+                c.play_ids(t.ids(), 0, "All Songs");
+            }
+        });
+        let shuffle = pill(Some("shuffle"), "Shuffle", false);
+        let (c, t) = (ctx.clone(), Rc::downgrade(&table));
+        shuffle.connect_clicked(move |_| {
+            if let Some(t) = t.upgrade() {
+                c.shuffle_ids(&t.ids(), "All Songs");
+            }
+        });
+        bar.append(&play);
+        bar.append(&shuffle);
+        let wide = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        wide.append(&bar);
+        wide.append(&table.root);
+        // Sized by the view showing, not the larger of the two.
+        let views = gtk::Stack::builder()
+            .vexpand(true)
+            .vhomogeneous(false)
+            .hhomogeneous(false)
+            .build();
+        views.add_named(&wide, Some("table"));
+        views.add_named(&list_scroller, Some("list"));
+        on_width(&views, |v, wide| {
+            if let Some(v) = v.downcast_ref::<gtk::Stack>() {
+                v.set_visible_child_name(if wide { "table" } else { "list" });
+            }
+        });
         Rc::new(ListPage {
-            root: list_scroller.clone().upcast(),
+            root: views.clone().upcast(),
             content,
             favs: false,
             list_scroller: Some(list_scroller),
             list: Some(list),
+            table: Some(table),
+            views: Some(views),
         })
     }
 
-    /// The scrolled area, to keep its position across refreshes.
+    /// Test tour: sort the table by a column.
+    #[cfg(feature = "devtools")]
+    pub fn sort_by(&self, column: &str, descending: bool) {
+        if let Some(t) = &self.table {
+            t.sort_by(column, descending);
+        }
+    }
+
+    /// Tell `f` the count whenever the table's selection changes.
+    pub fn on_selection_changed(&self, f: Box<dyn Fn(u32)>) {
+        use super::selection::Selectable;
+        if let Some(t) = &self.table {
+            t.on_changed(f);
+        }
+    }
+
+    /// Songs can be chosen in its table (wide windows).
+    pub fn selectable(&self) -> Option<Rc<dyn super::selection::Selectable>> {
+        let (views, table) = (self.views.as_ref()?, self.table.as_ref()?);
+        (views.visible_child_name().as_deref() == Some("table"))
+            .then(|| table.clone() as Rc<dyn super::selection::Selectable>)
+    }
+
+    /// Album column only where there's room for it.
+    pub fn set_roomy(&self, roomy: bool) {
+        if let Some(t) = &self.table {
+            t.set_roomy(roomy);
+        }
+    }
+
+    /// The scrolled area showing, to keep its position across refreshes.
     pub fn scroller(&self) -> Option<gtk::ScrolledWindow> {
+        if let (Some(views), Some(t)) = (&self.views, &self.table)
+            && views.visible_child_name().as_deref() == Some("table")
+        {
+            return Some(t.root.clone());
+        }
         self.list_scroller
             .clone()
             .or_else(|| self.root.clone().downcast::<gtk::ScrolledWindow>().ok())
@@ -268,6 +388,9 @@ impl ListPage {
         if let Some(list) = &self.list {
             list.clear();
         }
+        if let Some(t) = &self.table {
+            t.clear();
+        }
     }
 
     pub fn favourites() -> Rc<Self> {
@@ -279,6 +402,8 @@ impl ListPage {
             favs: true,
             list_scroller: None,
             list: None,
+            table: None,
+            views: None,
         })
     }
 
@@ -322,7 +447,7 @@ impl ListPage {
                 &meta,
                 ids.clone(),
                 "Favourites",
-                false,
+                header_menu(ctx, ids.clone(), vec![]),
             ));
             sw.set_child(Some(&song_page(
                 ctx,
@@ -340,7 +465,11 @@ impl ListPage {
                 .collect();
             tracks.sort_by_key(|t| std::cmp::Reverse(t.1));
             let Some(list) = &self.list else { return };
-            list.set_ids(tracks.into_iter().map(|(id, _)| id).collect());
+            let ids: Vec<i64> = tracks.into_iter().map(|(id, _)| id).collect();
+            if let Some(t) = &self.table {
+                t.set_ids(ctx, &ids);
+            }
+            list.set_ids(ids);
             let bar = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             let play = pill(Some("play"), "Play All", false);
             let shuffle = pill(Some("shuffle"), "Shuffle", false);
@@ -357,6 +486,27 @@ impl ListPage {
 
 // ---------------------------------------------------------------- details
 
+/// The ⋮ menu of a header for a set of songs (album, mix, artist,
+/// playlist): the album menu for your files, the songs menu for streams.
+fn header_menu(
+    ctx: &Rc<Ctx>,
+    ids: Rc<Vec<i64>>,
+    artists: Vec<String>,
+) -> Option<Rc<dyn Fn() -> Option<gtk::gio::Menu>>> {
+    let c = ctx.clone();
+    Some(Rc::new(move || {
+        let lib = c.lib.borrow();
+        let first = ids.first().and_then(|id| lib.get(*id).cloned());
+        if first.as_ref().is_some_and(|t| !t.is_online()) {
+            Some(super::menus::album(&ids, &artists, first.as_ref()))
+        } else {
+            let tracks: Vec<crate::library::Track> =
+                ids.iter().filter_map(|id| lib.get(*id).cloned()).collect();
+            Some(super::menus::songs(&tracks, super::menus::Place::default()))
+        }
+    }))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn detail_header(
     ctx: &Rc<Ctx>,
@@ -367,7 +517,7 @@ fn detail_header(
     meta: &str,
     ids: Rc<Vec<i64>>,
     source: &str,
-    queue_btn: bool,
+    menu: Option<Rc<dyn Fn() -> Option<gtk::gio::Menu>>>,
 ) -> gtk::Widget {
     let b = gtk::Box::builder()
         .spacing(28)
@@ -405,7 +555,8 @@ fn detail_header(
         .line_spacing(10)
         .margin_top(14)
         .build();
-    let play = pill(Some("play"), "Play", false);
+    // DetailHeader: Play is the one suggested action.
+    let play = pill(Some("play"), "Play", true);
     let (c, i, s) = (ctx.clone(), ids.clone(), source.to_string());
     play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &s));
     let shuffle = pill(Some("shuffle"), "Shuffle", false);
@@ -413,12 +564,11 @@ fn detail_header(
     shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &s));
     buttons.append(&play);
     buttons.append(&shuffle);
-    if queue_btn {
-        let q = icon_button("add-queue", 16, "Add to queue", &["circular"]);
-        q.set_size_request(44, 44);
-        let (c, i, s) = (ctx.clone(), ids.clone(), source.to_string());
-        q.connect_clicked(move |_| c.enqueue(&i, &s));
-        buttons.append(&q);
+    // The same menu as right-clicking the album or songs.
+    if let Some(make) = menu {
+        let more = super::menus::button(&format!("More Options for {title}"), make);
+        more.set_size_request(44, 44);
+        buttons.append(&more);
     }
     info.append(&buttons);
     b.append(&info);
@@ -502,19 +652,56 @@ pub fn album_page(ctx: &Rc<Ctx>, key: &str) -> Option<(gtk::Widget, String, Stri
         &meta,
         ids.clone(),
         &a.title,
-        true,
+        header_menu(ctx, ids.clone(), first.artists.clone()),
     );
     content.append(&header);
     content.append(&track_list(ctx, ids, RowMode::Album, &a.title));
     Some((sw.upcast(), a.title, a.artist))
 }
 
+/// An artist's page (ArtistPage): a centred header, their five most
+/// played songs (Show All for the rest), their albums newest first, and
+/// albums by others they appear on.
 pub fn artist_page(ctx: &Rc<Ctx>, name: &str) -> Option<(gtk::Widget, String, String)> {
     let artist = ctx.lib.borrow().artist(name)?.clone();
-    let content = song_head(24);
+    let (sw, content) = page(960, 32, 28);
+    let key = crate::smart::names::key(&artist.name);
+    let (own, appears): (Vec<_>, Vec<_>) = {
+        let lib = ctx.lib.borrow();
+        let mut own = Vec::new();
+        let mut appears = Vec::new();
+        for a in lib
+            .albums
+            .iter()
+            .filter(|a| a.tracks.iter().any(|id| artist.tracks.contains(id)))
+        {
+            // Theirs when they're the album's artist (or the first credit).
+            let lead = a
+                .tracks
+                .first()
+                .and_then(|id| lib.get(*id))
+                .map(|t| crate::smart::names::key(t.primary_artist()));
+            if crate::smart::names::key(&a.artist) == key || lead.as_deref() == Some(key.as_str()) {
+                own.push(a.clone());
+            } else {
+                appears.push(a.clone());
+            }
+        }
+        (own, appears)
+    };
+    let newest_first = |v: &mut Vec<crate::library::Album>| {
+        v.sort_by(|x, y| y.year.cmp(&x.year).then(y.added_at.cmp(&x.added_at)))
+    };
+    let (mut own, mut appears) = (own, appears);
+    newest_first(&mut own);
+    newest_first(&mut appears);
+    let ids = Rc::new(artist.tracks.clone());
+
+    // Header, centred: picture, name, counts, then what to do.
     let cover = CoverThumb::new(180);
     cover.frame.add_css_class("round");
     cover.frame.add_css_class("hero-cover");
+    cover.frame.set_halign(gtk::Align::Center);
     if let Some(t) = artist
         .tracks
         .first()
@@ -522,64 +709,169 @@ pub fn artist_page(ctx: &Rc<Ctx>, name: &str) -> Option<(gtk::Widget, String, St
     {
         cover.load(ctx, &t);
     }
-    let albums: Vec<_> = {
-        let lib = ctx.lib.borrow();
-        lib.albums
-            .iter()
-            .filter(|a| a.tracks.iter().any(|id| artist.tracks.contains(id)))
-            .cloned()
-            .collect()
-    };
-    let kicker = match artist.collaborators.first() {
-        Some((c, _)) => format!("Artist · often with {c}"),
-        None => "Artist".into(),
-    };
-    let ids = Rc::new(artist.tracks.clone());
+    artist_picture(ctx, &artist.tracks, &cover);
+    let head = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .halign(gtk::Align::Center)
+        .build();
+    head.append(&cover.frame);
+    let title = gtk::Label::builder()
+        .label(&artist.name)
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .css_classes(["title-1", "detail-title"])
+        .margin_top(10)
+        .build();
+    head.append(&title);
     let meta = format!(
         "{} · {} · {} min",
-        plural(albums.len(), "release"),
+        plural(own.len() + appears.len(), "release"),
         plural(ids.len(), "song"),
         minutes(ctx, &ids)
     );
-    let header = detail_header(
-        ctx,
-        cover.frame.upcast(),
-        &kicker,
-        &artist.name,
-        None,
-        &meta,
-        ids.clone(),
-        &artist.name,
-        false,
-    );
-    // Smart extra: radio from this artist and their collaborators.
-    if let Some(buttons) = header
-        .last_child()
-        .and_then(|info| info.last_child())
-        .and_downcast::<adw::WrapBox>()
-    {
-        let radio = pill(Some("radio"), "Radio", false);
-        radio.set_tooltip_text(Some("This artist and their collaborators"));
-        let (c, seed) = (ctx.clone(), artist.tracks[0]);
-        radio.connect_clicked(move |_| c.start_radio(seed));
-        buttons.append(&radio);
+    let counts = gtk::Label::builder()
+        .label(&meta)
+        .css_classes(["dim-label"])
+        .build();
+    head.append(&counts);
+    let buttons = adw::WrapBox::builder()
+        .child_spacing(10)
+        .line_spacing(10)
+        .halign(gtk::Align::Center)
+        .margin_top(10)
+        .build();
+    let play = pill(Some("play"), "Play", true);
+    let (c, i, n) = (ctx.clone(), ids.clone(), artist.name.clone());
+    play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &n));
+    buttons.append(&play);
+    let shuffle = pill(Some("shuffle"), "Shuffle", false);
+    let (c, i, n) = (ctx.clone(), ids.clone(), artist.name.clone());
+    shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &n));
+    buttons.append(&shuffle);
+    let radio = pill(Some("radio"), "Radio", false);
+    radio.set_tooltip_text(Some("This artist and the people they work with"));
+    let (c, seed) = (ctx.clone(), artist.tracks[0]);
+    radio.connect_clicked(move |_| c.start_radio(seed));
+    buttons.append(&radio);
+    if let Some(make) = header_menu(ctx, ids.clone(), vec![]) {
+        let more = super::menus::button(&format!("More Options for {}", artist.name), make);
+        more.set_size_request(44, 44);
+        buttons.append(&more);
     }
-    content.append(&header);
-    content.append(&label("Releases", &["section-title-17"]));
-    let g = grid(2);
-    for a in &albums {
-        g.append(&album_card(ctx, a, 148, a.year.map(|y| y.to_string())));
+    head.append(&buttons);
+    content.append(&head);
+
+    // Most Played: five, then Show All.
+    let most: Vec<i64> = {
+        let stats = ctx.stats.borrow();
+        let mut by_plays: Vec<(i64, u32)> = artist
+            .tracks
+            .iter()
+            .map(|id| (*id, stats.get(*id).map_or(0, |s| s.completes)))
+            .collect();
+        by_plays.sort_by_key(|p| std::cmp::Reverse(p.1));
+        by_plays.into_iter().take(5).map(|(id, _)| id).collect()
+    };
+    let bar = gtk::Box::builder().spacing(6).build();
+    let h = label("Most Played", &["title-3"]);
+    h.set_hexpand(true);
+    h.set_accessible_role(gtk::AccessibleRole::Heading);
+    bar.append(&h);
+    if ids.len() > most.len() {
+        let all = gtk::Button::builder()
+            .label(format!("Show All {}", ids.len()))
+            .css_classes(["flat"])
+            .valign(gtk::Align::Center)
+            .build();
+        let (c, i, n) = (ctx.clone(), ids.clone(), artist.name.clone());
+        all.connect_clicked(move |_| {
+            c.ui()
+                .show_songs(&c, &format!("Songs by {n}"), &n, i.clone())
+        });
+        bar.append(&all);
     }
-    content.append(&g);
-    content.append(&label("Songs", &["section-title-17"]));
-    let sw = scroller(&song_page(
+    content.append(&bar);
+    content.append(&track_list(
         ctx,
-        &content,
-        ids,
+        Rc::new(most),
         RowMode::Artist,
         &artist.name,
     ));
+
+    // Their albums, then the ones they appear on.
+    for (heading, albums) in [("Albums", &own), ("Appears On", &appears)] {
+        if albums.is_empty() {
+            continue;
+        }
+        let h = label(heading, &["title-3"]);
+        h.set_accessible_role(gtk::AccessibleRole::Heading);
+        content.append(&h);
+        let g = grid(2);
+        for a in albums.iter() {
+            g.append(&album_card(ctx, a, 148, a.year.map(|y| y.to_string())));
+        }
+        content.append(&g);
+    }
     Some((sw.upcast(), artist.name.clone(), "Artist".into()))
+}
+
+/// Show `artist.jpg` (or .png) from the music folder, next to their albums,
+/// when there is one; read off the main loop. Raag never downloads images.
+fn artist_picture(ctx: &Rc<Ctx>, tracks: &[i64], cover: &CoverThumb) {
+    let dirs: Vec<std::path::PathBuf> = {
+        let lib = ctx.lib.borrow();
+        let mut dirs = Vec::new();
+        for t in tracks
+            .iter()
+            .filter_map(|id| lib.get(*id))
+            .filter(|t| !t.is_online())
+            .take(30)
+        {
+            for d in [t.path.parent(), t.path.parent().and_then(|p| p.parent())]
+                .into_iter()
+                .flatten()
+            {
+                if !dirs.iter().any(|x: &std::path::PathBuf| x == d) {
+                    dirs.push(d.to_path_buf());
+                }
+            }
+        }
+        dirs
+    };
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let found = dirs
+            .iter()
+            .flat_map(|d| ["artist.jpg", "artist.jpeg", "artist.png"].map(|n| d.join(n)))
+            .find(|p| p.is_file())
+            .and_then(|p| gtk::gdk::Texture::from_filename(&p).ok());
+        let _ = tx.send_blocking(found);
+    });
+    let (frame, image) = (cover.frame.downgrade(), cover.frame.first_child());
+    gtk::glib::spawn_future_local(async move {
+        if let (Ok(Some(tex)), Some(_), Some(img)) = (
+            rx.recv().await,
+            frame.upgrade(),
+            image.and_downcast::<gtk::Image>(),
+        ) {
+            img.set_paintable(Some(&tex));
+        }
+    });
+}
+
+/// All of a set of songs, on their own page ("Songs by …").
+pub fn songs_page(ctx: &Rc<Ctx>, title: &str, ids: Rc<Vec<i64>>) -> gtk::Widget {
+    let head = song_head(16);
+    let t = gtk::Label::builder()
+        .label(title)
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["title-1", "detail-title"])
+        .build();
+    head.append(&t);
+    head.append(&label(&plural(ids.len(), "song"), &["dim-label"]));
+    scroller(&song_page(ctx, &head, ids, RowMode::Artist, title)).upcast()
 }
 
 /// A playlist you made: header with Play / Shuffle / More, then its songs,
@@ -614,7 +906,7 @@ pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, Str
                 &meta,
                 ids.clone(),
                 &pl.name,
-                true,
+                header_menu(&c, ids.clone(), vec![]),
             );
             if let Some(buttons) = header
                 .last_child()
@@ -624,6 +916,7 @@ pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, Str
                 let menu = gtk::gio::Menu::new();
                 for (label, action) in [
                     ("Rename…", "app.playlist-rename"),
+                    ("Export…", "app.playlist-export"),
                     ("Delete Playlist", "app.playlist-delete"),
                 ] {
                     let item = gtk::gio::MenuItem::new(Some(label), None);
@@ -927,7 +1220,16 @@ fn playlist_songs(ctx: &Rc<Ctx>, id: i64, name: &str, ids: Rc<Vec<i64>>) -> gtk:
             .child(&row_box)
             .activatable(true)
             .build();
-        attach_track_menu(&row, t);
+        let song = t.clone();
+        super::menus::attach(
+            &row,
+            Rc::new(move || {
+                Some(super::menus::songs(
+                    std::slice::from_ref(&song),
+                    super::menus::Place { playlist: Some(id) },
+                ))
+            }),
+        );
         let tid = t.id;
         ctx.watch_now(&row, move |w, cur, _| {
             if cur == Some(tid) {
@@ -962,17 +1264,22 @@ pub fn mix_page(ctx: &Rc<Ctx>, id: &str) -> Option<(gtk::Widget, String, String)
         &meta,
         ids.clone(),
         &m.name,
-        true,
+        header_menu(ctx, ids.clone(), vec![]),
     ));
     let sw = scroller(&song_page(ctx, &head, ids, RowMode::Both, &m.name));
     Some((sw.upcast(), m.name, "Mix".into()))
 }
 
+/// How many of each kind Search shows before "Show All".
+const PER_GROUP: usize = 5;
+
+/// Search results (Search guide), the whole library, closest first and
+/// forgiving typos: Songs, Albums and Artists, five of each with Show All,
+/// then songs whose lyrics match. Nothing: a compact No Results.
 pub fn search_page(ctx: &Rc<Ctx>, query: &str) -> (gtk::Widget, usize) {
     let (sw, content) = page(1180, 24, 20);
-    // Fuzzy, closest first (typos, missing spaces and accents forgiven).
     let q = crate::smart::search::Query::new(query);
-    let (albums, ids) = {
+    let (albums, artists, ids) = {
         let lib = ctx.lib.borrow();
         let mut albums: Vec<(f32, &crate::library::Album)> = lib
             .albums
@@ -983,67 +1290,163 @@ pub fn search_page(ctx: &Rc<Ctx>, query: &str) -> (gtk::Widget, usize) {
         albums.sort_by(|a, b| b.0.total_cmp(&a.0));
         let albums: Vec<_> = albums
             .into_iter()
-            .take(12)
+            .take(60)
             .map(|(_, a)| a.clone())
+            .collect();
+        let mut artists: Vec<(f32, &crate::library::Artist)> = lib
+            .artists
+            .iter()
+            .filter_map(|a| Some((q.score(&[(&a.name, 3.0)])?, a)))
+            .collect();
+        artists.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let artists: Vec<(String, Vec<i64>)> = artists
+            .into_iter()
+            .take(60)
+            .map(|(_, a)| (a.name.clone(), a.tracks.clone()))
             .collect();
         let mut songs: Vec<(f32, i64)> = lib
             .visible()
             .filter_map(|t| Some((t.search_score(&q)?, t.id)))
             .collect();
         songs.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let ids: Vec<i64> = songs.into_iter().take(40).map(|(_, id)| id).collect();
-        (albums, ids)
+        let ids: Vec<i64> = songs.into_iter().take(200).map(|(_, id)| id).collect();
+        (albums, artists, ids)
     };
     // Lyrics: songs not already found by name.
     let lyric_hits: Vec<(i64, String)> = ctx
-        .search_lyrics(query, 30)
+        .search_lyrics(query, 60)
         .into_iter()
         .filter(|h| !ids.contains(&h.id))
-        .take(20)
         .map(|h| (h.id, h.line))
         .collect();
-    let n = albums.len() + ids.len() + lyric_hits.len();
+    let n = albums.len() + artists.len() + ids.len() + lyric_hits.len();
     if n == 0 {
         let empty = adw::StatusPage::builder()
-            .title("No Results Found")
-            .description(format!(
-                "Nothing in your library matches “{}”.",
-                gtk::glib::markup_escape_text(query.trim())
-            ))
+            .icon_name("system-search-symbolic")
+            .title("No Results")
+            .description("Try a different search.")
+            .css_classes(["compact"])
             .vexpand(true)
             .build();
-        let i = icon("search", 96);
-        i.add_css_class("dim-label");
-        empty.set_child(Some(&i));
         content.append(&empty);
         return (sw.upcast(), 0);
     }
-    if !albums.is_empty() {
-        content.append(&label("Albums", &["section-title-17"]));
-        let g = grid(2);
-        for a in &albums {
-            g.append(&album_card(ctx, a, 148, None));
-        }
-        content.append(&g);
-    }
+    let q = query.trim().to_string();
     if !ids.is_empty() {
-        let l = label("Songs", &["section-title-17"]);
-        l.set_margin_top(8);
-        content.append(&l);
+        let all = Rc::new(ids);
+        let (c, a, q2) = (ctx.clone(), all.clone(), q.clone());
+        content.append(&group_head(
+            "Songs",
+            all.len(),
+            Box::new(move || {
+                let w = songs_page(&c, &format!("Songs Matching “{q2}”"), a.clone());
+                c.ui()
+                    .show_from_search(&c, w, "Songs".into(), format!("Matching “{q2}”"));
+            }),
+        ));
+        let five: Vec<i64> = all.iter().take(PER_GROUP).copied().collect();
         content.append(&track_list(
             ctx,
-            Rc::new(ids),
+            Rc::new(five),
             RowMode::Both,
             "Search Results",
         ));
     }
+    if !albums.is_empty() {
+        let all = Rc::new(albums);
+        let (c, a, q2) = (ctx.clone(), all.clone(), q.clone());
+        content.append(&group_head(
+            "Albums",
+            all.len(),
+            Box::new(move || {
+                let (sw, page) = page(1180, 24, 20);
+                let g = grid(2);
+                for al in a.iter() {
+                    g.append(&album_card(&c, al, 148, None));
+                }
+                page.append(&g);
+                c.ui().show_from_search(
+                    &c,
+                    sw.upcast(),
+                    "Albums".into(),
+                    format!("Matching “{q2}”"),
+                );
+            }),
+        ));
+        let g = grid(2);
+        for a in all.iter().take(PER_GROUP) {
+            g.append(&album_card(ctx, a, 148, None));
+        }
+        content.append(&g);
+    }
+    if !artists.is_empty() {
+        let all = Rc::new(artists);
+        let artist_grid = |c: &Rc<Ctx>, list: &[(String, Vec<i64>)]| {
+            let g = grid(2);
+            for (name, tracks) in list {
+                let card = ArtistCard::new(c, 120);
+                card.fill(c, name, tracks);
+                g.append(&card.root);
+            }
+            g
+        };
+        let (c, a, q2) = (ctx.clone(), all.clone(), q.clone());
+        content.append(&group_head(
+            "Artists",
+            all.len(),
+            Box::new(move || {
+                let (sw, page) = page(1180, 24, 20);
+                page.append(&artist_grid(&c, &a));
+                c.ui().show_from_search(
+                    &c,
+                    sw.upcast(),
+                    "Artists".into(),
+                    format!("Matching “{q2}”"),
+                );
+            }),
+        ));
+        content.append(&artist_grid(ctx, &all[..all.len().min(PER_GROUP)]));
+    }
     if !lyric_hits.is_empty() {
-        let l = label("In Lyrics", &["section-title-17"]);
-        l.set_margin_top(8);
-        content.append(&l);
-        content.append(&lyric_list(ctx, lyric_hits, "Search Results"));
+        let all = Rc::new(lyric_hits);
+        let (c, a, q2) = (ctx.clone(), all.clone(), q.clone());
+        content.append(&group_head(
+            "In Lyrics",
+            all.len(),
+            Box::new(move || {
+                let (sw, page) = page(960, 24, 20);
+                page.append(&lyric_list(&c, a.to_vec(), "Search Results"));
+                c.ui().show_from_search(
+                    &c,
+                    sw.upcast(),
+                    "In Lyrics".into(),
+                    format!("Matching “{q2}”"),
+                );
+            }),
+        ));
+        let five: Vec<(i64, String)> = all.iter().take(PER_GROUP).cloned().collect();
+        content.append(&lyric_list(ctx, five, "Search Results"));
     }
     (sw.upcast(), n)
+}
+
+/// A group's heading, with Show All when there are more than five.
+fn group_head(title: &str, total: usize, show_all: Box<dyn Fn()>) -> gtk::Box {
+    let bar = gtk::Box::builder().spacing(6).margin_top(8).build();
+    let h = label(title, &["title-3"]);
+    h.set_hexpand(true);
+    h.set_accessible_role(gtk::AccessibleRole::Heading);
+    bar.append(&h);
+    if total > PER_GROUP {
+        let all = gtk::Button::builder()
+            .label(format!("Show All {total}"))
+            .css_classes(["flat"])
+            .valign(gtk::Align::Center)
+            .build();
+        all.connect_clicked(move |_| show_all());
+        bar.append(&all);
+    }
+    bar
 }
 
 // ---------------------------------------------------------------- YouTube Music
@@ -1285,7 +1688,7 @@ pub async fn fill_online_collection(
         &meta,
         ids.clone(),
         &coll.title,
-        true,
+        header_menu(ctx, ids.clone(), vec![]),
     );
     if let Some(buttons) = header
         .last_child()
@@ -1367,7 +1770,7 @@ pub async fn fill_online_artist(
         &meta,
         ids.clone(),
         &a.name,
-        true,
+        header_menu(ctx, ids.clone(), vec![]),
     ));
     if !ids.is_empty() {
         content.append(&label("Top songs", &["section-title-17"]));

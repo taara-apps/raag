@@ -86,8 +86,24 @@ fn safe(s: &str) -> String {
 
 /// Moves each file to `<root>/<Artist>/<Album>/<name>`. Never overwrites.
 pub fn import(files: &[PathBuf], root: &Path) -> (usize, Vec<String>) {
-    let mut moved = 0;
-    let mut errors = Vec::new();
+    let placed = place(files, root, false);
+    (placed.songs.len(), placed.errors)
+}
+
+/// What `place` made in the library.
+#[derive(Debug, Default)]
+pub struct Placed {
+    /// The songs at their new places.
+    pub songs: Vec<PathBuf>,
+    /// Lyrics files brought along with them.
+    pub extras: Vec<PathBuf>,
+    pub errors: Vec<String>,
+}
+
+/// Put each file at `<root>/<Artist>/<Album>/<name>`, copying it (the
+/// original stays where it is) or moving it. Never overwrites.
+pub fn place(files: &[PathBuf], root: &Path, copy: bool) -> Placed {
+    let mut out = Placed::default();
     for f in files {
         let (album, artist) = lofty::read_from_path(f)
             .ok()
@@ -107,27 +123,91 @@ pub fn import(files: &[PathBuf], root: &Path) -> (usize, Vec<String>) {
         let Some(name) = f.file_name() else { continue };
         let target = dir.join(name);
         if target.exists() {
-            errors.push(format!(
+            out.errors.push(format!(
                 "{} is already in your library",
                 name.to_string_lossy()
             ));
             continue;
         }
-        let result = std::fs::create_dir_all(&dir).and_then(|_| {
-            std::fs::rename(f, &target)
-                .or_else(|_| std::fs::copy(f, &target).and_then(|_| std::fs::remove_file(f)))
-        });
-        match result {
+        let carry = |from: &Path, to: &Path| -> std::io::Result<()> {
+            if copy {
+                std::fs::copy(from, to).map(|_| ())
+            } else {
+                std::fs::rename(from, to)
+                    .or_else(|_| std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from)))
+            }
+        };
+        match std::fs::create_dir_all(&dir).and_then(|_| carry(f, &target)) {
             Ok(()) => {
-                moved += 1;
                 // Bring a synced lyrics file along.
                 let lrc = f.with_extension("lrc");
-                if lrc.exists() {
-                    let _ = std::fs::rename(&lrc, target.with_extension("lrc"));
+                let lrc_to = target.with_extension("lrc");
+                if lrc.exists() && !lrc_to.exists() && carry(&lrc, &lrc_to).is_ok() {
+                    out.extras.push(lrc_to);
                 }
+                out.songs.push(target);
             }
-            Err(e) => errors.push(format!("{}: {e}", name.to_string_lossy())),
+            Err(e) => {
+                // A half-written copy is no song.
+                if copy {
+                    let _ = std::fs::remove_file(&target);
+                }
+                out.errors.push(format!("{}: {e}", name.to_string_lossy()));
+            }
         }
     }
-    (moved, errors)
+    out
+}
+
+/// Undo a copying `place`: remove the copies it made, and the folders it
+/// made for them once they're empty (never `root` itself).
+pub fn take_back(placed: &Placed, root: &Path) {
+    for f in placed.songs.iter().chain(&placed.extras) {
+        let _ = std::fs::remove_file(f);
+        let mut dir = f.parent();
+        while let Some(d) = dir {
+            if d == root || !d.starts_with(root) || std::fs::remove_dir(d).is_err() {
+                break;
+            }
+            dir = d.parent();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::scanner::make_song;
+
+    #[test]
+    fn dropped_songs_are_copied_and_undo_takes_only_the_copies() {
+        let base = std::env::temp_dir().join(format!("raag-place-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let from = base.join("Desktop");
+        let root = base.join("Music");
+        let kept = root.join("Artist/Other.wav");
+        make_song(&kept, "Other", "Artist", "", 1).unwrap();
+        let song = from.join("song.wav");
+        make_song(&song, "Song", "Artist", "Album", 1).unwrap();
+        std::fs::write(from.join("song.lrc"), "[00:01.00]la").unwrap();
+
+        let placed = place(std::slice::from_ref(&song), &root, true);
+        let target = root.join("Artist/Album/song.wav");
+        assert_eq!(placed.songs, [target.clone()]);
+        assert_eq!(placed.extras, [root.join("Artist/Album/song.lrc")]);
+        assert!(song.exists() && from.join("song.lrc").exists());
+        assert_eq!(
+            std::fs::read(&song).unwrap(),
+            std::fs::read(&target).unwrap()
+        );
+
+        // Dropped again: already there, nothing overwritten.
+        let again = place(std::slice::from_ref(&song), &root, true);
+        assert!(again.songs.is_empty() && again.errors.len() == 1);
+
+        take_back(&placed, &root);
+        assert!(!root.join("Artist/Album").exists());
+        assert!(kept.exists() && song.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }

@@ -71,6 +71,8 @@ struct Inner {
     mono: gst::Element,
     balance: gst::Element,
     meter: gst::Element,
+    /// ReplayGain: By Album, By Track or Off (see `ReplayGain`).
+    replaygain: Arc<ReplayGain>,
     /// pulsesink, whose `device` picks the output (None in test runs).
     sink: Option<gst::Element>,
     bus_watch: RefCell<Option<gst::bus::BusWatchGuard>>,
@@ -139,8 +141,29 @@ impl Player {
             )
             .build()?;
         let upmix = gst::ElementFactory::make("audioconvert").build()?;
+        // ReplayGain: a volume set from each song's tags as they pass, so a
+        // song's gain starts exactly where the song does (gapless too).
+        let rg_volume = gst::ElementFactory::make("volume")
+            .name("replaygain")
+            .build()?;
+        let replaygain = Arc::new(ReplayGain::new(rg_volume.clone()));
+        let rg = replaygain.clone();
+        if let Some(pad) = rg_volume.static_pad("sink") {
+            pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+                if let Some(gst::PadProbeData::Event(ev)) = &info.data {
+                    match ev.view() {
+                        gst::EventView::StreamStart(_) => rg.new_song(),
+                        gst::EventView::Tag(t) => rg.tags(t.tag()),
+                        _ => {}
+                    }
+                }
+                gst::PadProbeReturn::Ok
+            });
+        }
         let filter = gst::Bin::with_name("channels");
-        let chain = [&upmix, &stereo, &mono, &balance, &meter, &spectrum];
+        let chain = [
+            &upmix, &rg_volume, &stereo, &mono, &balance, &meter, &spectrum,
+        ];
         filter.add_many(chain)?;
         gst::Element::link_many(chain)?;
         filter.add_pad(&gst::GhostPad::with_target(
@@ -153,7 +176,7 @@ impl Player {
         // Screenshot runs must stay silent without touching the real
         // stream volume, which PipeWire remembers per app.
         let mut audio_sink = None;
-        if crate::debug::active() || crate::debug::silent() {
+        if crate::debug::active() || crate::debug::silent() || cfg!(test) {
             let sink = gst::ElementFactory::make("fakesink")
                 .property("sync", true)
                 .build()?;
@@ -194,6 +217,7 @@ impl Player {
             mono,
             balance,
             meter,
+            replaygain,
             sink: audio_sink,
             bus_watch: RefCell::new(None),
             queue: RefCell::default(),
@@ -509,6 +533,27 @@ impl Player {
     }
 
     /// Remove an upcoming or past item (never the one playing).
+    /// Clear what's up next (the playing song stays); returns what was
+    /// cleared, for Undo.
+    pub fn clear_upcoming(&self) -> Vec<i64> {
+        let Some(cur) = self.0.index.get() else {
+            return vec![];
+        };
+        let gone: Vec<i64> = {
+            let mut q = self.0.queue.borrow_mut();
+            if cur + 1 >= q.len() {
+                return vec![];
+            }
+            q.split_off(cur + 1)
+        };
+        if let Some(orig) = self.0.unshuffled.borrow_mut().as_mut() {
+            orig.retain(|x| !gone.contains(x));
+        }
+        self.prepare_gapless();
+        self.emit(PlayerEvent::QueueChanged);
+        gone
+    }
+
     pub fn remove(&self, index: usize) -> Option<i64> {
         let cur = self.0.index.get()?;
         if index == cur {
@@ -573,6 +618,11 @@ impl Player {
         }
         self.prepare_gapless();
         self.emit(PlayerEvent::QueueChanged);
+    }
+
+    /// ReplayGain by album, by track, or off (right away, also mid-song).
+    pub fn set_replaygain(&self, mode: RgMode) {
+        self.0.replaygain.set_mode(mode);
     }
 
     /// Mix both channels into each ear (takes effect while playing).
@@ -821,7 +871,7 @@ impl Player {
             }
             MessageView::Error(e) => {
                 let text = e.error().to_string();
-                eprintln!("raag: playback error: {text} {:?}", e.debug());
+                crate::log::error(&format!("playback error: {text} {:?}", e.debug()));
                 self.emit(PlayerEvent::Error(text));
                 self.skip_broken();
             }
@@ -978,5 +1028,186 @@ mod channel_tests {
             after > -20.0,
             "right plays after switching to mono ({after} dB)"
         );
+    }
+}
+
+/// How ReplayGain levels songs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RgMode {
+    /// Albums keep their own dynamics (quiet songs stay quiet).
+    Album,
+    /// Every song at about the same loudness.
+    Track,
+    Off,
+}
+
+/// A song's ReplayGain tags: (track gain, track peak, album gain, album
+/// peak); gains in dB, peaks as a fraction of full scale.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct RgTags {
+    pub track_gain: Option<f64>,
+    pub track_peak: Option<f64>,
+    pub album_gain: Option<f64>,
+    pub album_peak: Option<f64>,
+}
+
+/// The volume for `tags` in `mode`: the gain (falling back to the other
+/// kind when one is missing), never so much that the peak would clip.
+pub fn rg_volume(mode: RgMode, tags: &RgTags) -> f64 {
+    let (gain, peak) = match mode {
+        RgMode::Off => return 1.0,
+        RgMode::Album => (
+            tags.album_gain.or(tags.track_gain),
+            tags.album_peak.or(tags.track_peak),
+        ),
+        RgMode::Track => (
+            tags.track_gain.or(tags.album_gain),
+            tags.track_peak.or(tags.album_peak),
+        ),
+    };
+    let Some(gain) = gain else { return 1.0 };
+    let mut v = 10f64.powf(gain / 20.0);
+    if let Some(peak) = peak.filter(|p| *p > 0.0) {
+        v = v.min(1.0 / peak);
+    }
+    v.clamp(0.0, 4.0)
+}
+
+/// ReplayGain on the audio chain's `volume`, fed from the stream (it runs
+/// on GStreamer's thread as tags pass, and on ours when the mode changes).
+struct ReplayGain {
+    volume: gst::Element,
+    state: Mutex<(RgMode, RgTags)>,
+}
+
+impl ReplayGain {
+    fn new(volume: gst::Element) -> Self {
+        ReplayGain {
+            volume,
+            state: Mutex::new((RgMode::Album, RgTags::default())),
+        }
+    }
+
+    fn apply(&self, mode: RgMode, tags: &RgTags) {
+        self.volume.set_property("volume", rg_volume(mode, tags));
+    }
+
+    fn set_mode(&self, mode: RgMode) {
+        let mut s = self.state.lock().unwrap();
+        s.0 = mode;
+        self.apply(s.0, &s.1);
+    }
+
+    /// A new song begins: no gain until its tags say.
+    fn new_song(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.1 = RgTags::default();
+        self.apply(s.0, &s.1);
+    }
+
+    fn tags(&self, tags: &gst::TagListRef) {
+        use gst::tags::{AlbumGain, AlbumPeak, TrackGain, TrackPeak};
+        let mut s = self.state.lock().unwrap();
+        let t = &mut s.1;
+        if let Some(v) = tags.get::<TrackGain>() {
+            t.track_gain = Some(v.get());
+        }
+        if let Some(v) = tags.get::<TrackPeak>() {
+            t.track_peak = Some(v.get());
+        }
+        if let Some(v) = tags.get::<AlbumGain>() {
+            t.album_gain = Some(v.get());
+        }
+        if let Some(v) = tags.get::<AlbumPeak>() {
+            t.album_peak = Some(v.get());
+        }
+        let (mode, tags) = (s.0, s.1);
+        drop(s);
+        self.apply(mode, &tags);
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    /// A player that never makes a sound: every song is "still being
+    /// looked up", so nothing loads, and its output is a fake sink.
+    fn player() -> Player {
+        gst::init().unwrap();
+        Player::new(
+            Box::new(|_| Resolve::Pending),
+            Box::new(|_| vec![]),
+            Box::new(|ids, _| ids.to_vec()),
+        )
+        .unwrap()
+    }
+
+    /// One test, so one player: its timers use GLib's global main loop,
+    /// which only one test thread can own at a time.
+    #[test]
+    fn the_queue() {
+        play_next_clear_and_undo();
+        removing_and_moving_keep_the_playing_song();
+    }
+
+    fn play_next_clear_and_undo() {
+        let p = player();
+        p.restore(vec![1, 2, 3, 4, 5], 1, 0);
+        assert_eq!(p.queue(), (vec![1, 2, 3, 4, 5], Some(1)));
+        p.enqueue_next(9);
+        assert_eq!(p.queue().0, [1, 2, 9, 3, 4, 5]);
+        // Clear keeps what's played and what's playing.
+        let gone = p.clear_upcoming();
+        assert_eq!(gone, [9, 3, 4, 5]);
+        assert_eq!(p.queue(), (vec![1, 2], Some(1)));
+        // Undo puts them back after it.
+        p.enqueue(&gone);
+        assert_eq!(p.queue().0, [1, 2, 9, 3, 4, 5]);
+        // Nothing after the last song: nothing to clear.
+        p.restore(vec![1, 2], 1, 0);
+        assert!(p.clear_upcoming().is_empty());
+    }
+
+    fn removing_and_moving_keep_the_playing_song() {
+        let p = player();
+        p.restore(vec![1, 2, 3, 4, 5], 2, 0);
+        // The playing song can't be removed; one before it shifts it.
+        assert_eq!(p.remove(2), None);
+        assert_eq!(p.remove(0), Some(1));
+        assert_eq!(p.queue(), (vec![2, 3, 4, 5], Some(1)));
+        // Moving a song past the playing one.
+        p.move_item(3, 0);
+        assert_eq!(p.queue().0, [5, 2, 3, 4]);
+        assert_eq!(p.current(), Some(3));
+    }
+}
+
+#[cfg(test)]
+mod rg_tests {
+    use super::*;
+
+    #[test]
+    fn replaygain_levels_and_never_clips() {
+        let tags = RgTags {
+            track_gain: Some(-6.0),
+            track_peak: Some(0.9),
+            album_gain: Some(-3.0),
+            album_peak: Some(0.95),
+        };
+        assert!((rg_volume(RgMode::Track, &tags) - 0.501).abs() < 0.01);
+        assert!((rg_volume(RgMode::Album, &tags) - 0.708).abs() < 0.01);
+        assert_eq!(rg_volume(RgMode::Off, &tags), 1.0);
+        // A quiet song turned up stops where its peak would clip.
+        let quiet = RgTags {
+            track_gain: Some(12.0),
+            track_peak: Some(0.5),
+            ..Default::default()
+        };
+        assert!((rg_volume(RgMode::Track, &quiet) - 2.0).abs() < 1e-9);
+        // Only track tags: By Album uses them.
+        assert!((rg_volume(RgMode::Album, &quiet) - 2.0).abs() < 1e-9);
+        // No tags: unchanged.
+        assert_eq!(rg_volume(RgMode::Album, &RgTags::default()), 1.0);
     }
 }

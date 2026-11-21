@@ -8,6 +8,8 @@ Raag finds the songs on your computer, shows their lyrics in time with the
 music and learns what you like. Everything works offline, and nothing leaves
 your computer unless you turn it on.
 
+![Raag's Home: picks for right now, a line from a song you love, and shelves that learn](data/screenshots/01-home.png)
+
 Raag is a GNOME app built with GTK 4, libadwaita and GStreamer, in Rust. It is
 free and open source under the GNU General Public License, version 3 or later
 (see [License](#license)).
@@ -45,6 +47,9 @@ free and open source under the GNU General Public License, version 3 or later
 - Search also looks inside lyrics and shows the line that matched.
 - Punjabi and Hindi titles and lyrics can be found by typing them in English,
   in your own spelling ("saade taan do", "pyar", "zindagi").
+- Songs, albums and artists show up in the GNOME search (the Activities
+  overview), even when Raag is closed. Flatpak keeps this off at first: turn
+  on Raag in Settings → Search.
 
 **Listening**
 
@@ -73,7 +78,7 @@ table below).
 ### Ready-built (x86_64)
 
 Download `raag-<version>-x86_64-linux.tar.gz` from the
-[Releases page](https://github.com/navekuhar/raag/releases), then:
+[Releases page](https://github.com/taara-apps/raag/releases), then:
 
 ```sh
 tar xf raag-*-x86_64-linux.tar.gz
@@ -97,8 +102,8 @@ Building takes a few minutes the first time.
   current releases; see the table below.
 - **GTK 4**, **GStreamer** with the base and good plugins, and the libav
   plugin to play AAC (`.m4a`) files, which is what YouTube Music downloads are.
-- **PipeWire's tools** (`pw-dump`) for the list of outputs in the Audio
-  Output panel.
+- **`pactl` or PipeWire's tools** (`pw-dump`) for the list of outputs in the
+  Audio Output panel.
 - **Rust 1.96 or later**. Some distros package an older one; if
   `rustc --version` says less, install Rust with [rustup](https://rustup.rs)
   instead:
@@ -158,7 +163,7 @@ libav plugins, `glib-compile-schemas` and `pw-dump`, plus Rust from rustup.
 #### 2. Build and install
 
 ```sh
-git clone https://github.com/navekuhar/raag.git
+git clone https://github.com/taara-apps/raag.git
 cd raag
 cargo run --release          # try it without installing
 ./scripts/install-local.sh   # install for your user
@@ -223,11 +228,12 @@ flatpak run io.github.taara_apps.Raag.Devel
 
 It's a development build, `io.github.taara_apps.Raag.Devel`, with a striped
 header bar, so it installs next to a release and shows up separately in the
-app grid. It keeps its own library and settings. Inside it, Raag starts gytmdl's Python, `pw-dump` and Settings
-on your computer through `flatpak-spawn --host`, so YouTube Music and the
-list of outputs work and the sandbox itself never reads your browser's
-login. That needs host access (`--talk-name=org.freedesktop.Flatpak`),
-which Flathub doesn't allow, so a Flathub build will need another way.
+app grid. It keeps its own library and settings. Nothing runs outside the
+sandbox: the Flatpak bundles what YouTube Music needs (ytmusicapi, yt-dlp and
+QuickJS, see `build-aux/python-youtube.json` and `build-aux/quickjs.json`),
+lists outputs with the runtime's `pactl`, and opens Sound settings over
+D-Bus. For signing in it may read the known browser profile folders, read-only,
+and the keyring entry a Chrome-family browser keeps its cookie key in.
 
 ## Brand: Taara
 
@@ -355,10 +361,11 @@ That keeps the window responsive without locks around shared state.
 
 **YouTube Music** (`src/online/`, `data/ytmusic_helper.py`)
 
-- Raag doesn't bundle a YouTube client. It runs a small Python helper with the
-  Python of your own gytmdl install, which already has `ytmusicapi`, `yt-dlp`
-  and `mutagen`. The helper starts with `-I`, so it ignores your environment
-  and current folder.
+- Raag runs a small Python helper with `ytmusicapi` and `yt-dlp`. In the
+  Flatpak they're bundled, with QuickJS for YouTube's JavaScript challenges;
+  elsewhere the helper uses the Python of your own gytmdl install, and Deno.
+  The helper starts with `-I`, so it ignores your environment and current
+  folder.
 - Raag and the helper talk in JSON lines over stdin and stdout, one request at
   a time, from a single worker thread. Everything that comes back is checked
   (IDs, URLs) before Raag uses it.
@@ -395,9 +402,10 @@ There is no telemetry, no account with Raag, and no server of its own.
 ## YouTube Music
 
 Search all of YouTube Music, stream it and download what you want to keep.
-This needs [gytmdl](https://github.com/glomatico/gytmdl) installed with pipx
-(Raag uses its Python, which comes with `ytmusicapi`, `yt-dlp` and `mutagen`),
-and Deno for YouTube's JavaScript challenges.
+The Flatpak has everything this needs. Running Raag outside a Flatpak, it
+needs [gytmdl](https://github.com/glomatico/gytmdl) installed with pipx (Raag
+uses its Python, which comes with `ytmusicapi` and `yt-dlp`), and Deno for
+YouTube's JavaScript challenges.
 
 - Downloads are tagged with title, artists, album, track number, year and
   cover, and filed as `Album Artist/Album/NN Title.m4a`. Existing files are
@@ -409,7 +417,8 @@ and Deno for YouTube's JavaScript challenges.
   you're signed in to music.youtube.com with: Firefox or a browser built on it
   (LibreWolf, Zen, Floorp, Waterfox), or Brave, Chrome, Chromium, Edge, Opera,
   Vivaldi or Whale, installed natively, as a Flatpak or as a Snap.
-  Chromium-based browsers also need `pipx inject gytmdl secretstorage`.
+  Outside the Flatpak, Chromium-based browsers also need
+  `pipx inject gytmdl secretstorage`.
 - Downloads go to `~/Music/Music Download/YouTube Music/`.
 - This is unofficial, and using it goes against YouTube's Terms of Service.
 

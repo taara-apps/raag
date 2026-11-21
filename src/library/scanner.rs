@@ -206,7 +206,7 @@ fn run(
             }
             Err(e) => {
                 // Unreadable right now (often mid-download); try again next scan.
-                eprintln!("raag: skipping {}: {e}", path.display());
+                crate::log::warn(&format!("skipping {}: {e}", path.display()));
                 if known.contains_key(&path_str) {
                     seen.insert(path_str);
                 }
@@ -239,6 +239,26 @@ fn run(
     // version's scan): give it back.
     db.compact_if_sparse();
     Ok(summary)
+}
+
+/// Genre, mood, beats per minute and language from a file's tag, when
+/// they say something.
+fn traits(tag: &lofty::tag::Tag) -> (Option<String>, Option<String>, Option<u32>, Option<String>) {
+    let text = |k: ItemKey| {
+        tag.get_string(k).map(|v| v.trim().to_string()).filter(|v| {
+            !v.is_empty() && !matches!(v.to_lowercase().as_str(), "other" | "unknown" | "none")
+        })
+    };
+    let bpm = text(ItemKey::IntegerBpm)
+        .or_else(|| text(ItemKey::Bpm))
+        .and_then(|b| b.split(['.', ',']).next()?.trim().parse::<u32>().ok())
+        .filter(|b| (40..=250).contains(b));
+    (
+        text(ItemKey::Genre),
+        text(ItemKey::Mood),
+        bpm,
+        text(ItemKey::Language),
+    )
 }
 
 fn read_track(
@@ -282,6 +302,7 @@ fn read_track(
         row.source_id = tag
             .items()
             .find_map(|it| it.value().text().and_then(names::youtube_id));
+        (row.genre, row.mood, row.bpm, row.language) = traits(tag);
         picture = tag
             .pictures()
             .iter()
@@ -324,6 +345,40 @@ fn read_track(
     Ok(row)
 }
 
+/// Read `paths` again now, though they were only just changed (Raag wrote
+/// their details): the index takes their new tags at once.
+pub fn reread(
+    db_path: &Path,
+    roots: &[PathBuf],
+    cover_dir: &Path,
+    paths: &[PathBuf],
+) -> Result<()> {
+    let db = Db::open(db_path)?;
+    let mut palettes = HashMap::new();
+    db.begin()?;
+    for path in paths {
+        let (Some(path_str), Ok(meta)) = (path.to_str(), std::fs::metadata(path)) else {
+            continue;
+        };
+        let root = roots
+            .iter()
+            .find(|r| path.starts_with(r))
+            .cloned()
+            .unwrap_or_else(|| path.parent().unwrap_or(path).to_path_buf());
+        match read_track(path, &root, cover_dir, &db, &mut palettes) {
+            Ok(mut row) => {
+                row.path = path_str.to_string();
+                row.mtime = meta.modified().map(unix).unwrap_or(0);
+                row.size = meta.len() as i64;
+                db.upsert(&row)?;
+            }
+            Err(e) => crate::log::warn(&format!("cannot read {}: {e}", path.display())),
+        }
+    }
+    db.commit()?;
+    Ok(())
+}
+
 /// cover.jpg / folder.jpg / "<same name>.jpg|webp" next to the file.
 fn sidecar_cover(path: &Path) -> Option<Vec<u8>> {
     let dir = path.parent()?;
@@ -348,7 +403,7 @@ pub fn cache_cover(bytes: &[u8], key: &str, cover_dir: &Path) -> Option<String> 
         if !path.exists() {
             let thumb = img.thumbnail(size, size).to_rgb8();
             if let Err(e) = thumb.save_with_format(&path, image::ImageFormat::Jpeg) {
-                eprintln!("raag: cannot cache cover: {e}");
+                crate::log::warn(&format!("cannot cache cover: {e}"));
             }
         }
     }
@@ -367,9 +422,185 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
+/// A small but real song for tests: a fifth of a second of quiet 8 kHz
+/// WAV, tagged with title, artist, album and track number, dated an hour
+/// ago (so scans don't take it for a download in progress).
+#[cfg(any(test, feature = "devtools"))]
+pub fn make_song(path: &Path, title: &str, artist: &str, album: &str, track: u32) -> Result<()> {
+    use lofty::config::WriteOptions;
+    use lofty::tag::{Tag, TagType};
+    let rate: u32 = 8000;
+    let samples = rate / 5;
+    let data = samples * 2;
+    let mut wav = Vec::with_capacity(44 + data as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data.to_le_bytes());
+    wav.resize(44 + data as usize, 0);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, &wav)?;
+    let mut tag = Tag::new(TagType::RiffInfo);
+    tag.set_title(title.to_string());
+    tag.set_artist(artist.to_string());
+    tag.set_album(album.to_string());
+    tag.set_track(track);
+    tag.save_to_path(path, WriteOptions::default())?;
+    let hour_ago = SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(hour_ago)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scan `roots` into the database at `db` (as the app does, in full).
+    fn scan(db: &Path, roots: &[PathBuf], covers: &Path) -> ScanSummary {
+        let (tx, _rx) = async_channel::unbounded();
+        run(db, roots, covers, &tx).unwrap()
+    }
+
+    /// The library index is a cache: rebuilt from the folders it keeps
+    /// every song's id (and so its plays); deleted, it comes back from the
+    /// folders; a file gone, its song goes.
+    #[test]
+    fn the_index_rebuilds_from_the_folders() {
+        let base = std::env::temp_dir().join(format!("raag-index-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let music = base.join("Music");
+        let covers = base.join("covers");
+        let db_path = base.join("library.db");
+        for (i, title) in ["One", "Two", "Three"].iter().enumerate() {
+            let path = music.join(format!("Artist/Album/{:02} {title}.wav", i + 1));
+            make_song(&path, title, "Artist", "Album", i as u32 + 1).unwrap();
+        }
+        let roots = [music.clone()];
+
+        let first = scan(&db_path, &roots, &covers);
+        assert_eq!(first.added.len(), 3);
+        let db = Db::open(&db_path).unwrap();
+        let rows = db.load_tracks().unwrap();
+        let mut titles: Vec<_> = rows.iter().filter_map(|r| r.title.clone()).collect();
+        titles.sort();
+        assert_eq!(titles, ["One", "Three", "Two"]);
+        let ids = |db: &Db| {
+            let mut v: Vec<(String, i64)> = db
+                .load_tracks()
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.path, r.id))
+                .collect();
+            v.sort();
+            v
+        };
+        let before = ids(&db);
+        db.insert_play(before[0].1, 1_700_000_000, 1000, true, false);
+
+        // Rebuilt from the folders: every file read again, same ids.
+        db.forget_index();
+        let again = scan(&db_path, &roots, &covers);
+        assert_eq!(again.updated, 3);
+        assert_eq!(ids(&db), before);
+        assert_eq!(db.load_plays().unwrap().len(), 1);
+
+        // Deleted altogether: back from the folders.
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", db_path.display()));
+        }
+        assert_eq!(scan(&db_path, &roots, &covers).added.len(), 3);
+
+        // A file gone: its song goes.
+        std::fs::remove_file(&before[0].0).unwrap();
+        assert_eq!(scan(&db_path, &roots, &covers).removed, 1);
+        assert_eq!(Db::open(&db_path).unwrap().load_tracks().unwrap().len(), 2);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Details written by the TagEditor reach the index at once (though
+    /// the file was only just changed), keeping the song's id; Undo too.
+    #[test]
+    fn edited_songs_are_read_again_at_once() {
+        use crate::library::tags::{self, Changes, Field};
+        let base = std::env::temp_dir().join(format!("raag-reread-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let music = base.join("Music");
+        let covers = base.join("covers");
+        let db_path = base.join("library.db");
+        let song = music.join("Artist/Album/01 One.wav");
+        make_song(&song, "One", "Artist", "Album", 1).unwrap();
+        let roots = [music.clone()];
+        scan(&db_path, &roots, &covers);
+        let db = Db::open(&db_path).unwrap();
+        let row = |db: &Db| db.load_tracks().unwrap().remove(0);
+        let id = row(&db).id;
+
+        let undo = tags::apply(
+            &song,
+            &Changes {
+                fields: vec![(Field::Title, "Uno".into()), (Field::Track, "7".into())],
+                cover: None,
+            },
+        )
+        .unwrap();
+        // A scan would leave a file this fresh for later…
+        assert_eq!(scan(&db_path, &roots, &covers).pending, 1);
+        assert_eq!(row(&db).title.as_deref(), Some("One"));
+        // …a re-read takes it now.
+        reread(&db_path, &roots, &covers, std::slice::from_ref(&song)).unwrap();
+        let now = row(&db);
+        assert_eq!(
+            (now.id, now.title.as_deref(), now.track_no),
+            (id, Some("Uno"), Some(7))
+        );
+
+        tags::restore(&song, &undo).unwrap();
+        reread(&db_path, &roots, &covers, std::slice::from_ref(&song)).unwrap();
+        let back = row(&db);
+        assert_eq!(
+            (back.title.as_deref(), back.track_no),
+            (Some("One"), Some(1))
+        );
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn genre_mood_bpm_and_language_are_read() {
+        use lofty::tag::{Tag, TagType};
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::Genre, "Punjabi; Hip Hop".into());
+        tag.insert_text(ItemKey::Mood, "Energetic".into());
+        tag.insert_text(ItemKey::IntegerBpm, "96".into());
+        tag.insert_text(ItemKey::Language, "pan".into());
+        assert_eq!(
+            traits(&tag),
+            (
+                Some("Punjabi; Hip Hop".into()),
+                Some("Energetic".into()),
+                Some(96),
+                Some("pan".into())
+            )
+        );
+        // Placeholders and nonsense say nothing.
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::Genre, "Other".into());
+        tag.insert_text(ItemKey::IntegerBpm, "0".into());
+        assert_eq!(traits(&tag), (None, None, None, None));
+    }
 
     /// A music folder with links that loop back into it and into /proc (as
     /// a Flatpak build folder inside ~/Music has): each song is found once,
@@ -409,6 +640,6 @@ mod tests {
         assert!(!allowed_dir(Path::new("/run/host/proc")));
         assert!(!allowed_dir(Path::new("/sys/class")));
         assert!(allowed_dir(Path::new("/run/media/nave/USB/Music")));
-        assert!(allowed_dir(Path::new("/home/nave/Music")));
+        assert!(allowed_dir(Path::new("/home/someone/Music")));
     }
 }

@@ -62,52 +62,8 @@ Adw.ToastOverlay toasts {
                   action-name: "app.toggle-sidebar";
                 }
 
-                title-widget: Gtk.Stack title_stack {
-                  hhomogeneous: false;
-                  transition-type: crossfade;
-
-                  Gtk.StackPage {
-                    name: "sections";
-
-                    child: Adw.ToggleGroup sections {
-                      valign: center;
-
-                      styles [
-                        "round",
-                      ]
-
-                      Adw.Toggle {
-                        name: "all";
-                        label: _("All");
-                        tooltip: _("All Songs");
-                      }
-
-                      Adw.Toggle {
-                        name: "mixes";
-                        label: _("Mixes");
-                        tooltip: _("Mixes");
-                      }
-
-                      Adw.Toggle {
-                        name: "albums";
-                        label: _("Albums");
-                        tooltip: _("Albums");
-                      }
-
-                      Adw.Toggle {
-                        name: "artists";
-                        label: _("Artists");
-                        tooltip: _("Artists");
-                      }
-                    };
-                  }
-
-                  Gtk.StackPage {
-                    name: "title";
-
-                    child: Adw.WindowTitle title {};
-                  }
-                };
+                // Where you are: the section's name, and how much is in it.
+                title-widget: Adw.WindowTitle title {};
 
                 [end]
                 Gtk.MenuButton menu_button {
@@ -120,6 +76,36 @@ Adw.ToastOverlay toasts {
                 Gtk.ToggleButton search_button {
                   icon-name: "system-search-symbolic";
                   tooltip-text: _("Search");
+                }
+
+                // Songs and Albums: choose several to act on together.
+                [end]
+                Gtk.Button select_button {
+                  icon-name: "selection-mode-symbolic";
+                  tooltip-text: _("Select");
+                  action-name: "app.select";
+                  visible: false;
+                }
+              }
+
+              // SelectionMode: while choosing, this replaces the header.
+              [top]
+              Adw.HeaderBar select_header {
+                visible: false;
+                show-back-button: false;
+
+                [start]
+                Gtk.Button {
+                  label: _("Cancel");
+                  action-name: "app.select-cancel";
+                }
+
+                title-widget: Adw.WindowTitle select_title {};
+
+                [end]
+                Gtk.Button {
+                  label: _("Select All");
+                  action-name: "app.select-all";
                 }
               }
 
@@ -166,6 +152,41 @@ Adw.ToastOverlay toasts {
               Adw.Banner banner {
                 button-label: _("Preferences");
                 action-name: "app.preferences";
+              }
+
+              // SelectionMode: what to do with everything chosen.
+              [bottom]
+              Gtk.ActionBar select_bar {
+                revealed: false;
+                // Not just slid away: hidden, so it doesn't claim width.
+                visible: false;
+
+                [start]
+                Gtk.Button select_play {
+                  label: _("Play");
+                  action-name: "app.selection-play";
+                  styles [
+                    "suggested-action",
+                  ]
+                }
+
+                [start]
+                Gtk.Button select_next {
+                  label: _("Play Next");
+                  action-name: "app.selection-play-next";
+                }
+
+                [start]
+                Gtk.Button select_queue {
+                  label: _("Add to Queue");
+                  action-name: "app.selection-queue";
+                }
+
+                [start]
+                Gtk.MenuButton select_playlist {
+                  label: _("Add to Playlist");
+                  direction: up;
+                }
               }
 
               // Scanning, downloads and library tools (Progress).

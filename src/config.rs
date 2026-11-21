@@ -17,6 +17,9 @@ pub const APP_NAME: &str = "Raag";
 /// Where build.rs puts the interface files and other resources.
 pub const RESOURCES: &str = "/io/github/taara_apps/Raag";
 
+/// Where people can support Taara's work (also the metainfo's donation link).
+pub const DONATE_URL: &str = "https://ko-fi.com/taaraapps";
+
 pub struct Paths {
     pub db: PathBuf,
     pub covers: PathBuf,
@@ -54,11 +57,11 @@ fn renamed(base: &Path, may_move: &mut Option<bool>) -> PathBuf {
     match std::fs::rename(&old, &new) {
         Ok(()) => new,
         Err(e) => {
-            eprintln!(
-                "raag: couldn’t move {} to {}: {e}",
+            crate::log::warn(&format!(
+                "couldn’t move {} to {}: {e}",
                 old.display(),
                 new.display()
-            );
+            ));
             old
         }
     }

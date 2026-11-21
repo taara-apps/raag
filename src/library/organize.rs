@@ -6,10 +6,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use lofty::config::WriteOptions;
-use lofty::prelude::*;
-use lofty::tag::Tag;
-
 use super::Library;
 use super::db::{Db, TrackRow};
 use crate::smart::names;
@@ -340,31 +336,28 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Fills in only what's missing; existing tags are never changed.
+/// Fills in only what's missing; existing tags are never changed (and
+/// everything else in the file is kept, see `tags`).
 fn write_tags(f: &TagFix) -> Result<(), String> {
-    let mut file = lofty::read_from_path(&f.path).map_err(|e| e.to_string())?;
-    let kind = file.primary_tag_type();
-    if file.primary_tag().is_none() {
-        file.insert_tag(Tag::new(kind));
+    use super::tags::{self, Changes, Field};
+    let now = tags::read(&f.path)?;
+    let fields = [
+        (Field::Title, &f.title),
+        (Field::Artist, &f.artist),
+        (Field::Album, &f.album),
+    ]
+    .into_iter()
+    .filter_map(|(field, v)| Some((field, v.clone()?)))
+    .filter(|(field, _)| now.get(*field).is_empty())
+    .collect();
+    let changes = Changes {
+        fields,
+        cover: None,
+    };
+    if !changes.is_empty() {
+        tags::apply(&f.path, &changes)?;
     }
-    let tag = file.primary_tag_mut().ok_or("no tag")?;
-    if let Some(t) = &f.title
-        && tag.title().is_none()
-    {
-        tag.set_title(t.clone());
-    }
-    if let Some(a) = &f.artist
-        && tag.artist().is_none()
-    {
-        tag.set_artist(a.clone());
-    }
-    if let Some(a) = &f.album
-        && tag.album().is_none()
-    {
-        tag.set_album(a.clone());
-    }
-    file.save_to_path(&f.path, WriteOptions::default())
-        .map_err(|e| e.to_string())
+    Ok(())
 }
 
 #[cfg(test)]

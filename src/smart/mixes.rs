@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use super::stats::{Stats, hour_slot};
+use super::stats::{Stats, hour_slot, part_of_day};
 use crate::library::{Library, Track};
 use crate::smart::names;
 
@@ -157,8 +157,9 @@ impl<'a> Brain<'a> {
         out
     }
 
-    /// Songs that sound like they belong after `seed`: same artists, then
-    /// their collaborators, weighted by affinity.
+    /// Songs that belong after `seed`: ones you've played with it, the
+    /// same artists and their collaborators, and ones alike in genre, mood
+    /// and sound, weighted by affinity.
     pub fn radio(
         &self,
         seed: i64,
@@ -196,12 +197,15 @@ impl<'a> Brain<'a> {
                 } else {
                     0.8
                 };
+                // Played together with the seed (and finished): the
+                // strongest sign two songs belong side by side.
+                let together = self.stats.link_between(seed, t.id).clamp(-1.0, 4.0);
+                // Alike by genre, mood, language and sound.
+                let alike = seed_t.traits.likeness(&t.traits);
+                let like = (1.0 + 3.0 * shared + 1.5 * near + 1.5 * together + alike).max(0.2);
                 (
                     t.id,
-                    self.affinity(t)
-                        * (1.0 + 3.0 * shared + 1.5 * near)
-                        * mood
-                        * (0.75 + rng.f32() * 0.5),
+                    self.affinity(t) * like * mood * (0.75 + rng.f32() * 0.5),
                 )
             })
             .collect();
@@ -213,11 +217,11 @@ impl<'a> Brain<'a> {
     }
 
     fn slot_mix_title(&self) -> &'static str {
-        match self.slot {
-            0 | 1 => "Late night mix",
-            2 | 3 => "Morning mix",
-            4 => "Afternoon mix",
-            5 | 6 => "Evening mix",
+        match part_of_day(self.slot) {
+            "late night" => "Late night mix",
+            "early morning" | "morning" => "Morning mix",
+            "afternoon" => "Afternoon mix",
+            "evening" => "Evening mix",
             _ => "Night mix",
         }
     }
@@ -240,10 +244,11 @@ impl<'a> Brain<'a> {
 
     /// The generated mixes: the one for this time of day first.
     pub fn mixes(&self) -> Vec<Mix> {
-        let now_label = match self.slot {
-            0 | 1 | 7 => "For tonight",
-            5 | 6 => "For this evening",
-            _ => "For right now",
+        let now_label = match part_of_day(self.slot) {
+            "late night" | "night" => "For tonight",
+            "early morning" | "morning" => "For this morning",
+            "afternoon" => "For this afternoon",
+            _ => "For this evening",
         };
         let mut out = Vec::new();
         for shelf in self.shelves() {
@@ -301,6 +306,44 @@ impl<'a> Brain<'a> {
         shelves.push(Shelf {
             title: self.slot_mix_title().into(),
             tracks: mix,
+        });
+
+        // The library's own mixes (Mixes guide): what you played last,
+        // what you play most, and what arrived last. Songs you have, one
+        // copy of each.
+        let local: Vec<&&Track> = visible
+            .iter()
+            .filter(|t| !t.is_online() && t.duplicate_of.is_none())
+            .collect();
+        let mut recent: Vec<(i64, i64)> = local
+            .iter()
+            .filter_map(|t| {
+                let s = self.stats.get(t.id)?;
+                (s.plays > 0).then_some((t.id, s.last_played))
+            })
+            .collect();
+        recent.sort_by_key(|r| std::cmp::Reverse(r.1));
+        shelves.push(Shelf {
+            title: "Recently played".into(),
+            tracks: recent.into_iter().take(50).map(|r| r.0).collect(),
+        });
+        let mut most: Vec<(i64, u32, u32)> = local
+            .iter()
+            .filter_map(|t| {
+                let s = self.stats.get(t.id)?;
+                (s.completes > 0).then_some((t.id, s.completes, s.plays))
+            })
+            .collect();
+        most.sort_by_key(|m| std::cmp::Reverse((m.1, m.2)));
+        shelves.push(Shelf {
+            title: "Most played".into(),
+            tracks: most.into_iter().take(50).map(|m| m.0).collect(),
+        });
+        let mut added: Vec<(i64, i64)> = local.iter().map(|t| (t.id, t.added_at)).collect();
+        added.sort_by_key(|a| std::cmp::Reverse(a.1));
+        shelves.push(Shelf {
+            title: "Recently added".into(),
+            tracks: added.into_iter().take(50).map(|a| a.0).collect(),
         });
 
         // Artist & friends for the artists you love (or have most of)
@@ -384,4 +427,57 @@ fn title_case(s: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::db::{PlayRow, TrackRow};
+
+    const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn recently_played_most_played_and_recently_added() {
+        let rows: Vec<TrackRow> = (1..=6)
+            .map(|i| TrackRow {
+                id: i,
+                path: format!("/m/{i}.flac"),
+                title: Some(format!("Song {i}")),
+                artist: Some(format!("Artist {}", i % 2)),
+                album: Some(format!("Album {i}")),
+                duration_ms: 180_000,
+                added_at: NOW - (10 - i) * DAY,
+                ..Default::default()
+            })
+            .collect();
+        let lib = Library::build(rows);
+        let play = |id: i64, ago: i64| PlayRow {
+            track_id: id,
+            ts: NOW - ago,
+            listened_ms: 180_000,
+            completed: true,
+            skipped: false,
+        };
+        // 2 played most; 4 played last; 1 longest ago.
+        let plays = [
+            play(1, 9 * DAY),
+            play(2, 5 * DAY),
+            play(2, 4 * DAY),
+            play(2, 3 * DAY),
+            play(4, DAY),
+        ];
+        let stats = Stats::from_plays(&plays, NOW);
+        let mixes = Brain::new(&lib, &stats, NOW).mixes();
+        let mix = |name: &str| {
+            mixes
+                .iter()
+                .find(|m| m.name == name)
+                .unwrap_or_else(|| panic!("no {name}"))
+                .tracks
+                .clone()
+        };
+        assert_eq!(mix("Recently Played"), [4, 2, 1]);
+        assert_eq!(mix("Most Played")[0], 2);
+        assert_eq!(mix("Recently Added"), [6, 5, 4, 3, 2, 1]);
+    }
 }

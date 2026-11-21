@@ -7,6 +7,7 @@
 #   scripts/headless-test.sh gestures   touchpad swipes sent through mutter's
 #                                       remote desktop interface
 #   scripts/headless-test.sh dnd        drag rows in Up Next and a playlist
+#   scripts/headless-test.sh seek       drag across the player bar's seek bar
 #   scripts/headless-test.sh bench      startup time, CPU, memory and threads
 #   scripts/headless-test.sh scroll     what a full-window restyle costs per
 #                                       page, then two-finger scrolls on each
@@ -38,6 +39,13 @@ elif [ "$mode" = dnd ]; then
   sleep 2
   kill "$a" 2>/dev/null || true
   grep -E "^dnd: .* order" "$work/app.log" | uniq
+elif [ "$mode" = seek ]; then
+  RAAG_SEEK_TEST=1 timeout 300 "$app" >"$work/app.log" 2>&1 &
+  a=$!
+  python3 "$scripts/seek-driver.py" "$work/app.log"
+  sleep 3
+  kill "$a" 2>/dev/null || true
+  grep -E "^seek: " "$work/app.log" | uniq -c
 elif [ "$mode" = scroll ]; then
   RAAG_SCROLL_TEST=1 RAAG_PROFILE=1 timeout 300 "$app" >"$work/app.log" 2>&1 &
   a=$!

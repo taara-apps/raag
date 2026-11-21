@@ -385,7 +385,18 @@ mod cover_imp {
                 );
             }
             s.push_rounded_clip(&rr);
+            let swap = vibe.cover_swap.get();
+            let prev = vibe.prev_cover.borrow().clone().filter(|_| swap < 1.0);
             match vibe.cover.borrow().as_ref() {
+                // Cross-fading from the last song's cover.
+                Some(tex) if prev.is_some() => {
+                    if let Some(old) = &prev {
+                        s.append_scaled_texture(old, gsk::ScalingFilter::Trilinear, &rect);
+                    }
+                    s.push_opacity(swap as f64);
+                    s.append_scaled_texture(tex, gsk::ScalingFilter::Trilinear, &rect);
+                    s.pop();
+                }
                 Some(tex) => s.append_scaled_texture(tex, gsk::ScalingFilter::Trilinear, &rect),
                 None if !album => {
                     let fg = obj.color();

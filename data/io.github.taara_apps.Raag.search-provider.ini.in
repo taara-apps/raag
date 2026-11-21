@@ -1,0 +1,5 @@
+[Shell Search Provider]
+DesktopId=@APP_ID@.desktop
+BusName=@APP_ID@
+ObjectPath=/io/github/taara_apps/Raag/SearchProvider
+Version=2

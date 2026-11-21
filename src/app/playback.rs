@@ -61,6 +61,7 @@ impl Ctx {
         if ids.is_empty() {
             return;
         }
+        self.home_started(&ids);
         *self.source.borrow_mut() = source.to_string();
         self.player.play_queue(ids, start);
     }
@@ -111,6 +112,88 @@ impl Ctx {
             .toast("Started a radio of similar artists and collaborators");
     }
 
+    /// Up Next → Related: songs that go with the one playing, not queued.
+    pub fn related_songs(&self, n: usize) -> Vec<i64> {
+        let Some(cur) = self.player.current().filter(|id| *id >= 0) else {
+            return vec![];
+        };
+        let queued: HashSet<i64> = self.player.queue().0.into_iter().collect();
+        let mut rng = self.rng.borrow_mut();
+        self.with_brain(|b| b.radio(cur, n, &queued, &mut rng))
+    }
+
+    /// Up Next → Random: a handful from your library, not queued.
+    pub fn random_songs(&self, n: usize) -> Vec<i64> {
+        let queued: HashSet<i64> = self.player.queue().0.into_iter().collect();
+        let mut ids: Vec<i64> = self
+            .lib
+            .borrow()
+            .visible()
+            .filter(|t| !t.is_online() && t.duplicate_of.is_none() && !queued.contains(&t.id))
+            .map(|t| t.id)
+            .collect();
+        self.rng.borrow_mut().shuffle(&mut ids);
+        ids.truncate(n);
+        ids
+    }
+
+    /// Play a song now, keeping the queue: it goes in after the current
+    /// song and starts.
+    pub fn play_now(&self, id: i64) {
+        match self.player.queue().1 {
+            Some(i) => {
+                self.player.enqueue_next(id);
+                self.player.jump(i + 1);
+            }
+            None => self.play_ids(vec![id], 0, "Up Next"),
+        }
+    }
+
+    /// Add songs to the end of the queue, with Undo.
+    pub fn add_to_queue(&self, ids: &[i64], label: &str) {
+        if ids.is_empty() {
+            return;
+        }
+        let at = self.player.queue().0.len();
+        self.player.enqueue(ids);
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&format!(
+                "Added {label} to the queue"
+            )))
+            .button_label("Undo")
+            .timeout(4)
+            .build();
+        let (player, ids) = (self.player.clone(), ids.to_vec());
+        toast.connect_button_clicked(move |_| {
+            // Only if they're still where they were put.
+            for (k, id) in ids.iter().enumerate().rev() {
+                if player.queue().0.get(at + k) == Some(id) {
+                    player.remove(at + k);
+                }
+            }
+        });
+        self.ui().add_toast(toast);
+    }
+
+    /// Queue → Clear: everything after the playing song, with Undo.
+    pub fn clear_queue(&self) {
+        let gone = self.player.clear_upcoming();
+        if gone.is_empty() {
+            return;
+        }
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&format!(
+                "Cleared {} from the queue",
+                crate::ui::widgets::plural(gone.len(), "song")
+            )))
+            .button_label("Undo")
+            .timeout(5)
+            .build();
+        let player = self.player.clone();
+        toast.connect_button_clicked(move |_| player.enqueue(&gone));
+        self.ui().add_toast(toast);
+    }
+
     pub fn enqueue(&self, ids: &[i64], label: &str) {
         self.player.enqueue(ids);
         self.ui().toast(&format!("“{label}” added to queue"));
@@ -120,6 +203,7 @@ impl Ctx {
         self.player.set_shuffle(on);
         self.prefs.set_bool("shuffle", on);
         self.ui().set_modes(self);
+        mpris::set_modes(self);
     }
 
     pub fn toggle_shuffle(&self) {
@@ -138,6 +222,7 @@ impl Ctx {
             },
         );
         self.ui().set_modes(self);
+        mpris::set_modes(self);
     }
 
     pub fn cycle_repeat(&self) {
@@ -176,6 +261,7 @@ impl Ctx {
                 // Playing in the background: nothing to show.
                 if self.ui().window.is_visible() {
                     self.ui().set_position(*pos_ms, *dur_ms);
+                    self.ui().home.position(self, *pos_ms);
                     crate::ui::eq::step();
                 }
                 if let Some(m) = self.mpris.borrow().as_ref() {
@@ -188,6 +274,8 @@ impl Ctx {
             PlayerEvent::Seeked(ms) => mpris::seeked(self, *ms),
             PlayerEvent::Volume(v) => {
                 self.ui().bar.show_volume(*v);
+                self.ui().np.show_volume(*v);
+                mpris::set_volume(self, *v);
                 if let Some(p) = self.output_panel.borrow().as_ref() {
                     p.show_volume(*v);
                 }
@@ -208,11 +296,13 @@ impl Ctx {
                 skipped,
             } => {
                 let ts = now();
+                self.home_outcome(*id, *completed, *skipped);
                 self.db
                     .insert_play(*id, ts, *listened_ms, *completed, *skipped);
                 self.stats.borrow_mut().add(&PlayRow {
                     track_id: *id,
                     ts,
+                    listened_ms: *listened_ms,
                     completed: *completed,
                     skipped: *skipped,
                 });
@@ -251,6 +341,7 @@ impl Ctx {
             None => self.vibe.set_cover(None, None),
         }
         self.ui().set_track(self, track.as_ref());
+        self.background_status();
         self.emit_now();
         mpris::set_track(self, track.as_ref());
         self.save_session();

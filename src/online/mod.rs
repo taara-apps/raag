@@ -1,5 +1,6 @@
-//! YouTube Music: search, browse, stream and download, using the user's
-//! existing gytmdl install (ytmusicapi + yt-dlp) and their browser login.
+//! YouTube Music: search, browse, stream and download with ytmusicapi and
+//! yt-dlp (bundled in the Flatpak; elsewhere the user's gytmdl install),
+//! and the user's browser login.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -145,22 +146,32 @@ impl Song {
     }
 }
 
-/// gytmdl's Python, found from its launcher script.
-pub fn helper_python() -> Option<PathBuf> {
-    // Inside a Flatpak each look is a host call: look once.
-    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    if crate::host::in_flatpak() {
-        return FOUND.get_or_init(find_helper_python).clone();
-    }
-    find_helper_python()
-}
+/// Where the Flatpak keeps its JavaScript engine for YouTube's challenges.
+const BUNDLED_JS: &str = "/app/bin/qjs";
 
-fn find_helper_python() -> Option<PathBuf> {
+/// The Python that runs the helper: inside the Flatpak, the runtime's own,
+/// with the packages the Flatpak bundles (ytmusicapi, yt-dlp); elsewhere
+/// gytmdl's, found from its launcher script.
+pub fn helper_python() -> Option<PathBuf> {
+    if crate::host::in_flatpak() {
+        return bundled().then(|| PathBuf::from("/usr/bin/python3"));
+    }
     let gytmdl = crate::host::find_program("gytmdl")?;
     let first = crate::host::first_line(&gytmdl)?;
     // "#!/path/to/python -E": the interpreter is the first word.
     let py = PathBuf::from(first.strip_prefix("#!")?.split_whitespace().next()?);
-    crate::host::is_file(&py).then_some(py)
+    py.is_file().then_some(py)
+}
+
+/// Whether this Flatpak bundles the helper's packages and engine.
+fn bundled() -> bool {
+    Path::new(BUNDLED_JS).exists()
+        && std::fs::read_dir("/app/lib").is_ok_and(|d| {
+            d.flatten().any(|e| {
+                e.file_name().to_string_lossy().starts_with("python3")
+                    && e.path().join("site-packages/yt_dlp").is_dir()
+            })
+        })
 }
 
 /// A browser whose YouTube Music login we can use.
@@ -394,8 +405,8 @@ fn browsers_in(home: &Path) -> Vec<Browser> {
     out
 }
 
-/// Whether the YouTube Music tools (gytmdl's Python, with ytmusicapi and
-/// yt-dlp) are installed.
+/// Whether the YouTube Music tools (ytmusicapi and yt-dlp, with a Python to
+/// run them) are there: always in the Flatpak, elsewhere with gytmdl.
 pub fn available() -> bool {
     helper_python().is_some()
 }
@@ -442,11 +453,17 @@ impl Helper {
             // No account: the helper never opens a browser's cookie store.
             None => vec![("RAAG_ACCOUNT", "0".as_ref())],
         };
-        let mut cmd = crate::host::command_with_env(&self.python, &env);
-        cmd.arg("-I").arg(&self.script);
+        let mut cmd = std::process::Command::new(&self.python);
+        cmd.envs(env).arg("-I").arg(&self.script);
         if self.browser.is_none() {
             cmd.env_remove("RAAG_BROWSER")
                 .env_remove("RAAG_BROWSER_PROFILE");
+        }
+        // Inside the Flatpak, yt-dlp solves YouTube's challenges with the
+        // bundled QuickJS (elsewhere, with Deno as gytmdl does).
+        if crate::host::in_flatpak() {
+            cmd.env("RAAG_JS_RUNTIME", "quickjs")
+                .env("RAAG_JS_PATH", BUNDLED_JS);
         }
         let mut child = cmd
             .stdin(Stdio::piped())

@@ -76,7 +76,7 @@ impl Ctx {
                             ),
                         };
                         if let Some(e) = errors.first() {
-                            eprintln!("raag: organize: {}", errors.join("\n"));
+                            crate::log::warn(&format!("organize: {}", errors.join("\n")));
                             msg = format!("{msg} · {} couldn’t be moved ({e})", errors.len());
                         }
                         ctx.ui().toast(&msg);
@@ -137,6 +137,9 @@ impl Ctx {
             Found(String, Found, bool),
             Missing(String),
             Progress(usize, usize),
+            /// LRCLIB asked us to slow down: waiting this many seconds, at
+            /// this song of how many.
+            Waiting(u64, usize, usize),
             Stopped(String),
         }
         let total = items.len();
@@ -151,6 +154,9 @@ impl Ctx {
         let (tx, rx) = async_channel::unbounded();
         std::thread::spawn(move || {
             let mut failures = 0;
+            // Between lookups; longer once LRCLIB has asked us to slow down.
+            let mut pace = Duration::from_millis(400);
+            let mut busy_in_a_row = 0;
             for (i, (path, q, cached)) in work.into_iter().enumerate() {
                 let key = path.to_string_lossy().into_owned();
                 let found = match cached {
@@ -164,8 +170,33 @@ impl Ctx {
                         false,
                     )),
                     None => {
-                        std::thread::sleep(Duration::from_millis(150));
-                        match lrclib::fetch(&q) {
+                        // Asked to slow down: wait as long as LRCLIB says,
+                        // then ask again for the same song.
+                        let mut answer = loop {
+                            std::thread::sleep(pace);
+                            match lrclib::fetch(&q) {
+                                Err(lrclib::Problem::Busy(wait)) => {
+                                    busy_in_a_row += 1;
+                                    if busy_in_a_row > 8 {
+                                        break Err(lrclib::Problem::Busy(wait));
+                                    }
+                                    pace = Duration::from_millis(1200);
+                                    let _ = tx.send_blocking(Ev::Waiting(wait.as_secs(), i, total));
+                                    std::thread::sleep(wait);
+                                    let _ = tx.send_blocking(Ev::Progress(i, total));
+                                }
+                                other => break other,
+                            }
+                        };
+                        if answer.is_ok() {
+                            busy_in_a_row = 0;
+                        }
+                        if let Err(lrclib::Problem::Busy(_)) = answer {
+                            answer = Err(lrclib::Problem::Failed(
+                                "it keeps asking to slow down; try again later".into(),
+                            ));
+                        }
+                        match answer {
                             Ok(f) => {
                                 failures = 0;
                                 f.map(|f| {
@@ -182,8 +213,8 @@ impl Ctx {
                             }
                             Err(e) => {
                                 failures += 1;
-                                if failures >= 5 {
-                                    let _ = tx.send_blocking(Ev::Stopped(e));
+                                if failures >= 5 || busy_in_a_row > 8 {
+                                    let _ = tx.send_blocking(Ev::Stopped(e.to_string()));
                                     return;
                                 }
                                 let _ = tx.send_blocking(Ev::Progress(i + 1, total));
@@ -232,6 +263,14 @@ impl Ctx {
                         let text = format!("Finding lyrics · {done} of {total}");
                         ctx.ui()
                             .set_task(Some((text, done as f64 / total.max(1) as f64)));
+                    }
+                    Ev::Waiting(secs, done, total) => {
+                        ctx.ui().set_task(Some((
+                            format!(
+                                "Finding lyrics · lrclib.net asked to slow down, waiting {secs} s"
+                            ),
+                            done as f64 / total.max(1) as f64,
+                        )));
                     }
                     Ev::Stopped(e) => stopped = Some(e),
                 }

@@ -1,15 +1,10 @@
-//! Programs and files on the computer itself.
-//!
-//! Normally Raag starts programs (gytmdl's Python, `pw-dump`, Settings)
-//! directly. Inside a Flatpak the sandbox can't see them, so they are
-//! started on the host with `flatpak-spawn --host`, which the manifest
-//! allows (`--talk-name=org.freedesktop.Flatpak`). The few host files Raag
-//! looks at (gytmdl's launcher, which browsers have a login) are checked the
-//! same way, so the sandbox itself never reads them.
+//! The computer Raag runs on: whether it's inside a Flatpak, and a few
+//! plain lookups (programs on PATH, browser folders, files dropped on the
+//! window). Raag never starts anything outside its sandbox: inside the
+//! Flatpak, everything it runs is part of the Flatpak.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 /// Whether Raag is running inside a Flatpak.
@@ -18,121 +13,114 @@ pub fn in_flatpak() -> bool {
     *ON.get_or_init(|| Path::new("/.flatpak-info").exists())
 }
 
-/// A host program, with these environment variables (and no others from
-/// Raag's environment inside a Flatpak).
-pub fn command_with_env(program: impl AsRef<OsStr>, env: &[(&str, &OsStr)]) -> Command {
-    if in_flatpak() {
-        let mut c = Command::new("flatpak-spawn");
-        // --watch-bus: the program ends when Raag does.
-        c.arg("--host").arg("--watch-bus");
-        for (key, value) in env {
-            let mut arg = OsString::from(format!("--env={key}="));
-            arg.push(value);
-            c.arg(arg);
-        }
-        c.arg(program);
-        c
-    } else {
-        let mut c = Command::new(program);
-        for (key, value) in env {
-            c.env(key, value);
-        }
-        c
-    }
-}
-
-/// A host program.
-pub fn command(program: impl AsRef<OsStr>) -> Command {
-    command_with_env(program, &[])
-}
-
-/// Whether `path` is a file on the host (following links).
-pub fn is_file(path: &Path) -> bool {
-    if in_flatpak() {
-        quiet(command("test").arg("-f").arg(path)).is_some_and(|o| o.status.success())
-    } else {
-        path.is_file()
-    }
-}
-
-/// The first line of a (small) file on the host.
+/// The first line of a (small) file.
 pub fn first_line(path: &Path) -> Option<String> {
-    let text = if in_flatpak() {
-        let o = quiet(command("head").args(["-n", "1"]).arg(path))?;
-        if !o.status.success() {
-            return None;
-        }
-        String::from_utf8_lossy(&o.stdout).into_owned()
-    } else {
-        std::fs::read_to_string(path).ok()?
-    };
+    let text = std::fs::read_to_string(path).ok()?;
     text.lines().next().map(str::to_string)
 }
 
 /// For each (folder, file name): whether a file of that name is at most
-/// `depth` levels inside the folder on the host. One host call for all.
+/// `depth` levels inside the folder.
 pub fn have_files(cases: &[(PathBuf, &str)], depth: usize) -> Vec<bool> {
-    if !in_flatpak() {
-        return cases
-            .iter()
-            .map(|(root, name)| {
-                walkdir::WalkDir::new(root)
-                    .max_depth(depth)
-                    .into_iter()
-                    .flatten()
-                    .any(|e| e.file_name() == *name)
-            })
-            .collect();
-    }
-    let script = r#"depth="$1"; shift
-while [ $# -ge 2 ]; do
-  if [ -d "$1" ] && [ -n "$(find "$1" -maxdepth "$depth" -name "$2" -print -quit 2>/dev/null)" ]; then echo 1; else echo 0; fi
-  shift 2
-done"#;
-    let mut cmd = command("sh");
-    cmd.arg("-c").arg(script).arg("sh").arg(depth.to_string());
-    for (root, name) in cases {
-        cmd.arg(root).arg(name);
-    }
-    let answers: Vec<bool> = quiet(&mut cmd)
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(|l| l == "1")
-                .collect()
+    cases
+        .iter()
+        .map(|(root, name)| {
+            walkdir::WalkDir::new(root)
+                .max_depth(depth)
+                .into_iter()
+                .flatten()
+                .any(|e| e.file_name() == *name)
         })
-        .unwrap_or_default();
-    // Couldn't ask: nothing found, rather than a guess.
-    if answers.len() == cases.len() {
-        answers
-    } else {
-        vec![false; cases.len()]
-    }
+        .collect()
 }
 
-/// Where a program is on the host's PATH, or in ~/.local/bin.
+/// Where a program is on PATH, or in ~/.local/bin.
 pub fn find_program(name: &str) -> Option<PathBuf> {
-    if !in_flatpak() {
-        return std::env::var_os("PATH")?
-            .to_str()?
-            .split(':')
-            // A relative entry (".", "") would mean the current folder.
-            .filter(|d| Path::new(d).is_absolute())
-            .map(|d| Path::new(d).join(name))
-            .chain([gtk::glib::home_dir().join(".local/bin").join(name)])
-            .find(|p| p.exists());
-    }
-    let script =
-        r#"command -v "$1" || { [ -x "$HOME/.local/bin/$1" ] && echo "$HOME/.local/bin/$1"; }"#;
-    let o = quiet(command("sh").arg("-c").arg(script).arg("sh").arg(name))?;
-    let path = String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .next()?
-        .trim()
-        .to_string();
-    path.starts_with('/').then(|| PathBuf::from(path))
+    std::env::var_os("PATH")?
+        .to_str()?
+        .split(':')
+        // A relative entry (".", "") would mean the current folder.
+        .filter(|d| Path::new(d).is_absolute())
+        .map(|d| Path::new(d).join(name))
+        .chain([gtk::glib::home_dir().join(".local/bin").join(name)])
+        .find(|p| p.exists())
 }
 
-fn quiet(cmd: &mut Command) -> Option<Output> {
-    cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()
+/// Where a file the document portal handed Raag really is. Inside a
+/// Flatpak, dropped files arrive as `/run/flatpak/doc/<id>/<name>/…` (or
+/// `/run/user/<uid>/doc/…`); the portal knows their place on the computer.
+/// Other paths, or when the portal can't say, come back as they are.
+/// Blocks on D-Bus: call it off the main loop.
+pub fn real_path(path: &Path) -> PathBuf {
+    doc_parts(path)
+        .and_then(|(id, rest)| {
+            let host = document_host_path(&id)?;
+            Some(if rest.as_os_str().is_empty() {
+                host
+            } else {
+                host.join(rest)
+            })
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// A portal document's id, and the path below its `<name>`.
+fn doc_parts(path: &Path) -> Option<(String, PathBuf)> {
+    let parts: Vec<_> = path.components().collect();
+    let at = parts.iter().position(|c| c.as_os_str() == "doc")?;
+    let under_run = parts[..at].iter().any(|c| c.as_os_str() == "run");
+    if !under_run || parts.len() < at + 3 {
+        return None;
+    }
+    let id = parts[at + 1].as_os_str().to_str()?.to_string();
+    let rest: PathBuf = parts[at + 3..].iter().collect();
+    Some((id, rest))
+}
+
+fn document_host_path(id: &str) -> Option<PathBuf> {
+    use gtk::gio;
+    use gtk::glib;
+    use std::os::unix::ffi::OsStringExt;
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+    let reply = bus
+        .call_sync(
+            Some("org.freedesktop.portal.Documents"),
+            "/org/freedesktop/portal/documents",
+            "org.freedesktop.portal.Documents",
+            "GetHostPaths",
+            Some(&(vec![id.to_string()],).into()),
+            Some(glib::VariantTy::new("(a{say})").ok()?),
+            gio::DBusCallFlags::NONE,
+            2000,
+            gio::Cancellable::NONE,
+        )
+        .ok()?;
+    let (paths,): (std::collections::HashMap<String, Vec<u8>>,) = reply.get()?;
+    let mut bytes = paths.get(id)?.clone();
+    if bytes.last() == Some(&0) {
+        bytes.pop();
+    }
+    (!bytes.is_empty()).then(|| PathBuf::from(OsString::from_vec(bytes)))
+}
+
+#[cfg(test)]
+mod doc_tests {
+    use super::*;
+
+    #[test]
+    fn portal_document_paths() {
+        assert_eq!(
+            doc_parts(Path::new("/run/flatpak/doc/a1b2/Album/01 Song.m4a")),
+            Some(("a1b2".into(), PathBuf::from("01 Song.m4a")))
+        );
+        assert_eq!(
+            doc_parts(Path::new("/run/user/1000/doc/a1b2/song.m4a")),
+            Some(("a1b2".into(), PathBuf::new()))
+        );
+        assert_eq!(doc_parts(Path::new("/home/me/doc/x/y.m4a")), None);
+        assert_eq!(
+            real_path(Path::new("/home/me/a.m4a")),
+            PathBuf::from("/home/me/a.m4a")
+        );
+    }
 }

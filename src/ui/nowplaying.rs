@@ -11,7 +11,7 @@ use super::common::{CoverThumb, fmt_time, label, set_text};
 use super::icons::{icon, set_icon};
 use super::lyrics::LyricsView;
 use super::seek::{Seek, Variant};
-use super::widgets::{eq, heart, icon_button, make_draggable, plural, set_eq_running};
+use super::widgets::{eq, heart, icon_button, plural, set_eq_running};
 use crate::app::{Ctx, ProgressStyle};
 use crate::library::Track;
 use crate::player::Repeat;
@@ -19,7 +19,6 @@ use crate::player::Repeat;
 pub struct NowPlaying {
     pub root: gtk::Overlay,
     pub tabs_widget: adw::ToggleGroup,
-    pub controls: gtk::WindowControls,
     pub close: gtk::Button,
     pub body: gtk::Box,
     pub left: gtk::Box,
@@ -36,19 +35,29 @@ pub struct NowPlaying {
     pos: gtk::Label,
     left_time: gtk::Label,
     style_name: gtk::Label,
-    play: gtk::Image,
+    play: super::icons::PlayMorph,
     shuffle: gtk::Button,
     repeat: gtk::Button,
     repeat_img: gtk::Image,
     pub lyrics: Rc<LyricsView>,
     queue: gtk::ListBox,
     queue_meta: gtk::Label,
+    pub reorder: Rc<super::reorder::Reorder>,
+    volume: gtk::Scale,
+    volume_handler: gtk::glib::SignalHandlerId,
+    queue_clear: gtk::Button,
+    qtabs: adw::ToggleGroup,
+    qstack: gtk::Stack,
+    related: Rc<Suggestions>,
+    random: Rc<Suggestions>,
     details: gtk::ListBox,
     /// Lyrics/details/queue are built only while Now Playing is visible.
     open: std::cell::Cell<bool>,
     stale_track: std::cell::Cell<bool>,
     stale_queue: std::cell::Cell<bool>,
     preparing: std::cell::Cell<bool>,
+    /// Bumped by each change; preparation waits for the last one.
+    prepare_gen: std::cell::Cell<u64>,
     playing: std::cell::Cell<bool>,
     last_pos: std::cell::Cell<(u64, u64)>,
 }
@@ -61,7 +70,15 @@ impl NowPlaying {
         root.add_overlay(&content);
 
         // Header: close · Lyrics / Up Next / Details · window close
-        let close = icon_button("down", 16, "Close Now Playing", &["flat", "fb", "np-close"]);
+        // One way out, where the window's close usually is: ✕ closes the
+        // player (not Raag).
+        let close = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text("Close Player")
+            .valign(gtk::Align::Center)
+            .css_classes(["circular", "np-close"])
+            .build();
+        close.update_property(&[gtk::accessible::Property::Label("Close Player")]);
         close.set_size_request(34, 34);
         let tabs = adw::ToggleGroup::builder().homogeneous(true).build();
         tabs.add_css_class("capsule");
@@ -79,10 +96,9 @@ impl NowPlaying {
             .margin_end(6)
             .css_classes(["np-head"])
             .build();
-        head.set_start_widget(Some(&close));
+
         head.set_center_widget(Some(&tabs));
-        let wcontrols = gtk::WindowControls::new(gtk::PackType::End);
-        head.set_end_widget(Some(&wcontrols));
+        head.set_end_widget(Some(&close));
         let handle = gtk::WindowHandle::builder().child(&head).build();
         content.append(&handle);
 
@@ -160,9 +176,9 @@ impl NowPlaying {
         shuffle.set_size_request(44, 44);
         let prev = icon_button("prev", 20, "Previous", &["flat", "circular", "fb"]);
         prev.set_size_request(52, 52);
-        let play_img = icon("play", 28);
+        let play_img = super::icons::PlayMorph::new(28);
         let play = gtk::Button::builder()
-            .child(&play_img)
+            .child(&play_img.image)
             .css_classes(["circular", "suggested-action", "np-play"])
             .tooltip_text("Play")
             .build();
@@ -190,6 +206,28 @@ impl NowPlaying {
         controls.set_center_widget(Some(&mid));
         controls.set_end_widget(Some(&repeat));
         left.append(&controls);
+        // Volume (FullPlayer guide), in step with the bar's.
+        let volume_row = gtk::Box::builder()
+            .spacing(10)
+            .margin_start(8)
+            .margin_end(8)
+            .build();
+        let quiet = gtk::Image::from_icon_name("audio-volume-low-symbolic");
+        quiet.add_css_class("dim-label");
+        let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
+        volume.set_hexpand(true);
+        volume.set_draw_value(false);
+        volume.set_value(ctx.player.volume());
+        volume.set_tooltip_text(Some("Volume"));
+        volume.update_property(&[gtk::accessible::Property::Label("Volume")]);
+        let loud = gtk::Image::from_icon_name("audio-volume-high-symbolic");
+        loud.add_css_class("dim-label");
+        volume_row.append(&quiet);
+        volume_row.append(&volume);
+        volume_row.append(&loud);
+        left.append(&volume_row);
+        let c = ctx.clone();
+        let volume_handler = volume.connect_value_changed(move |s| c.set_volume(s.value()));
 
         // Right: lyrics / queue / details
         let lyrics = LyricsView::new(ctx.vibe.clone());
@@ -200,26 +238,95 @@ impl NowPlaying {
             .margin_top(14)
             .margin_bottom(8)
             .build();
-        let qt = label("Queue", &["heading"]);
-        qt.set_hexpand(true);
-        qhead.append(&qt);
-        qhead.append(&queue_meta);
+        // Queue, and two kinds of songs to add to it.
+        let qtabs = adw::ToggleGroup::builder()
+            .valign(gtk::Align::Center)
+            .css_classes(["round"])
+            .build();
+        for (name, text, tip) in [
+            ("queue", "Queue", "What plays next"),
+            ("related", "Related", "Songs that go with the one playing"),
+            ("random", "Random", "A handful from your library"),
+        ] {
+            qtabs.add(
+                adw::Toggle::builder()
+                    .name(name)
+                    .label(text)
+                    .tooltip(tip)
+                    .build(),
+            );
+        }
+        qtabs.set_active_name(Some("queue"));
+        qhead.append(&qtabs);
+        // Double-click or Enter plays a song now (one click doesn't).
         let queue = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
+            .activate_on_single_click(false)
             .css_classes(["queue-list"])
             .build();
+        let c = ctx.clone();
+        queue.connect_row_activated(move |_, row| {
+            let Ok(i) = row.widget_name().parse::<usize>() else {
+                return;
+            };
+            if Some(i) == c.player.queue().1 {
+                c.player.play_pause();
+            } else {
+                c.player.jump(i);
+            }
+        });
         let qscroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
             .child(&queue)
             .build();
+        let reorder = {
+            let c = ctx.clone();
+            super::reorder::Reorder::new(
+                &queue,
+                &qscroll,
+                Rc::new(move |from, to| c.player.move_item(from, to)),
+            )
+        };
         let qpanel = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["np-panel"])
             .margin_top(8)
             .build();
+        let related = Suggestions::new(ctx, "related");
+        let random = Suggestions::new(ctx, "random");
+        let qstack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(150)
+            .vexpand(true)
+            .build();
+        let qbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // How much is up next, and Clear (with Undo).
+        let meta_row = gtk::Box::builder()
+            .spacing(6)
+            .margin_start(18)
+            .margin_end(12)
+            .margin_top(2)
+            .margin_bottom(6)
+            .build();
+        queue_meta.set_hexpand(true);
+        meta_row.append(&queue_meta);
+        let queue_clear = gtk::Button::builder()
+            .label("Clear")
+            .tooltip_text("Remove everything up next")
+            .css_classes(["flat"])
+            .valign(gtk::Align::Center)
+            .build();
+        let c = ctx.clone();
+        queue_clear.connect_clicked(move |_| c.clear_queue());
+        meta_row.append(&queue_clear);
+        qbox.append(&meta_row);
+        qbox.append(&reorder.root);
+        qstack.add_named(&qbox, Some("queue"));
+        qstack.add_named(&related.root, Some("related"));
+        qstack.add_named(&random.root, Some("random"));
         qpanel.append(&qhead);
-        qpanel.append(&qscroll);
+        qpanel.append(&qstack);
         let qclamp = adw::Clamp::builder()
             .maximum_size(560)
             .child(&qpanel)
@@ -270,7 +377,6 @@ impl NowPlaying {
 
         let np = Rc::new(NowPlaying {
             tabs_widget: tabs.clone(),
-            controls: wcontrols,
             root,
             close,
             body,
@@ -295,15 +401,32 @@ impl NowPlaying {
             lyrics,
             queue,
             queue_meta,
+            reorder,
+            volume,
+            volume_handler,
+            queue_clear,
+            qtabs: qtabs.clone(),
+            qstack,
+            related,
+            random,
             details,
             open: std::cell::Cell::new(false),
             stale_track: std::cell::Cell::new(true),
             stale_queue: std::cell::Cell::new(true),
             preparing: std::cell::Cell::new(false),
+            prepare_gen: std::cell::Cell::new(0),
             playing: std::cell::Cell::new(false),
             last_pos: std::cell::Cell::new((0, 0)),
         });
 
+        let (c, weak) = (ctx.clone(), Rc::downgrade(&np));
+        qtabs.connect_active_name_notify(move |g| {
+            let Some(np) = weak.upgrade() else { return };
+            if let Some(n) = g.active_name() {
+                np.qstack.set_visible_child_name(&n);
+            }
+            np.catch_up(&c);
+        });
         let s = np.stack.clone();
         let (c, weak) = (ctx.clone(), Rc::downgrade(&np));
         np.tabs.connect_active_name_notify(move |g| {
@@ -372,6 +495,11 @@ impl NowPlaying {
         self.tabs_widget.set_visible(!short);
     }
 
+    /// The tab showing: "lyrics", "queue" or "details".
+    pub fn tab(&self) -> Option<String> {
+        self.tabs.active_name().map(|s| s.to_string())
+    }
+
     pub fn set_tab(&self, tab: &str) {
         self.tabs.set_active_name(Some(tab));
     }
@@ -398,8 +526,16 @@ impl NowPlaying {
             return;
         }
         self.rebuild_track(ctx);
-        if self.tabs.active_name().as_deref() == Some("queue") && self.stale_queue.get() {
-            self.rebuild_queue(ctx);
+        if self.tabs.active_name().as_deref() == Some("queue") {
+            match self.qtabs.active_name().as_deref() {
+                Some("related") => self.related.show(ctx, false),
+                Some("random") => self.random.show(ctx, false),
+                _ => {
+                    if self.stale_queue.get() {
+                        self.rebuild_queue(ctx);
+                    }
+                }
+            }
         }
     }
 
@@ -419,6 +555,23 @@ impl NowPlaying {
     }
 
     fn prepare_later(&self, ctx: &Rc<Ctx>) {
+        // Wait for things to settle (songs skipped in a row, a queue being
+        // edited) so the work happens once, and not while you scroll.
+        let generation = self.prepare_gen.get() + 1;
+        self.prepare_gen.set(generation);
+        if self.preparing.get() {
+            return;
+        }
+        let c = ctx.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+            let np = &c.ui().np;
+            if np.prepare_gen.get() == generation {
+                np.prepare_now(&c);
+            }
+        });
+    }
+
+    fn prepare_now(&self, ctx: &Rc<Ctx>) {
         if self.preparing.replace(true) {
             return;
         }
@@ -541,7 +694,12 @@ impl NowPlaying {
     }
 
     pub fn set_playing(&self, playing: bool) {
-        set_icon(&self.play, if playing { "pause" } else { "play" });
+        self.play.set_playing(playing);
+        if let Some(b) = self.play.image.parent() {
+            let label = if playing { "Pause" } else { "Play" };
+            b.set_tooltip_text(Some(label));
+            b.update_property(&[gtk::accessible::Property::Label(label)]);
+        }
         self.playing.set(playing);
         self.sync_live();
     }
@@ -576,6 +734,15 @@ impl NowPlaying {
         self.lyrics.set_position(pos);
     }
 
+    /// The stream's volume changed (ours, a shortcut, GNOME's): follow it.
+    pub fn show_volume(&self, v: f64) {
+        if (self.volume.value() - v).abs() > 0.001 {
+            self.volume.block_signal(&self.volume_handler);
+            self.volume.set_value(v);
+            self.volume.unblock_signal(&self.volume_handler);
+        }
+    }
+
     pub fn set_modes(&self, ctx: &Ctx) {
         let on = |b: &gtk::Button, v: bool| {
             if v {
@@ -595,16 +762,18 @@ impl NowPlaying {
                 "repeat"
             },
         );
-        self.repeat.set_tooltip_text(Some(match r {
-            Repeat::Off => "Repeat: off",
-            Repeat::All => "Repeat: queue",
-            Repeat::One => "Repeat: this song",
-        }));
+        super::widgets::say_modes(&self.shuffle, &self.repeat, ctx.player.shuffle(), r);
     }
 
     pub fn set_style(&self, s: ProgressStyle) {
         self.seek.set_style(s);
         self.style_name.set_label(s.name());
+    }
+
+    /// Up Next's own tabs: "queue", "related" or "random".
+    #[cfg(feature = "devtools")]
+    pub fn set_queue_tab(&self, name: &str) {
+        self.qtabs.set_active_name(Some(name));
     }
 
     pub fn refresh_queue(&self, ctx: &Rc<Ctx>) {
@@ -634,12 +803,10 @@ impl NowPlaying {
             meta.push_str(" · keeps going");
         }
         self.queue_meta.set_label(&meta);
+        self.queue_clear.set_visible(remaining > 0);
         // Show a little history and what's coming. Rows drag to reorder.
         let start = cur.saturating_sub(3);
-        let reorder: Rc<dyn Fn(usize, usize)> = {
-            let c = ctx.clone();
-            Rc::new(move |from, to| c.player.move_item(from, to))
-        };
+        self.reorder.clear();
         let lib = ctx.lib.borrow();
         for (i, id) in queue.iter().enumerate().skip(start).take(40) {
             let Some(t) = lib.get(*id) else { continue };
@@ -692,7 +859,7 @@ impl NowPlaying {
                 let rm = icon_button(
                     "close",
                     14,
-                    &format!("Remove {} from queue", t.title),
+                    &format!("Remove {} from Queue", t.title),
                     &["flat", "circular", "fb", "ract"],
                 );
                 rm.set_size_request(32, 32);
@@ -711,27 +878,226 @@ impl NowPlaying {
                 row_box.append(&rm);
             }
             let row = gtk::ListBoxRow::builder().child(&row_box).build();
+            // Delete removes the focused song, as its ✕ does.
+            if let Some(rm) = row_box.last_child().and_downcast::<gtk::Button>() {
+                let keys = gtk::EventControllerKey::new();
+                keys.connect_key_pressed(move |_, key, _, _| {
+                    if matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete) {
+                        rm.emit_clicked();
+                        return glib::Propagation::Stop;
+                    }
+                    glib::Propagation::Proceed
+                });
+                row.add_controller(keys);
+            }
             if is_cur {
                 row.add_css_class("qcur");
             }
             if i < cur {
                 row.add_css_class("played");
             }
-            let c = ctx.clone();
-            let gesture = gtk::GestureClick::new();
-            gesture.connect_released(move |g, n, _, _| {
-                if n == 1 && g.current_button() == 1 {
-                    if i == c.player.queue().1.unwrap_or(usize::MAX) {
-                        c.player.play_pause();
-                    } else {
-                        c.player.jump(i);
-                    }
+            row.set_widget_name(&i.to_string());
+            self.queue.append(&row);
+            self.reorder.add(&row, i);
+        }
+    }
+}
+
+/// Up Next → Related or Random: songs to play now or add to the queue.
+struct Suggestions {
+    root: gtk::Box,
+    kind: &'static str,
+    note: gtk::Label,
+    list: gtk::ListBox,
+    ids: std::cell::RefCell<Vec<i64>>,
+    /// Related: the song they were picked for.
+    made_for: std::cell::Cell<Option<i64>>,
+}
+
+impl Suggestions {
+    fn new(ctx: &Rc<Ctx>, kind: &'static str) -> Rc<Self> {
+        let note = label("", &["np-dim", "caption-13"]);
+        note.set_hexpand(true);
+        let bar = gtk::Box::builder()
+            .spacing(6)
+            .margin_start(18)
+            .margin_end(12)
+            .margin_top(2)
+            .margin_bottom(4)
+            .build();
+        bar.append(&note);
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["queue-list"])
+            .build();
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&list)
+            .build();
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&bar);
+        root.append(&scroll);
+        let me = Rc::new(Suggestions {
+            root,
+            kind,
+            note,
+            list,
+            ids: std::cell::RefCell::default(),
+            made_for: std::cell::Cell::new(None),
+        });
+        if kind == "random" {
+            let again = gtk::Button::builder()
+                .label("Shuffle Again")
+                .css_classes(["flat"])
+                .tooltip_text("Pick another handful")
+                .build();
+            let (c, w) = (ctx.clone(), Rc::downgrade(&me));
+            again.connect_clicked(move |_| {
+                if let Some(me) = w.upgrade() {
+                    me.show(&c, true);
                 }
             });
-            text.add_controller(gesture);
-            make_draggable(&row, i, reorder.clone());
-            self.queue.append(&row);
+            bar.append(&again);
         }
+        let all = gtk::Button::builder()
+            .label("Add All")
+            .css_classes(["flat"])
+            .tooltip_text("Add all of these to the end of the queue")
+            .build();
+        let (c, w) = (ctx.clone(), Rc::downgrade(&me));
+        all.connect_clicked(move |_| {
+            let Some(me) = w.upgrade() else { return };
+            let ids = me.ids.borrow().clone();
+            c.add_to_queue(&ids, &plural(ids.len(), "song"));
+            me.show(&c, true);
+        });
+        bar.append(&all);
+        me
+    }
+
+    /// Fill the list: when asked (`fresh`), when empty, or (Related) when
+    /// the song playing changed.
+    fn show(self: &Rc<Self>, ctx: &Rc<Ctx>, fresh: bool) {
+        let cur = ctx.player.current();
+        let stale = match self.kind {
+            "related" => self.made_for.get() != cur,
+            _ => self.ids.borrow().is_empty(),
+        };
+        if !fresh && !stale {
+            return;
+        }
+        self.made_for.set(cur);
+        let ids = if self.kind == "related" {
+            ctx.related_songs(25)
+        } else {
+            ctx.random_songs(25)
+        };
+        let lib = ctx.lib.borrow();
+        let note = match (self.kind, cur.and_then(|id| lib.get(id))) {
+            ("related", Some(t)) if !ids.is_empty() => format!("Goes with “{}”", t.title),
+            ("related", _) => "Play something to see songs that go with it".into(),
+            _ => "A handful from your library, picked by chance".into(),
+        };
+        self.note.set_label(&note);
+        self.list.remove_all();
+        for id in &ids {
+            let Some(t) = lib.get(*id) else { continue };
+            self.list.append(&self.row(ctx, t));
+        }
+        drop(lib);
+        self.ids.replace(ids);
+    }
+
+    fn row(self: &Rc<Self>, ctx: &Rc<Ctx>, t: &Track) -> gtk::ListBoxRow {
+        let b = gtk::Box::builder()
+            .spacing(12)
+            .margin_start(8)
+            .margin_end(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        let cov = CoverThumb::new(40);
+        cov.frame.add_css_class("small");
+        cov.load(ctx, t);
+        b.append(&cov.frame);
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        let tl = label(&t.title, &["row-title"]);
+        tl.set_max_width_chars(1);
+        text.append(&tl);
+        let al = label(&t.artist_line(), &["np-dim", "caption-13"]);
+        al.set_max_width_chars(1);
+        text.append(&al);
+        b.append(&text);
+        b.append(&label(
+            &fmt_time(t.duration_ms),
+            &["np-dim", "caption-13", "numeric"],
+        ));
+        let next = icon_button(
+            "queue",
+            14,
+            &format!("Play “{}” Next", t.title),
+            &["flat", "circular", "fb"],
+        );
+        next.set_size_request(32, 32);
+        let add = icon_button(
+            "plus",
+            14,
+            &format!("Add “{}” to Queue", t.title),
+            &["flat", "circular", "fb"],
+        );
+        add.set_size_request(32, 32);
+        b.append(&next);
+        b.append(&add);
+        let row = gtk::ListBoxRow::builder()
+            .child(&b)
+            .tooltip_text(format!("Play {} — {}", t.title, t.artist_line()))
+            .build();
+        let id = t.id;
+        // Once added, it leaves this list (it's in the queue now).
+        let gone = {
+            let (w, row) = (Rc::downgrade(self), row.downgrade());
+            move || {
+                if let (Some(me), Some(row)) = (w.upgrade(), row.upgrade()) {
+                    me.list.remove(&row);
+                    me.ids.borrow_mut().retain(|x| *x != id);
+                }
+            }
+        };
+        let (c, title, g) = (ctx.clone(), t.title.clone(), gone.clone());
+        next.connect_clicked(move |_| {
+            c.player.enqueue_next(id);
+            c.ui().toast(&format!("“{title}” plays next"));
+            g();
+        });
+        let (c, title, g) = (ctx.clone(), t.title.clone(), gone.clone());
+        add.connect_clicked(move |_| {
+            c.add_to_queue(&[id], &format!("“{title}”"));
+            g();
+        });
+        let c = ctx.clone();
+        row.connect_activate(move |_| {
+            c.play_now(id);
+            gone();
+        });
+        // A click on the row plays it (rows in a plain ListBox only
+        // activate from the keyboard otherwise).
+        let click = gtk::GestureClick::new();
+        let r = row.downgrade();
+        click.connect_released(move |g, n, _, _| {
+            if n == 1
+                && g.current_button() == 1
+                && let Some(r) = r.upgrade()
+            {
+                r.activate();
+            }
+        });
+        text.add_controller(click);
+        row
     }
 }
 

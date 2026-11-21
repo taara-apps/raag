@@ -1,7 +1,7 @@
 //! Building blocks shared by every page: cards, track rows, hearts, the
 //! little equalizer, mosaics and section headings.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -92,11 +92,13 @@ fn paint_heart(btn: &gtk::Button, on: bool) {
     if let Some(img) = btn.child().and_downcast::<gtk::Image>() {
         set_icon(&img, if on { "heart-filled" } else { "heart" });
     }
-    btn.set_tooltip_text(Some(if on {
+    let say = if on {
         "Remove from Favourites"
     } else {
         "Add to Favourites"
-    }));
+    };
+    btn.set_tooltip_text(Some(say));
+    btn.update_property(&[gtk::accessible::Property::Label(say)]);
     if on {
         btn.add_css_class("on")
     } else {
@@ -218,12 +220,15 @@ pub fn mosaic(ctx: &Ctx, ids: &[i64], size: i32, classes: &[&str]) -> gtk::Grid 
         let img = gtk::Image::builder().pixel_size(half).build();
         if !keys.is_empty() {
             let weak = img.downgrade();
-            ctx.covers
-                .with_thumb(keys[i % keys.len()], half <= 64, move |tex| {
+            ctx.covers.with_thumb(
+                keys[i % keys.len()],
+                super::common::cover_px(half),
+                move |tex| {
                     if let (Some(img), Some(tex)) = (weak.upgrade(), tex) {
                         img.set_paintable(Some(tex));
                     }
-                });
+                },
+            );
         }
         grid.attach(&img, (i % 2) as i32, (i / 2) as i32, 1, 1);
     }
@@ -289,8 +294,6 @@ impl AlbumCard {
             let key = sh.borrow().0.clone();
             c.ui().show_album(&c, &key);
         });
-        let sh = shown.clone();
-        attach_track_menu_with(&open, Rc::new(move || sh.borrow().1.clone()));
 
         let root = gtk::Overlay::builder()
             .css_classes(["card"])
@@ -298,6 +301,15 @@ impl AlbumCard {
             .build();
         root.set_child(Some(&open));
         let plays: PlaySet = Rc::default();
+        let (sh, pl) = (shown.clone(), plays.clone());
+        super::menus::attach(
+            &open,
+            Rc::new(move || {
+                let first = sh.borrow().1.clone()?;
+                let ids = pl.borrow().0.clone();
+                Some(super::menus::album(&ids, &first.artists, Some(&first)))
+            }),
+        );
         let (hp, paint) = play_button(ctx, plays.clone(), 44, &["osd", "circular", "hp"]);
         hp.set_halign(gtk::Align::End);
         hp.set_valign(gtk::Align::Start);
@@ -919,6 +931,11 @@ pub struct CardGrid<T> {
     pub view: gtk::GridView,
     store: gio::ListStore,
     items: Rc<RefCell<Rc<Vec<T>>>>,
+    /// SelectionMode: what's chosen, whether choosing, and each card's
+    /// round check (shown while choosing).
+    selection: gtk::MultiSelection,
+    selecting: Rc<Cell<bool>>,
+    checks: Rc<RefCell<Vec<glib::WeakRef<gtk::CheckButton>>>>,
 }
 
 impl<T: 'static> CardGrid<T> {
@@ -928,15 +945,67 @@ impl<T: 'static> CardGrid<T> {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let items: Rc<RefCell<Rc<Vec<T>>>> = Rc::new(RefCell::new(Rc::new(Vec::new())));
         let fills: Rc<Slots<Fill<T>>> = Rc::default();
+        let selection = gtk::MultiSelection::new(Some(store.clone()));
+        let selecting: Rc<Cell<bool>> = Rc::default();
+        let checks: Rc<RefCell<Vec<glib::WeakRef<gtk::CheckButton>>>> = Rc::default();
         let factory = gtk::SignalListItemFactory::new();
         let f = fills.clone();
+        let (sel, on, cks) = (selection.clone(), selecting.clone(), checks.clone());
         factory.connect_setup(move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
                 return;
             };
             let (w, fill) = make();
-            w.set_halign(gtk::Align::Center);
-            item.set_child(Some(&w));
+            // A round check in the corner while choosing; chosen cards get
+            // the accent outline.
+            let card = gtk::Overlay::builder()
+                .child(&w)
+                .halign(gtk::Align::Center)
+                .build();
+            let check = gtk::CheckButton::builder()
+                .can_focus(false)
+                .can_target(false)
+                .halign(gtk::Align::Start)
+                .valign(gtk::Align::Start)
+                .margin_top(10)
+                .margin_start(10)
+                .visible(on.get())
+                .css_classes(["selection-mode", "card-check"])
+                .build();
+            card.add_overlay(&check);
+            cks.borrow_mut().push(check.downgrade());
+            let (ch, cw) = (check.downgrade(), card.downgrade());
+            item.connect_selected_notify(move |it| {
+                if let Some(ch) = ch.upgrade() {
+                    ch.set_active(it.is_selected());
+                }
+                if let Some(cw) = cw.upgrade() {
+                    if it.is_selected() {
+                        cw.add_css_class("chosen");
+                    } else {
+                        cw.remove_css_class("chosen");
+                    }
+                }
+            });
+            // While choosing, a click chooses instead of opening.
+            let click = gtk::GestureClick::builder().button(1).build();
+            click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let (sel, on, it) = (sel.clone(), on.clone(), item.downgrade());
+            click.connect_pressed(move |g, _, _, _| {
+                let Some(it) = it.upgrade() else { return };
+                if !on.get() {
+                    return;
+                }
+                g.set_state(gtk::EventSequenceState::Claimed);
+                let pos = it.position();
+                if sel.is_selected(pos) {
+                    sel.unselect_item(pos);
+                } else {
+                    sel.select_item(pos, false);
+                }
+            });
+            card.add_controller(click);
+            item.set_child(Some(&card));
             f.borrow_mut().insert(slot(item), fill);
         });
         let (it, f) = (items.clone(), fills.clone());
@@ -959,14 +1028,52 @@ impl<T: 'static> CardGrid<T> {
             }
         });
         let view = gtk::GridView::builder()
-            .model(&gtk::NoSelection::new(Some(store.clone())))
+            .model(&selection)
             .factory(&factory)
             .min_columns(2)
             // GTK pre-builds up to 30 rows × columns; never more than ~7 fit.
             .max_columns(7)
             .css_classes(["card-gridview"])
             .build();
-        CardGrid { view, store, items }
+        CardGrid {
+            view,
+            store,
+            items,
+            selection,
+            selecting,
+            checks,
+        }
+    }
+
+    /// SelectionMode on or off (off clears the selection).
+    pub fn set_selecting(&self, on: bool) {
+        self.selecting.set(on);
+        self.checks.borrow_mut().retain(|c| match c.upgrade() {
+            Some(c) => {
+                c.set_visible(on);
+                true
+            }
+            None => false,
+        });
+        if !on {
+            self.selection.unselect_all();
+        }
+    }
+
+    pub fn selection(&self) -> &gtk::MultiSelection {
+        &self.selection
+    }
+
+    /// The chosen items, in the order shown.
+    pub fn chosen(&self) -> Vec<usize> {
+        super::selection::positions(&self.selection.selection())
+            .into_iter()
+            .map(|p| p as usize)
+            .collect()
+    }
+
+    pub fn items(&self) -> Rc<Vec<T>> {
+        self.items.borrow().clone()
     }
 
     /// Swap in new items; `same` decides if anything visible changed.
@@ -990,23 +1097,63 @@ impl<T: 'static> CardGrid<T> {
 /// Something that follows the window's width: called with true when the
 /// window is wide (above 550sp), false when narrow.
 type OnWidth = Rc<dyn Fn(&gtk::Widget, bool)>;
-/// A widget that follows the window's width, and what it does.
-type Follower = (glib::WeakRef<gtk::Widget>, OnWidth);
+/// What a widget does when the width changes, kept on the widget itself
+/// (so it goes with the widget, and whatever it refers to with it).
+type Followers = RefCell<Vec<OnWidth>>;
+const FOLLOW_KEY: &str = "raag-on-width";
 
 thread_local! {
     /// Widgets that change at 550sp, so everything still fits at 360 px:
-    /// (wide now, the widgets and what to do).
-    static ON_WIDTH: RefCell<(bool, Vec<Follower>)> = RefCell::new((true, Vec::new()));
+    /// (wide now, the widgets). Only weak references: what they do lives
+    /// on them.
+    static ON_WIDTH: RefCell<(bool, Vec<glib::WeakRef<gtk::Widget>>)> =
+        const { RefCell::new((true, Vec::new())) };
+    /// The list's length after its last sweep.
+    static PRUNED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The callbacks kept on `w`.
+fn followers(w: &gtk::Widget) -> Vec<OnWidth> {
+    // SAFETY: FOLLOW_KEY only ever holds `Followers` (set in `on_width`).
+    unsafe {
+        w.data::<Followers>(FOLLOW_KEY)
+            .map(|f| f.as_ref().borrow().clone())
+            .unwrap_or_default()
+    }
 }
 
 /// Run `f` on `w` now and whenever the window crosses 550sp.
 pub fn on_width(w: &impl IsA<gtk::Widget>, f: impl Fn(&gtk::Widget, bool) + 'static) {
+    let w = w.upcast_ref::<gtk::Widget>();
     let wide = ON_WIDTH.with(|c| c.borrow().0);
-    f(w.upcast_ref(), wide);
+    f(w, wide);
+    let f: OnWidth = Rc::new(f);
+    // SAFETY: FOLLOW_KEY only ever holds `Followers`.
+    let first = unsafe {
+        match w.data::<Followers>(FOLLOW_KEY) {
+            Some(list) => {
+                list.as_ref().borrow_mut().push(f);
+                false
+            }
+            None => {
+                w.set_data::<Followers>(FOLLOW_KEY, RefCell::new(vec![f]));
+                true
+            }
+        }
+    };
+    if !first {
+        return;
+    }
     ON_WIDTH.with(|c| {
         let mut c = c.borrow_mut();
-        c.1.retain(|(x, _)| x.upgrade().is_some());
-        c.1.push((w.upcast_ref().downgrade(), Rc::new(f)));
+        // Drop gone widgets once the list has doubled since the last
+        // sweep, not on every call (that made building n cards cost n²).
+        let since = PRUNED_AT.get();
+        if c.1.len() >= (since * 2).max(64) {
+            c.1.retain(|x| x.upgrade().is_some());
+            PRUNED_AT.set(c.1.len());
+        }
+        c.1.push(w.downgrade());
     });
 }
 
@@ -1017,31 +1164,23 @@ pub fn wide_only(w: &impl IsA<gtk::Widget>) {
 
 /// The window got wide (above 550sp) or narrow.
 pub fn set_wide(on: bool) {
-    let live: Vec<(gtk::Widget, OnWidth)> = ON_WIDTH.with(|c| {
+    let live: Vec<gtk::Widget> = ON_WIDTH.with(|c| {
         let mut c = c.borrow_mut();
         c.0 = on;
-        c.1.retain(|(x, _)| x.upgrade().is_some());
-        c.1.iter()
-            .filter_map(|(x, f)| x.upgrade().map(|w| (w, f.clone())))
-            .collect()
+        c.1.retain(|x| x.upgrade().is_some());
+        PRUNED_AT.set(c.1.len());
+        c.1.iter().filter_map(|x| x.upgrade()).collect()
     });
     // Outside the borrow: a callback may register more widgets.
-    for (w, f) in live {
-        f(&w, on);
+    for w in live {
+        for f in followers(&w) {
+            f(&w, on);
+        }
     }
 }
 
-thread_local! {
-    /// (id, name) of your playlists, for "Add to Playlist" in song menus.
-    static PLAYLIST_MENU: RefCell<Vec<(i64, String)>> = const { RefCell::new(Vec::new()) };
-}
-
-pub fn set_playlist_menu(names: Vec<(i64, String)>) {
-    PLAYLIST_MENU.with(|m| m.replace(names));
-}
-
-/// Right-click / long-press menu for any track widget. The menu is built
-/// when opened, so rows stay cheap to create while scrolling.
+/// Right-click / long-press menu for any track widget (ContextMenu). The
+/// menu is built when opened, so rows stay cheap to create while scrolling.
 pub fn attach_track_menu(widget: &impl IsA<gtk::Widget>, t: &Track) {
     let t = t.clone();
     attach_track_menu_with(widget, Rc::new(move || Some(t.clone())));
@@ -1052,63 +1191,10 @@ pub fn attach_track_menu_with(
     widget: &impl IsA<gtk::Widget>,
     track: Rc<dyn Fn() -> Option<Track>>,
 ) {
-    let show = {
-        let widget = widget.as_ref().downgrade();
-        move |x: f64, y: f64| {
-            let Some(widget) = widget.upgrade() else {
-                return;
-            };
-            let Some(t) = track() else { return };
-            let online = t.is_online();
-            let (id, artists) = (t.id, t.artists.clone());
-            let item = |label: &str, action: &str, target: glib::Variant| {
-                let i = gio::MenuItem::new(Some(label), None);
-                i.set_action_and_target_value(Some(action), Some(&target));
-                i
-            };
-            let menu = gio::Menu::new();
-            let top = gio::Menu::new();
-            top.append_item(&item("Play Next", "app.play-next", id.to_variant()));
-            top.append_item(&item("Start Radio", "app.radio", id.to_variant()));
-            menu.append_section(None, &top);
-            if !online {
-                let lists = gio::Menu::new();
-                lists.append_item(&item("New Playlist…", "app.playlist-new", id.to_variant()));
-                let mine = gio::Menu::new();
-                PLAYLIST_MENU.with(|m| {
-                    for (pid, name) in m.borrow().iter() {
-                        mine.append_item(&item(name, "app.playlist-add", (*pid, id).to_variant()));
-                    }
-                });
-                lists.append_section(None, &mine);
-                menu.append_submenu(Some("Add to Playlist"), &lists);
-            }
-            let section = gio::Menu::new();
-            for a in &artists {
-                section.append_item(&item(a, "app.artist", a.to_variant()));
-            }
-            menu.append_section(Some("Go to Artist"), &section);
-            let pop = gtk::PopoverMenu::from_model(Some(&menu));
-            pop.set_parent(&widget);
-            pop.set_has_arrow(false);
-            pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-            pop.connect_closed(|p| {
-                let p = p.clone();
-                glib::idle_add_local_once(move || p.unparent());
-            });
-            pop.popup();
-        }
-    };
-    let click = gtk::GestureClick::builder().button(3).build();
-    let s = show.clone();
-    click.connect_pressed(move |g, _, x, y| {
-        g.set_state(gtk::EventSequenceState::Claimed);
-        s(x, y);
-    });
-    widget.add_controller(click);
-    let press = gtk::GestureLongPress::new();
-    press.connect_pressed(move |_, x, y| show(x, y));
-    widget.add_controller(press);
+    super::menus::attach(
+        widget,
+        Rc::new(move || track().map(|t| super::menus::songs(&[t], super::menus::Place::default()))),
+    );
 }
 
 /// Let a list row be dragged to a new place. `on_move(from, to)` gets the
@@ -1416,4 +1502,20 @@ pub fn record_art(size: i32) -> gtk::Widget {
         }
     });
     r.upcast()
+}
+
+/// Shuffle and Repeat say what they're set to, in their tooltips and to
+/// screen readers ("Shuffle, on").
+pub fn say_modes(shuffle: &gtk::Button, repeat: &gtk::Button, on: bool, r: crate::player::Repeat) {
+    use crate::player::Repeat;
+    let s = if on { "Shuffle, on" } else { "Shuffle, off" };
+    shuffle.set_tooltip_text(Some(s));
+    shuffle.update_property(&[gtk::accessible::Property::Label(s)]);
+    let r = match r {
+        Repeat::Off => "Repeat, off",
+        Repeat::All => "Repeat all",
+        Repeat::One => "Repeat one",
+    };
+    repeat.set_tooltip_text(Some(r));
+    repeat.update_property(&[gtk::accessible::Property::Label(r)]);
 }

@@ -6,11 +6,17 @@ impl Ctx {
     // ---------- library ----------
 
     pub fn scan(self: &Rc<Self>) {
+        // No folders yet: the first-run page asks for one.
+        self.ui().show_welcome(self);
+        if self.roots.borrow().is_empty() {
+            return;
+        }
         if self.scanning.replace(true) {
             self.rescan_queued.set(true);
             return;
         }
         self.ui().set_scanning(self, Some(0.0));
+        let started = std::time::Instant::now();
         let rx = scanner::spawn(
             self.paths.db.clone(),
             self.roots.borrow().clone(),
@@ -36,20 +42,37 @@ impl Ctx {
                     }
                     ScanEvent::Done(summary) => {
                         crate::debug::mark("scan done");
+                        crate::log::info(&format!(
+                            "scan: {} added, {} changed, {} removed, {} still downloading ({:.1} s)",
+                            summary.added.len(),
+                            summary.updated,
+                            summary.removed,
+                            summary.pending,
+                            started.elapsed().as_secs_f64()
+                        ));
                         ctx.ui().clear_problem();
                         let changed =
                             !summary.added.is_empty() || summary.updated > 0 || summary.removed > 0;
                         if changed {
                             ctx.lyrics_changed();
                         }
-                        if changed || last_reload > 0 {
-                            ctx.reload_library();
-                        }
-                        if !summary.added.is_empty() {
-                            ctx.announce_new(summary.added);
-                        } else {
+                        let added = summary.added;
+                        if added.is_empty() {
                             manual_toast = true;
                         }
+                        if changed || last_reload > 0 {
+                            // New songs are announced once they're in.
+                            ctx.reload_library_then(move |c| {
+                                if !added.is_empty() {
+                                    c.announce_new(added);
+                                }
+                                c.ui().folders_changed(c);
+                            });
+                        }
+                        if changed {
+                            ctx.listen_to_songs();
+                        }
+                        ctx.ui().folders_changed(&ctx);
                         // Something was mid-download; look again shortly.
                         if summary.pending > 0 {
                             let c = ctx.clone();
@@ -82,6 +105,14 @@ impl Ctx {
         self.scan();
     }
 
+    /// Rebuild the library index from the music folders: every file is read
+    /// again. Plays, favourites and playlists stay (the index is a cache).
+    pub fn rebuild_index(self: &Rc<Self>) {
+        crate::log::info("rebuilding the library index from the music folders");
+        self.db.forget_index();
+        self.rescan();
+    }
+
     pub(crate) fn announce_new(self: &Rc<Self>, added: Vec<i64>) {
         if self.library_was_empty.replace(false) {
             let n = self.lib.borrow().visible().count();
@@ -101,7 +132,7 @@ impl Ctx {
                     let t = lib.get(*one).unwrap();
                     format!("New: {} · {}", t.title, t.artist_line())
                 }
-                many => format!("{} new songs downloaded", many.len()),
+                many => format!("{} new songs in your library", many.len()),
             };
             (title, ids)
         };
@@ -110,20 +141,124 @@ impl Ctx {
             .button_label("Play")
             .timeout(8)
             .build();
+        // Away from the window: a desktop notification too.
+        if !self.ui().window.is_active() {
+            let n = gio::Notification::new("New Music in Your Library");
+            n.set_body(Some(&title));
+            n.set_default_action("app.raise");
+            self.app.send_notification(Some("new-music"), &n);
+        }
         let ctx = self.clone();
-        toast.connect_button_clicked(move |_| ctx.play_ids(ids.clone(), 0, "New downloads"));
+        toast.connect_button_clicked(move |_| ctx.play_ids(ids.clone(), 0, "New Songs"));
         self.ui().add_toast(toast);
     }
 
+    /// Hear the songs not heard yet, one at a time in the background, for
+    /// tempo, energy and brightness (Preferences → Library → Learn How
+    /// Songs Sound). Only reads the files.
+    pub fn listen_to_songs(self: &Rc<Self>) {
+        // Test runs only when asked (RAAG_SOUND_TEST), on their own copy.
+        if crate::debug::active() && std::env::var_os("RAAG_SOUND_TEST").is_none() {
+            return;
+        }
+        if !self.pref_bool("learn-sound") || self.listening.borrow().is_some() {
+            return;
+        }
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        self.listening.replace(Some(stop.clone()));
+        let (tx, rx) = async_channel::unbounded::<(i64, crate::library::Sound)>();
+        let db_path = self.paths.db.clone();
+        let spawned = std::thread::Builder::new()
+            .name("raag-listen".into())
+            .spawn(move || {
+                let Ok(db) = crate::library::db::Db::open(&db_path) else {
+                    return;
+                };
+                for (id, path, mtime, duration) in db.unheard() {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let sound =
+                        crate::library::sound::analyze(std::path::Path::new(&path), duration);
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    db.save_sound(&path, mtime, sound);
+                    if let Some(s) = sound
+                        && tx.send_blocking((id, s)).is_err()
+                    {
+                        break;
+                    }
+                    // Gently: music may be playing.
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            });
+        if spawned.is_err() {
+            self.listening.replace(None);
+            return;
+        }
+        let ctx = self.clone();
+        glib::spawn_future_local(async move {
+            let mut n = 0;
+            while let Ok(heard) = rx.recv().await {
+                ctx.lib.borrow_mut().apply_sounds(&[heard]);
+                n += 1;
+            }
+            if n > 0 {
+                crate::log::info(&format!("listened to {n} songs for tempo and energy"));
+            }
+            ctx.listening.replace(None);
+        });
+    }
+
+    pub fn stop_listening(&self) {
+        if let Some(stop) = self.listening.take() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     pub fn reload_library(self: &Rc<Self>) {
-        let rows = crate::debug::timed("load tracks", || self.db.load_tracks().unwrap_or_default());
-        let mut lib = crate::debug::timed("build library", || Library::build(rows));
-        lib.online = std::mem::take(&mut self.lib.borrow_mut().online);
-        *self.lib.borrow_mut() = lib;
-        self.rebuild_mixes();
-        self.refresh_library_views();
-        // New downloads turn "Download" buttons into "In library".
-        self.emit_dl();
+        self.reload_library_then(|_| {});
+    }
+
+    /// Read the library again, off the main loop (with 50,000 songs that's
+    /// most of a second), then show it and run `then`. Only the newest of
+    /// overlapping reloads is shown.
+    pub fn reload_library_then(self: &Rc<Self>, then: impl FnOnce(&Rc<Ctx>) + 'static) {
+        let generation = self.reload_gen.get() + 1;
+        self.reload_gen.set(generation);
+        let db_path = self.paths.db.clone();
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let lib = crate::library::db::Db::open(&db_path).ok().map(|db| {
+                let t = std::time::Instant::now();
+                let mut lib = Library::build(db.load_tracks().unwrap_or_default());
+                lib.apply_sounds(&db.load_sounds());
+                if crate::debug::profiling() {
+                    eprintln!(
+                        "profile: library read and built (worker) in {:.1} ms",
+                        t.elapsed().as_secs_f64() * 1000.0
+                    );
+                }
+                lib
+            });
+            let _ = tx.send_blocking(lib);
+        });
+        let ctx = self.clone();
+        glib::spawn_future_local(async move {
+            if let Ok(Some(mut lib)) = rx.recv().await
+                && ctx.reload_gen.get() == generation
+            {
+                lib.online = std::mem::take(&mut ctx.lib.borrow_mut().online);
+                *ctx.lib.borrow_mut() = lib;
+                ctx.rebuild_mixes();
+                ctx.refresh_library_views();
+                // New downloads turn "Download" buttons into "In library".
+                ctx.emit_dl();
+            }
+            then(&ctx);
+        });
     }
 
     pub(crate) fn rebuild_mixes(&self) {
@@ -157,7 +292,7 @@ impl Ctx {
                     c.watcher.replace(Some(w));
                     events
                 }
-                Err(e) => return eprintln!("raag: cannot watch music folders: {e}"),
+                Err(e) => return crate::log::warn(&format!("cannot watch music folders: {e}")),
             };
             drop(c);
             while events.recv().await.is_ok() {
@@ -170,16 +305,94 @@ impl Ctx {
         });
     }
 
-    /// Replace the music folder.
-    pub fn set_root(self: &Rc<Self>, dir: PathBuf) {
-        *self.roots.borrow_mut() = vec![dir.clone()];
-        if let Some(s) = dir.to_str() {
-            self.prefs.set_strv("library-folders", &[s]);
-        }
+    /// The music folders (LibrarySources).
+    pub fn music_folders(&self) -> Vec<PathBuf> {
+        self.roots.borrow().clone()
+    }
+
+    fn save_folders(self: &Rc<Self>) {
+        let list: Vec<String> = self
+            .roots
+            .borrow()
+            .iter()
+            .filter_map(|p| p.to_str().map(str::to_string))
+            .collect();
+        let refs: Vec<&str> = list.iter().map(String::as_str).collect();
+        self.prefs.set_strv("library-folders", &refs);
+        self.ui().show_welcome(self);
         if self.pref_bool("watch") {
             self.start_watching();
         }
+    }
+
+    /// Add a music folder (chosen through the file portal) and scan it.
+    pub fn add_folder(self: &Rc<Self>, dir: PathBuf) {
+        if self.roots.borrow().contains(&dir) {
+            return;
+        }
+        self.roots.borrow_mut().push(dir.clone());
+        self.save_folders();
+        crate::log::info(&format!("added music folder {}", dir.display()));
         self.scan();
+    }
+
+    /// Remove a music folder. Its songs leave the library when the toast
+    /// goes without Undo; the files themselves are never touched.
+    pub fn remove_folder(self: &Rc<Self>, dir: PathBuf) {
+        let at = self.roots.borrow().iter().position(|r| *r == dir);
+        let Some(at) = at else { return };
+        self.roots.borrow_mut().remove(at);
+        self.save_folders();
+        self.ui().folders_changed(self);
+        let label = folder_label(&dir);
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&format!("Removed {label}")))
+            .button_label("Undo")
+            .timeout(5)
+            .build();
+        let undone = Rc::new(Cell::new(false));
+        let (c, u, d) = (self.clone(), undone.clone(), dir.clone());
+        toast.connect_button_clicked(move |_| {
+            u.set(true);
+            let at = at.min(c.roots.borrow().len());
+            c.roots.borrow_mut().insert(at, d.clone());
+            c.save_folders();
+            c.ui().folders_changed(&c);
+        });
+        let c = self.clone();
+        toast.connect_dismissed(move |_| {
+            if undone.get() {
+                return;
+            }
+            let remaining = c.roots.borrow().clone();
+            let gone: Vec<i64> = {
+                let lib = c.lib.borrow();
+                leaving(&lib.tracks, &dir, &remaining)
+            };
+            if c.db.begin().is_ok() {
+                for id in &gone {
+                    let _ = c.db.delete_track(*id);
+                }
+                let _ = c.db.commit();
+            }
+            crate::log::info(&format!(
+                "removed music folder {} ({} songs left the library)",
+                dir.display(),
+                gone.len()
+            ));
+            c.reload_library_then(|c| c.ui().folders_changed(c));
+        });
+        self.ui().add_toast(toast);
+    }
+
+    /// How many songs come from `dir`.
+    pub fn songs_in(&self, dir: &std::path::Path) -> usize {
+        self.lib
+            .borrow()
+            .tracks
+            .iter()
+            .filter(|t| !t.is_online() && t.path.starts_with(dir))
+            .count()
     }
 
     // ---------- ~/Downloads ----------
@@ -229,5 +442,184 @@ impl Ctx {
             }
             ctx.ui().toast(&msg);
         });
+    }
+
+    // ---------- dropped on the window ----------
+
+    /// Music dropped on the window (DropTarget): songs and folders of songs
+    /// not yet in the library are copied into it as Artist/Album/file; the
+    /// originals stay where they are. A toast offers Undo, which removes
+    /// the copies again.
+    pub fn add_dropped(self: &Rc<Self>, dropped: Vec<PathBuf>) {
+        let root = self.music_root();
+        let roots = self.roots.borrow().clone();
+        let known: HashSet<PathBuf> = self
+            .lib
+            .borrow()
+            .tracks
+            .iter()
+            .filter(|t| !t.is_online())
+            .map(|t| t.path.clone())
+            .collect();
+        let ctx = self.clone();
+        glib::spawn_future_local(async move {
+            let r = root.clone();
+            let work = gio::spawn_blocking(move || {
+                // Songs already in a music folder (by their real place),
+                // and whether the index knows them yet.
+                let mut have: Vec<PathBuf> = Vec::new();
+                let mut unindexed = false;
+                let mut new: Vec<PathBuf> = Vec::new();
+                for p in dropped {
+                    let real = crate::host::real_path(&p);
+                    let files: Vec<(PathBuf, PathBuf)> = if p.is_dir() {
+                        walkdir::WalkDir::new(&p)
+                            .follow_links(true)
+                            .into_iter()
+                            .flatten()
+                            .filter(|e| e.file_type().is_file())
+                            .map(|e| e.into_path())
+                            .filter(|f| scanner::is_audio(f) && !scanner::is_partial(f))
+                            .map(|f| {
+                                let real = real.join(f.strip_prefix(&p).unwrap_or(&f));
+                                (f, real)
+                            })
+                            .collect()
+                    } else if scanner::is_audio(&p) {
+                        vec![(p, real)]
+                    } else {
+                        Vec::new()
+                    };
+                    for (file, real) in files {
+                        if known.contains(&real) {
+                            have.push(real);
+                        } else if roots.iter().any(|root| real.starts_with(root)) {
+                            unindexed = true;
+                            have.push(real);
+                        } else {
+                            new.push(file);
+                        }
+                    }
+                }
+                let placed = import::place(&new, &r, true);
+                (have, unindexed, placed)
+            })
+            .await;
+            let Ok((have, unindexed, placed)) = work else {
+                return;
+            };
+            if unindexed {
+                ctx.scan();
+            }
+            let n = placed.songs.len();
+            crate::log::info(&format!(
+                "dropped music: {n} copied into the library, {} already there, {} not added",
+                have.len(),
+                placed.errors.len()
+            ));
+            if n == 0 {
+                let ids: Vec<i64> = {
+                    let lib = ctx.lib.borrow();
+                    have.iter().filter_map(|p| lib.id_for_path(p)).collect()
+                };
+                if !ids.is_empty() {
+                    let toast = adw::Toast::builder()
+                        .title(if ids.len() == 1 {
+                            "That song is already in your library"
+                        } else {
+                            "Those songs are already in your library"
+                        })
+                        .button_label("Play")
+                        .timeout(5)
+                        .build();
+                    let c = ctx.clone();
+                    toast.connect_button_clicked(move |_| c.play_ids(ids.clone(), 0, "Files"));
+                    ctx.ui().add_toast(toast);
+                } else if let Some(e) = placed.errors.first() {
+                    ctx.ui().toast(e);
+                } else if have.is_empty() {
+                    ctx.ui().toast("There’s no music Raag can play in that");
+                }
+                return;
+            }
+            ctx.reread_files(placed.songs.clone());
+            let mut title = format!("{} added", crate::ui::widgets::plural(n, "song"));
+            if !placed.errors.is_empty() {
+                title = format!("{title} · {} already there", placed.errors.len());
+            }
+            let toast = adw::Toast::builder()
+                .title(glib::markup_escape_text(&title))
+                .button_label("Undo")
+                .timeout(5)
+                .build();
+            let c = ctx.clone();
+            let placed = RefCell::new(Some(placed));
+            toast.connect_button_clicked(move |_| {
+                let Some(placed) = placed.take() else { return };
+                let (c, root) = (c.clone(), root.clone());
+                glib::spawn_future_local(async move {
+                    let _ = gio::spawn_blocking(move || import::take_back(&placed, &root)).await;
+                    c.scan();
+                });
+            });
+            ctx.ui().add_toast(toast);
+        });
+    }
+}
+
+/// "~/Music", or the full path outside your home.
+pub fn folder_label(dir: &std::path::Path) -> String {
+    match dir.strip_prefix(glib::home_dir()) {
+        Ok(rel) if rel.as_os_str().is_empty() => "~".into(),
+        Ok(rel) => format!("~/{}", rel.display()),
+        Err(_) => dir.display().to_string(),
+    }
+}
+
+/// The songs that leave the library when `removed` stops being a music
+/// folder: the ones under it, except those still under another folder.
+fn leaving(tracks: &[Track], removed: &std::path::Path, remaining: &[PathBuf]) -> Vec<i64> {
+    tracks
+        .iter()
+        .filter(|t| !t.is_online() && t.path.starts_with(removed))
+        .filter(|t| !remaining.iter().any(|r| t.path.starts_with(r)))
+        .map(|t| t.id)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::db::TrackRow;
+
+    #[test]
+    fn removing_a_folder_takes_only_its_own_songs() {
+        let row = |id: i64, path: &str| TrackRow {
+            id,
+            path: path.into(),
+            title: Some(format!("Song {id}")),
+            artist: Some("A".into()),
+            ..Default::default()
+        };
+        let lib = Library::build(vec![
+            row(1, "/music/a/1.flac"),
+            row(2, "/music/b/2.flac"),
+            row(3, "/music/a/inner/3.flac"),
+            row(4, "/other/4.flac"),
+        ]);
+        let mut gone = leaving(
+            &lib.tracks,
+            std::path::Path::new("/music/a"),
+            &[PathBuf::from("/other")],
+        );
+        gone.sort();
+        assert_eq!(gone, [1, 3]);
+        // A folder inside one that stays: its songs stay too.
+        let gone = leaving(
+            &lib.tracks,
+            std::path::Path::new("/music/a/inner"),
+            &[PathBuf::from("/music/a")],
+        );
+        assert!(gone.is_empty());
     }
 }

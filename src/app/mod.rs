@@ -27,10 +27,13 @@ use crate::ui::vibe::Vibe;
 use crate::ui::window::{self, Ui};
 
 mod audio_output;
+pub mod home;
 mod library;
+pub use library::folder_label;
 mod lyrics;
 mod playback;
 mod playlists;
+mod tags;
 mod tools;
 mod watchers;
 mod youtube;
@@ -138,6 +141,16 @@ pub struct Ctx {
     pub downloads: RefCell<Option<import::Found>>,
     /// Songs with an LRCLIB lookup in flight.
     lyrics_pending: RefCell<HashSet<i64>>,
+    /// Asked the Background portal this session.
+    background_asked: Cell<bool>,
+    /// Bumped by each library reload, so only the newest is shown.
+    reload_gen: Cell<u64>,
+    /// Hearing songs in the background (library::sound): set to stop it.
+    listening: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    /// Home: the shelf you last touched and when, until something plays.
+    home_origin: RefCell<Option<(String, i64)>>,
+    /// Home: the shelf what's playing came from, and its songs.
+    home_session: RefCell<Option<(String, HashSet<i64>)>>,
     /// Songs whose lookup failed (offline, rate-limited) → when.
     lyrics_failed: RefCell<std::collections::HashMap<i64, i64>>,
     pub importing: Cell<bool>,
@@ -197,18 +210,26 @@ impl Ctx {
             let _ = std::fs::remove_file(glib::user_runtime_dir().join("raag-ytm-cookies.txt"));
         }
         crate::debug::mark("activate");
-        let lib = Library::build(db.load_tracks().unwrap_or_default());
+        let mut lib = Library::build(db.load_tracks().unwrap_or_default());
+        lib.apply_sounds(&db.load_sounds());
         crate::debug::mark("library loaded");
         let stats = Stats::from_plays(&db.load_plays().unwrap_or_default(), now());
-        let roots: Vec<PathBuf> = Some(
-            prefs
-                .strv("library-folders")
-                .into_iter()
-                .map(PathBuf::from)
-                .collect(),
-        )
-        .filter(|v: &Vec<PathBuf>| !v.is_empty())
-        .unwrap_or_else(config::default_roots);
+        let mut roots: Vec<PathBuf> = prefs
+            .strv("library-folders")
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        #[cfg(feature = "devtools")]
+        if let Some(dir) = crate::devtools::music_dir() {
+            roots = vec![dir];
+        }
+        // Libraries from before folders were chosen used ~/Music: keep it.
+        // A new one starts with none, and the first-run page asks.
+        if roots.is_empty() && !lib.tracks.is_empty() {
+            roots = config::default_roots();
+            let list: Vec<&str> = roots.iter().filter_map(|p| p.to_str()).collect();
+            prefs.set_strv("library-folders", &list);
+        }
         let favs: HashSet<String> = db.load_favs().into_iter().collect();
         let playlists: Vec<Playlist> = db
             .load_playlists()
@@ -251,6 +272,11 @@ impl Ctx {
                 favs: RefCell::new(favs),
                 downloads: RefCell::new(None),
                 lyrics_pending: RefCell::default(),
+                listening: RefCell::default(),
+                reload_gen: Cell::new(0),
+                background_asked: Cell::new(false),
+                home_origin: RefCell::default(),
+                home_session: RefCell::default(),
                 lyrics_failed: RefCell::default(),
                 importing: Cell::new(false),
                 rng: RefCell::new(fastrand::Rng::new()),
@@ -317,6 +343,7 @@ impl Ctx {
             ctx.player.set_output(Some(&dev));
         }
         ctx.player.set_gapless(ctx.pref_bool("gapless"));
+        ctx.apply_replaygain();
         ctx.player.set_shuffle(ctx.prefs.bool("shuffle"));
         ctx.player
             .set_repeat(match Some(ctx.prefs.string("repeat")).as_deref() {
@@ -342,7 +369,10 @@ impl Ctx {
             }
         });
         crate::debug::timed("startup: online", || ctx.apply_online());
-        crate::debug::timed("startup: playlists", || ctx.playlists_changed());
+        crate::debug::timed("startup: playlists", || {
+            ctx.sync_playlist_files();
+            ctx.playlists_changed()
+        });
 
         crate::debug::timed("startup: downloads check", || ctx.check_downloads());
         crate::debug::timed("startup: library views", || ctx.refresh_library_views());
@@ -387,10 +417,17 @@ impl Ctx {
         });
         let weak = Rc::downgrade(&ctx);
         ctx.ui().window.connect_is_active_notify(move |w| {
-            if w.is_active()
-                && let Some(c) = weak.upgrade()
-            {
+            let Some(c) = weak.upgrade() else { return };
+            if w.is_active() {
                 c.refresh_output();
+            }
+            c.ui().window_active(&c, w.is_active());
+        });
+        // Once things have settled: hear songs not heard yet.
+        let weak = Rc::downgrade(&ctx);
+        glib::timeout_add_seconds_local_once(20, move || {
+            if let Some(c) = weak.upgrade() {
+                c.listen_to_songs();
             }
         });
         crate::debug::maybe_snapshot(&ctx);
@@ -454,6 +491,18 @@ impl Ctx {
         }
     }
 
+    /// Preferences → ReplayGain onto the player.
+    pub fn apply_replaygain(&self) {
+        use crate::player::RgMode;
+        let r = crate::ui::lyrics::REPLAYGAIN;
+        let mode = match self.choice(r.0, &r.1, r.2) {
+            "By Track" => RgMode::Track,
+            "Off" => RgMode::Off,
+            _ => RgMode::Album,
+        };
+        self.player.set_replaygain(mode);
+    }
+
     pub fn set_album_colours(&self, on: bool) {
         self.set_pref_bool("album-colours", on);
         self.vibe.match_colors.set(on);
@@ -500,9 +549,118 @@ impl Ctx {
         if self.player.state() == PlayState::Playing && self.pref_bool("background") {
             self.ui().window.set_visible(false);
             self.hold.replace(Some(self.app.hold()));
+            self.request_background();
+            self.background_status();
             return glib::Propagation::Stop;
         }
         glib::Propagation::Proceed
+    }
+
+    /// Ask the Background portal to let Raag keep playing with its window
+    /// closed (once a session; the answer goes to the Log).
+    fn request_background(&self) {
+        if self.background_asked.replace(true) {
+            return;
+        }
+        let Some(conn) = self.app.dbus_connection() else {
+            return;
+        };
+        let opts = glib::VariantDict::new(None);
+        opts.insert("reason", "Keep playing music after the window is closed");
+        opts.insert("autostart", false);
+        opts.insert("dbus-activatable", false);
+        let args = ("", opts.end()).to_variant();
+        let c2 = conn.clone();
+        conn.call(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Background",
+            "RequestBackground",
+            Some(&args),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            move |res| match res {
+                Ok(v) => {
+                    // The answer comes as a Response on the request's path.
+                    let Some(handle) = v.child_value(0).get::<glib::variant::ObjectPath>() else {
+                        return;
+                    };
+                    // Kept until the answer arrives, then dropped (which
+                    // unsubscribes).
+                    let keep: std::rc::Rc<std::cell::RefCell<Option<gio::SignalSubscription>>> =
+                        Default::default();
+                    let k = keep.clone();
+                    let sub = c2.subscribe_to_signal(
+                        Some("org.freedesktop.portal.Desktop"),
+                        Some("org.freedesktop.portal.Request"),
+                        Some("Response"),
+                        Some(handle.as_str()),
+                        None,
+                        gio::DBusSignalFlags::NONE,
+                        move |sig| {
+                            let params = sig.parameters;
+                            let code = params.child_value(0).get::<u32>().unwrap_or(2);
+                            let results = glib::VariantDict::new(Some(&params.child_value(1)));
+                            let allowed = code == 0
+                                && results
+                                    .lookup_value("background", None)
+                                    .and_then(|b| b.get::<bool>())
+                                    .unwrap_or(false);
+                            crate::log::info(if allowed {
+                                "background playback: allowed"
+                            } else {
+                                "background playback: not allowed by the system"
+                            });
+                            let k = k.clone();
+                            glib::idle_add_local_once(move || {
+                                k.take();
+                            });
+                        },
+                    );
+                    keep.replace(Some(sub));
+                }
+                Err(e) => crate::log::warn(&format!("background portal: {e}")),
+            },
+        );
+    }
+
+    /// While in the background: tell GNOME what's playing (shown in its
+    /// list of background apps).
+    pub(crate) fn background_status(&self) {
+        if self.ui().window.is_visible() || !self.background_asked.get() {
+            return;
+        }
+        let Some(conn) = self.app.dbus_connection() else {
+            return;
+        };
+        let text = self
+            .player
+            .current()
+            .and_then(|id| {
+                self.lib
+                    .borrow()
+                    .get(id)
+                    .map(|t| format!("Playing {} by {}", t.title, t.artist_line()))
+            })
+            .unwrap_or_else(|| "Playing music".into());
+        // The portal allows up to 96 characters.
+        let text: String = text.chars().take(96).collect();
+        let opts = glib::VariantDict::new(None);
+        opts.insert("message", text);
+        conn.call(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Background",
+            "SetStatus",
+            Some(&(opts.end(),).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            |_| {},
+        );
     }
 
     pub fn raise(&self) {
@@ -511,6 +669,7 @@ impl Ctx {
     }
 
     pub fn shutdown(&self) {
+        self.stop_listening();
         self.save_session();
         self.player.shutdown();
     }

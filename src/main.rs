@@ -4,13 +4,17 @@ mod color;
 mod config;
 mod debug;
 #[cfg(feature = "devtools")]
+mod demo;
+#[cfg(feature = "devtools")]
 mod devtools;
 mod host;
 mod library;
+mod log;
 mod mpris;
 mod online;
 mod player;
 mod prefs;
+mod shell_search;
 mod smart;
 mod ui;
 
@@ -22,6 +26,10 @@ use gtk::{gio, glib};
 
 fn main() -> glib::ExitCode {
     debug::mark_start();
+    #[cfg(feature = "devtools")]
+    devtools::maybe_make_library();
+    #[cfg(feature = "devtools")]
+    demo::maybe_make_demo();
     // GTK asks Vulkan for every GPU, and the loader then opens every driver,
     // including lavapipe (software rendering on the CPU), which drags in all
     // of LLVM: ~27 MB resident and startup time for a driver a real GPU never
@@ -34,6 +42,7 @@ fn main() -> glib::ExitCode {
         // SAFETY: first thing in main, before any other thread exists.
         unsafe { std::env::set_var("VK_LOADER_DRIVERS_DISABLE", "*lvp*") };
     }
+    log::catch_glib_warnings();
     gst::init().expect("GStreamer failed to initialize");
     // The interface files (compiled from data/ui/*.blp) and other resources.
     gio::resources_register_include!("raag.gresource").expect("Raag's resources are missing");
@@ -73,6 +82,22 @@ fn main() -> glib::ExitCode {
             }
         }
         debug::mark("styles loaded");
+    });
+
+    // GNOME Shell search. Started only for it (no window), Raag stays a
+    // little while after the last search, then quits.
+    app.set_inactivity_timeout(10_000);
+    let c = ctx.clone();
+    app.connect_startup(move |app| {
+        let (c2, a) = (c.clone(), app.downgrade());
+        let start: Rc<dyn Fn() -> Option<Rc<app::Ctx>>> = Rc::new(move || {
+            let app = a.upgrade()?;
+            if c2.borrow().is_none() {
+                c2.replace(Some(app::Ctx::start(&app)));
+            }
+            c2.borrow().clone()
+        });
+        shell_search::register(app, c.clone(), start);
     });
 
     let c = ctx.clone();

@@ -1,5 +1,5 @@
-//! Where sound can go: PipeWire's outputs (from `pw-dump`, which also says
-//! which ports have something plugged in) and paired Bluetooth audio
+//! Where sound can go: the sound server's outputs (from `pactl`, which also
+//! says which ports have something plugged in) and paired Bluetooth audio
 //! devices (from BlueZ: battery level, and the ones that are switched off).
 //! Everything here blocks; call it from a worker thread.
 
@@ -45,7 +45,7 @@ pub struct Output {
 /// Every output worth offering, the default first among equals.
 pub fn outputs() -> Vec<Output> {
     let bt = bluetooth();
-    let mut out = pipewire(&bt).unwrap_or_default();
+    let mut out = sinks(&bt).or_else(|| pipewire(&bt)).unwrap_or_default();
     // Paired Bluetooth audio that's switched off: offer to connect it.
     for d in bt.values().filter(|d| !d.connected) {
         out.push(Output {
@@ -68,8 +68,36 @@ struct Bt {
     kind: Kind,
 }
 
+/// The sound server's outputs, through `pactl` (PulseAudio's tool, which
+/// PipeWire answers too): it works inside the Flatpak's sandbox with the
+/// sound permission alone, and says which ports have something plugged in.
+fn sinks(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
+    let pactl = |args: &[&str]| {
+        std::process::Command::new("pactl")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| o.stdout)
+    };
+    let default = pactl(&["get-default-sink"])
+        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+        .unwrap_or_default();
+    let list: Vec<Value> =
+        serde_json::from_slice(&pactl(&["-f", "json", "list", "sinks"])?).ok()?;
+    Some(describe_sinks(&list, &default, bt, laptop()))
+}
+
+/// The same from PipeWire's own `pw-dump`, where `pactl` isn't installed
+/// (outside the Flatpak; its runtime has both).
 fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
-    let raw = crate::host::command("pw-dump").output().ok()?;
+    let raw = std::process::Command::new("pw-dump")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
     let objs: Vec<Value> = serde_json::from_slice(&raw.stdout).ok()?;
     let props = |o: &Value| o.pointer("/info/props").cloned().unwrap_or(Value::Null);
     let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -135,10 +163,7 @@ fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
         devices.insert(id, (props(o), routes));
     }
 
-    let laptop = std::fs::read_dir("/sys/class/power_supply").is_ok_and(|d| {
-        d.flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with("BAT"))
-    });
+    let laptop = laptop();
     let mut out = Vec::new();
     for o in objs
         .iter()
@@ -248,6 +273,134 @@ fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
     Some(out)
 }
 
+/// Whether this computer runs on a battery (its speakers are a laptop's).
+fn laptop() -> bool {
+    std::fs::read_dir("/sys/class/power_supply").is_ok_and(|d| {
+        d.flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("BAT"))
+    })
+}
+
+/// `pactl -f json list sinks` as outputs worth offering.
+fn describe_sinks(
+    list: &[Value],
+    default: &str,
+    bt: &HashMap<String, Bt>,
+    laptop: bool,
+) -> Vec<Output> {
+    let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let n = |p: &Value, k: &str| {
+        p.get(k)
+            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+    };
+    let mut out = Vec::new();
+    for sink in list {
+        let p = sink.get("properties").cloned().unwrap_or(Value::Null);
+        let node = s(sink, "name");
+        // A port with nothing plugged in (HDMI without a screen, an empty
+        // headphone jack) isn't somewhere you can play.
+        let active = s(sink, "active_port");
+        let unplugged = sink
+            .get("ports")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|port| s(port, "name") == active)
+            .is_some_and(|port| s(port, "availability") == "not available");
+        if unplugged && node != default {
+            continue;
+        }
+        // Device properties come with the sink's own.
+        let dprops = &p;
+        let api = s(&p, "device.api");
+        let nick = s(&p, "node.nick");
+        let desc = match s(sink, "description") {
+            d if d.is_empty() => s(&p, "node.description"),
+            d => d,
+        };
+        let lname = format!("{node} {nick} {desc}").to_lowercase();
+        let channels = n(&p, "audio.channels").unwrap_or(2);
+        let layout = match channels {
+            1 => "Mono",
+            2 => "Stereo",
+            _ => "Surround",
+        };
+        let (name, kind, detail) = if api == "bluez5" {
+            let addr = s(&p, "api.bluez5.address");
+            let b = bt.get(&addr);
+            let kind = b.map(|b| b.kind).unwrap_or(Kind::Headphones);
+            let detail = match b.and_then(|b| b.battery) {
+                Some(pct) => format!("Bluetooth · {pct}% battery"),
+                None => "Bluetooth".into(),
+            };
+            (desc.clone(), kind, detail)
+        } else if lname.contains("hdmi")
+            || lname.contains("displayport")
+            || s(dprops, "device.icon_name") == "video-display"
+        {
+            let num = nick
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>();
+            (
+                format!("HDMI / DisplayPort {num}").trim().to_string(),
+                Kind::Tv,
+                format!("HDMI · {layout}"),
+            )
+        } else if lname.contains("headphone") {
+            (
+                "Headphones".into(),
+                Kind::Headphones,
+                format!("Wired · {layout}"),
+            )
+        } else if api == "alsa"
+            && (s(dprops, "device.bus") == "pci" || nick.eq_ignore_ascii_case("speaker"))
+        {
+            (
+                if laptop {
+                    "Laptop Speakers"
+                } else {
+                    "Speakers"
+                }
+                .into(),
+                if laptop { Kind::Laptop } else { Kind::Speakers },
+                format!("Built-in · {layout}"),
+            )
+        } else if s(dprops, "device.bus") == "usb" {
+            let kind = if lname.contains("headset") {
+                Kind::Headphones
+            } else {
+                Kind::Speakers
+            };
+            (desc.clone(), kind, format!("USB · {layout}"))
+        } else if ["raop", "tunnel", "snapcast", "airplay", "zeroconf"]
+            .iter()
+            .any(|w| lname.contains(w) || api.contains(w))
+        {
+            (desc.clone(), Kind::Network, "Network".into())
+        } else {
+            (
+                if desc.is_empty() {
+                    node.clone()
+                } else {
+                    desc.clone()
+                },
+                Kind::Speakers,
+                layout.into(),
+            )
+        };
+        out.push(Output {
+            default: node == default,
+            node,
+            name,
+            detail,
+            kind,
+            connect: None,
+        });
+    }
+    out
+}
+
 /// Paired Bluetooth audio devices, by address.
 fn bluetooth() -> HashMap<String, Bt> {
     let Ok(bus) = gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE)
@@ -349,7 +502,81 @@ pub fn connect(path: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    /// Prints what this machine offers (reads PipeWire and BlueZ only).
+    use super::*;
+
+    /// What `pactl -f json list sinks` says on a laptop with three empty
+    /// HDMI ports, its speakers, and Bluetooth headphones.
+    #[test]
+    fn sinks_from_pactl() {
+        let sink = |name: &str, desc: &str, nick: &str, port: &str, avail: &str, extra: Value| {
+            let mut props = serde_json::json!({
+                "node.nick": nick, "device.api": "alsa", "device.bus": "pci",
+                "audio.channels": "2"
+            });
+            if let (Some(p), Some(e)) = (props.as_object_mut(), extra.as_object()) {
+                p.extend(e.clone());
+            }
+            serde_json::json!({
+                "name": name, "description": desc, "active_port": port,
+                "ports": [{"name": port, "availability": avail}],
+                "properties": props
+            })
+        };
+        let list = vec![
+            sink(
+                "alsa.HDMI3",
+                "cAVS HDMI / DisplayPort 3 Output",
+                "HDMI 3",
+                "[Out] HDMI3",
+                "not available",
+                serde_json::json!({"device.icon_name": "video-display"}),
+            ),
+            sink(
+                "alsa.Speaker",
+                "cAVS Speaker",
+                "Speaker",
+                "[Out] Speaker",
+                "availability unknown",
+                serde_json::json!({}),
+            ),
+            sink(
+                "bluez_output.AA_BB",
+                "Headphones",
+                "Headphones",
+                "headset-output",
+                "availability unknown",
+                serde_json::json!({"device.api": "bluez5", "api.bluez5.address": "AA:BB"}),
+            ),
+        ];
+        let mut bt = HashMap::new();
+        bt.insert(
+            "AA:BB".to_string(),
+            Bt {
+                path: "/org/bluez/hci0/dev_AA_BB".into(),
+                name: "Headphones".into(),
+                connected: true,
+                battery: Some(80),
+                kind: Kind::Headphones,
+            },
+        );
+        let out = describe_sinks(&list, "alsa.Speaker", &bt, true);
+        let names: Vec<(&str, &str, bool)> = out
+            .iter()
+            .map(|o| (o.name.as_str(), o.detail.as_str(), o.default))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Laptop Speakers", "Built-in · Stereo", true),
+                ("Headphones", "Bluetooth · 80% battery", false),
+            ]
+        );
+        // An empty HDMI port still shows if it's the default.
+        let out = describe_sinks(&list, "alsa.HDMI3", &bt, true);
+        assert_eq!(out[0].name, "HDMI / DisplayPort 3");
+    }
+
+    /// Prints what this machine offers (reads the sound server and BlueZ).
     #[test]
     #[ignore]
     fn list_outputs() {

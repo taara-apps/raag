@@ -83,7 +83,7 @@
         {
           "type": "git",
           "url": "https://github.com/taara-apps/raag.git",
-          "tag": "v0.2.0"
+          "tag": "v0.2.1"
         },
         "cargo-sources.json"
       ]

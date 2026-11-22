@@ -62,6 +62,14 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.1" date="2026-11-22">
+      <description>
+        <p>A bug fix for the Flatpak.</p>
+        <ul>
+          <li>Downloading from YouTube Music works again in the Flatpak</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-11-21">
       <description>
         <p>A new Home, playlists you can share, and a faster, lighter app.</p>

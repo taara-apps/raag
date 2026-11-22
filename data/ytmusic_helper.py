@@ -392,11 +392,15 @@ def cmd_lyrics(arg):
 
 
 def square_jpeg(data):
-    """A cover cut square from the middle (video thumbnails are 16:9)."""
+    """A cover cut square from the middle (video thumbnails are 16:9), with
+    Pillow when it's there (gytmdl brings it), else ffmpeg (the Flatpak's
+    runtime has it; its GdkPixbuf can't load images in the sandbox)."""
     try:
         import io
         from PIL import Image
-
+    except ImportError:
+        return _square_jpeg_ffmpeg(data)
+    try:
         img = Image.open(io.BytesIO(data))
         w, h = img.size
         if w == h:
@@ -408,6 +412,48 @@ def square_jpeg(data):
         return buf.getvalue()
     except Exception:
         return data
+
+
+def _square_jpeg_ffmpeg(data):
+    import subprocess
+
+    try:
+        done = subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "image2pipe", "-i", "-", "-vf", "crop=min(iw\\,ih):min(iw\\,ih)",
+             "-frames:v", "1", "-q:v", "2", "-f", "mjpeg", "-"],
+            input=data, capture_output=True, timeout=30, check=True,
+        )
+        return done.stdout or data
+    except Exception:
+        return data
+
+
+def cmd_check():
+    """What this helper needs, so a build that lacks something is caught
+    before a download fails on it: [] when it's all there."""
+    missing = []
+    for name in ("yt_dlp", "yt_dlp.cookies", "ytmusicapi", "requests", "mutagen.mp4"):
+        try:
+            __import__(name)
+        except Exception as e:  # noqa: BLE001
+            missing.append(f"{name}: {type(e).__name__}: {e}")
+    try:
+        import gi
+
+        gi.require_version("Secret", "1")
+        from gi.repository import Secret  # noqa: F401
+    except Exception as e:  # noqa: BLE001
+        missing.append(f"libsecret: {e}")
+    try:
+        import PIL.Image  # noqa: F401
+    except ImportError:
+        import shutil
+
+        if not shutil.which("ffmpeg"):
+            missing.append("Pillow or ffmpeg, to square covers")
+    if JS_PATH and not os.path.isfile(JS_PATH):
+        missing.append(f"JavaScript engine: no {JS_PATH}")
+    return missing
 
 
 def cmd_download(arg):
@@ -494,6 +540,7 @@ COMMANDS = {
     "download": lambda r: cmd_download(r["arg"]),
     "fetch": lambda r: cmd_fetch(r["arg"]),
     "lyrics": lambda r: cmd_lyrics(r["arg"]),
+    "check": lambda r: cmd_check(),
 }
 
 

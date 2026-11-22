@@ -16,7 +16,6 @@
     "--share=network",
     "--filesystem=xdg-music",
     "--filesystem=xdg-download",
-    "--own-name=org.mpris.MediaPlayer2.io.github.taara_apps.Raag",
     "--system-talk-name=org.bluez",
     "--talk-name=org.gnome.Settings",
     "--talk-name=org.freedesktop.secrets",
@@ -83,7 +82,8 @@
         {
           "type": "git",
           "url": "https://github.com/taara-apps/raag.git",
-          "tag": "v0.2.1"
+          "tag": "v0.2.1",
+          "commit": "42957bc4dec032a504d636294e03c3f522b40186"
         },
         "cargo-sources.json"
       ]

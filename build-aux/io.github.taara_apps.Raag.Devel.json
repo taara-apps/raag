@@ -16,7 +16,6 @@
     "--share=network",
     "--filesystem=xdg-music",
     "--filesystem=xdg-download",
-    "--own-name=org.mpris.MediaPlayer2.io.github.taara_apps.Raag.Devel",
     "--system-talk-name=org.bluez",
     "--talk-name=org.gnome.Settings",
     "--talk-name=org.freedesktop.secrets",

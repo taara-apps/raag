@@ -62,6 +62,14 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.2" date="2026-11-22">
+      <description>
+        <p>Sign in to YouTube Music with a cookies file.</p>
+        <ul>
+          <li>Choose a cookies file exported from music.youtube.com to sign in, for a browser Raag can’t read or when Raag runs as a Flatpak</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-11-22">
       <description>
         <p>A bug fix for the Flatpak.</p>

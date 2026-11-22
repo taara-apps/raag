@@ -2718,29 +2718,72 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     yt.add(&use_yt);
     let signin = adw::SwitchRow::builder()
         .title("Sign In With Your Account")
-        .subtitle("Your likes, playlists and Premium-quality downloads. The login is read from your browser when needed and kept in memory only.")
+        .subtitle("Your likes, playlists and Premium-quality downloads. The login is read from your browser when needed and kept in memory only, or from a cookies file you choose.")
         .active(ctx.youtube_account())
         .build();
     yt.add(&signin);
-    let browsers = crate::online::browsers();
-    let names: Vec<&str> = browsers.iter().map(|b| b.name.as_str()).collect();
-    let browser = adw::ComboRow::builder()
-        .title("Sign In With")
-        .model(&gtk::StringList::new(&names))
-        .build();
-    if let Some(i) = ctx
-        .youtube_browser()
-        .and_then(|b| browsers.iter().position(|x| *x == b))
-    {
-        browser.set_selected(i as u32);
-    }
-    if browsers.is_empty() {
-        browser.set_subtitle("No supported browser found. Firefox, Chrome, Brave, Edge, Vivaldi, Opera, LibreWolf, Zen and others work.");
-        browser.set_sensitive(false);
-    } else {
-        browser.set_subtitle("Be signed in to music.youtube.com there");
-    }
+    let browsers: Rc<RefCell<Vec<crate::online::Browser>>> = Rc::default();
+    let browser = adw::ComboRow::builder().title("Sign In With").build();
+    // Filling the list moves its selection; that isn't the user choosing.
+    let filling = Rc::new(Cell::new(false));
+    let fill = {
+        let (c, browsers, browser, filling) = (
+            ctx.clone(),
+            browsers.clone(),
+            browser.clone(),
+            filling.clone(),
+        );
+        move || {
+            let all = crate::online::browsers();
+            let names: Vec<&str> = all.iter().map(|b| b.name.as_str()).collect();
+            filling.set(true);
+            browser.set_model(Some(&gtk::StringList::new(&names)));
+            if let Some(i) = c
+                .youtube_browser()
+                .and_then(|b| all.iter().position(|x| *x == b))
+            {
+                browser.set_selected(i as u32);
+            }
+            filling.set(false);
+            if all.is_empty() {
+                browser.set_subtitle("No browser Raag can read. Choose a cookies file below, or use Firefox, Chrome, Brave, Edge, Vivaldi, Opera, LibreWolf, Zen and others.");
+                browser.set_sensitive(false);
+            } else {
+                browser.set_subtitle("Be signed in to music.youtube.com there");
+                browser.set_sensitive(true);
+            }
+            *browsers.borrow_mut() = all;
+        }
+    };
+    fill();
     yt.add(&browser);
+    // A cookies file: for a browser Raag can't read (one in a Flatpak, or
+    // any browser when Raag is a Flatpak).
+    let cookies = adw::ActionRow::builder().title("Cookies File").build();
+    let choose = gtk::Button::builder()
+        .label("Choose…")
+        .valign(gtk::Align::Center)
+        .build();
+    let forget = gtk::Button::builder()
+        .label("Remove")
+        .valign(gtk::Align::Center)
+        .build();
+    cookies.add_suffix(&forget);
+    cookies.add_suffix(&choose);
+    let cookies_shown = {
+        let (cookies, forget) = (cookies.clone(), forget.clone());
+        move || {
+            let saved = crate::online::cookies_file().is_file();
+            forget.set_visible(saved);
+            cookies.set_subtitle(if saved {
+                "Saved · Raag keeps a private copy. When YouTube signs it out, export a new one."
+            } else {
+                "Export one from music.youtube.com with a cookies.txt browser extension while signed in"
+            });
+        }
+    };
+    cookies_shown();
+    yt.add(&cookies);
     let account = adw::ActionRow::builder().title("Account").build();
     let check = gtk::Button::builder()
         .label("Check")
@@ -2748,11 +2791,12 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .build();
     account.add_suffix(&check);
     yt.add(&account);
-    // The browser and account rows only matter when signing in.
+    // The browser, cookies and account rows only matter when signing in.
     let account_rows = {
-        let (browser, account) = (browser.clone(), account.clone());
+        let (browser, cookies, account) = (browser.clone(), cookies.clone(), account.clone());
         move |on: bool| {
             browser.set_visible(on);
+            cookies.set_visible(on);
             account.set_visible(on);
         }
     };
@@ -2788,7 +2832,7 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
             } else if c.ytm().is_none() {
                 Some("Couldn’t start YouTube Music")
             } else if c.youtube_login().is_none() {
-                Some("No supported browser found")
+                Some("Choose a browser or a cookies file")
             } else {
                 None
             };
@@ -2797,10 +2841,15 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
                 account.set_subtitle(text);
                 return;
             }
-            let who = c
-                .youtube_browser()
-                .map(|b| b.name)
-                .unwrap_or_else(|| "your browser".into());
+            let login = c.youtube_browser();
+            let from_file = login
+                .as_ref()
+                .is_some_and(|b| b.key == crate::online::COOKIES_FILE);
+            let who = match login {
+                Some(_) if from_file => "your cookies file".to_string(),
+                Some(b) => b.name,
+                None => "your browser".into(),
+            };
             if !ask {
                 account.set_subtitle(&format!("Using your login from {who}"));
                 return;
@@ -2819,7 +2868,12 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
                             || e.contains("401")
                             || e.contains("403") =>
                     {
-                        format!("Not signed in · open music.youtube.com in {who} and sign in")
+                        if from_file {
+                            "Not signed in · the cookies file’s login has run out: export a new one"
+                                .to_string()
+                        } else {
+                            format!("Not signed in · open music.youtube.com in {who} and sign in")
+                        }
                     }
                     Err(e) => format!(
                         "Couldn’t reach YouTube Music ({})",
@@ -2865,11 +2919,69 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     });
     let (c, st) = (ctx.clone(), status.clone());
     browser.connect_selected_notify(move |r| {
-        if let Some(b) = browsers.get(r.selected() as usize) {
+        if filling.get() {
+            return;
+        }
+        if let Some(b) = browsers.borrow().get(r.selected() as usize) {
             c.prefs.set_string("youtube-browser", &b.key);
             c.restart_youtube();
             st(true);
         }
+    });
+    let fill = Rc::new(fill);
+    let cookies_shown = Rc::new(cookies_shown);
+    let (c, st, fl, cs, row) = (
+        ctx.clone(),
+        status.clone(),
+        fill.clone(),
+        cookies_shown.clone(),
+        cookies.clone(),
+    );
+    choose.connect_clicked(move |b| {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Cookies Files"));
+        filter.add_pattern("*.txt");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let fd = gtk::FileDialog::builder()
+            .title("Choose a Cookies File")
+            .filters(&filters)
+            .modal(true)
+            .build();
+        let win = b.root().and_downcast::<gtk::Window>();
+        let (c, st, fl, cs, row) = (c.clone(), st.clone(), fl.clone(), cs.clone(), row.clone());
+        fd.open(win.as_ref(), gio::Cancellable::NONE, move |res| {
+            let Some(path) = res.ok().and_then(|f| f.path()) else {
+                return;
+            };
+            glib::spawn_future_local(async move {
+                let saved =
+                    gio::spawn_blocking(move || crate::online::save_cookies_file(&path)).await;
+                match saved {
+                    Ok(Ok(_)) => {
+                        c.prefs
+                            .set_string("youtube-browser", crate::online::COOKIES_FILE);
+                        fl();
+                        cs();
+                        c.restart_youtube();
+                        st(true);
+                    }
+                    Ok(Err(e)) => row.set_subtitle(&glib::markup_escape_text(&e)),
+                    Err(_) => {}
+                }
+            });
+        });
+    });
+    let (c, st) = (ctx.clone(), status.clone());
+    forget.connect_clicked(move |_| {
+        crate::online::remove_cookies_file();
+        if c.prefs.string("youtube-browser") == crate::online::COOKIES_FILE {
+            c.prefs.set_string("youtube-browser", "");
+        }
+        fill();
+        cookies_shown();
+        c.restart_youtube();
+        st(false);
     });
     page
 }

@@ -4,7 +4,8 @@ Runs with gytmdl's Python (it has ytmusicapi, yt-dlp and the JS challenge
 solver). Reads one JSON request per line on stdin, answers one JSON line on
 stdout. Without an account (RAAG_ACCOUNT not "1") it searches, streams and
 downloads anonymously and never touches the browser. Signed in, the login
-is read from the browser's cookie store on demand and kept only in memory.
+is read from the browser's cookie store on demand and kept only in memory,
+or (RAAG_BROWSER "file") from the cookies file RAAG_BROWSER_PROFILE names.
 """
 
 import json
@@ -94,8 +95,24 @@ def cookies():
     global _jar
     need_account()
     if _jar is None:
-        _jar = extract_cookies_from_browser(BROWSER, PROFILE, logger=Quiet())
+        if BROWSER == "file":
+            from yt_dlp.cookies import YoutubeDLCookieJar
+
+            _jar = YoutubeDLCookieJar(PROFILE)
+            _jar.load()
+        else:
+            _jar = extract_cookies_from_browser(BROWSER, PROFILE, logger=Quiet())
     return _jar
+
+
+def with_login(options):
+    """yt-dlp options with the login, when signed in."""
+    if ACCOUNT:
+        if BROWSER == "file":
+            options["cookiefile"] = PROFILE
+        else:
+            options["cookiesfrombrowser"] = (BROWSER, PROFILE, None, None)
+    return options
 
 
 def ytm():
@@ -144,8 +161,7 @@ def ydl():
             "format": QUALITY,
             "logger": Quiet(),
         }
-        if ACCOUNT:
-            options["cookiesfrombrowser"] = (BROWSER, PROFILE, None, None)
+        with_login(options)
         _ydl = yt_dlp.YoutubeDL(with_runtime(options))
     return _ydl
 
@@ -273,8 +289,7 @@ def cmd_fetch(arg):
         "outtmpl": os.path.join(out, "%(id)s.%(ext)s"),
         "logger": Quiet(),
     }
-    if ACCOUNT:
-        options["cookiesfrombrowser"] = (BROWSER, PROFILE, None, None)
+    with_login(options)
     with yt_dlp.YoutubeDL(with_runtime(options)) as y:
         info = y.extract_info(f"https://music.youtube.com/watch?v={vid}", download=True)
         return {"path": y.prepare_filename(info)}
@@ -492,8 +507,7 @@ def cmd_download(arg):
         "outtmpl": os.path.join(out, "%(id)s.%(ext)s"),
         "logger": Quiet(),
     }
-    if ACCOUNT:
-        options["cookiesfrombrowser"] = (BROWSER, PROFILE, None, None)
+    with_login(options)
     with yt_dlp.YoutubeDL(with_runtime(options)) as y:
         info = y.extract_info(f"https://music.youtube.com/watch?v={vid}", download=True)
         path = y.prepare_filename(info)
@@ -545,7 +559,7 @@ COMMANDS = {
 
 
 def main():
-    if ACCOUNT:
+    if ACCOUNT and BROWSER != "file":
         _use_libsecret_if_needed()
     # Ctrl+C in Raag's terminal is for Raag; we stop when stdin closes.
     signal.signal(signal.SIGINT, signal.SIG_IGN)

@@ -174,17 +174,99 @@ fn bundled() -> bool {
         })
 }
 
-/// A browser whose YouTube Music login we can use.
+/// A browser whose YouTube Music login we can use, or a cookies file
+/// exported from one (`id` "file").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Browser {
-    /// What the setting saves: "librewolf", "firefox-flatpak".
+    /// What the setting saves: "librewolf", "firefox-flatpak", "cookies-file".
     pub key: String,
     /// yt-dlp's name for it; Firefox-based browsers are all "firefox".
     pub id: &'static str,
     /// "LibreWolf", or "Firefox (Flatpak)" when there's more than one.
     pub name: String,
     /// Its user data folder; yt-dlp finds the newest cookie store inside.
+    /// For a cookies file, Raag's private copy of it.
     pub root: PathBuf,
+}
+
+/// The setting's value for signing in with a cookies file.
+pub const COOKIES_FILE: &str = "cookies-file";
+
+/// Where Raag keeps its copy of the cookies file the user chose: in its own
+/// data folder, readable only by the user. A browser in a Flatpak (or one
+/// Raag can't read) can still sign Raag in this way.
+pub fn cookies_file() -> PathBuf {
+    gtk::glib::user_data_dir()
+        .join("raag")
+        .join("youtube-cookies.txt")
+}
+
+/// Keep a private copy of the YouTube cookies in an exported cookies.txt
+/// (Netscape format). Only youtube.com's cookies are kept, and only if they
+/// hold a login. Returns how many were kept.
+pub fn save_cookies_file(from: &Path) -> Result<usize, String> {
+    let text = std::fs::read_to_string(from).map_err(|e| format!("Couldn’t read the file: {e}"))?;
+    let (kept, n) = youtube_cookies(&text)?;
+    let to = cookies_file();
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = to.with_extension("txt.part");
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        f.write_all(kept.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&tmp, &to).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+/// Forget the cookies file: sign out of it.
+pub fn remove_cookies_file() {
+    let _ = std::fs::remove_file(cookies_file());
+}
+
+/// The youtube.com lines of a cookies.txt, and how many there are; an error
+/// when it isn't one or holds no YouTube login.
+fn youtube_cookies(text: &str) -> Result<(String, usize), String> {
+    let mut kept = String::from("# Netscape HTTP Cookie File\n");
+    let (mut n, mut login) = (0, false);
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        // "#HttpOnly_" marks a cookie, not a comment.
+        let cookie = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        if cookie.is_empty() || cookie.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = cookie.split('\t').collect();
+        if fields.len() != 7 {
+            continue;
+        }
+        let domain = fields[0].trim_start_matches('.');
+        if domain != "youtube.com" && !domain.ends_with(".youtube.com") {
+            continue;
+        }
+        login |= matches!(fields[5], "SAPISID" | "__Secure-3PAPISID");
+        kept.push_str(line);
+        kept.push('\n');
+        n += 1;
+    }
+    if n == 0 {
+        return Err("This isn’t a cookies.txt file with YouTube cookies".into());
+    }
+    if !login {
+        return Err(
+            "These cookies hold no YouTube login: export them while signed in to music.youtube.com"
+                .into(),
+        );
+    }
+    Ok((kept, n))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -349,7 +431,17 @@ const KNOWN: &[Known] = {
 /// Browsers installed for this user (native, Flatpak or Snap) that have
 /// cookies, each install listed once.
 pub fn browsers() -> Vec<Browser> {
-    browsers_in(&gtk::glib::home_dir())
+    let mut all = browsers_in(&gtk::glib::home_dir());
+    let file = cookies_file();
+    if file.is_file() {
+        all.push(Browser {
+            key: COOKIES_FILE.into(),
+            id: "file",
+            name: "Cookies File".into(),
+            root: file,
+        });
+    }
+    all
 }
 
 fn browsers_in(home: &Path) -> Vec<Browser> {
@@ -818,6 +910,27 @@ mod tests {
         assert!(!valid_id(&"a".repeat(65)));
         let v = serde_json::json!({ "videoId": "abc&list=LM", "title": "x" });
         assert!(song(&v).is_none());
+    }
+
+    #[test]
+    fn cookies_files_keep_only_a_youtube_login() {
+        let line = |d: &str, name: &str| format!("{d}\tTRUE\t/\tTRUE\t1900000000\t{name}\tv\n");
+        let text = format!(
+            "# Netscape HTTP Cookie File\n# a comment\n\n{}{}#HttpOnly_{}{}",
+            line(".youtube.com", "SAPISID"),
+            line(".google.com", "SID"),
+            line(".youtube.com", "LOGIN_INFO"),
+            line("music.youtube.com", "PREF").replace('\n', "\r\n"),
+        );
+        let (kept, n) = youtube_cookies(&text).unwrap();
+        assert_eq!(n, 3);
+        assert!(!kept.contains("google.com"));
+        assert!(kept.contains("#HttpOnly_.youtube.com"));
+        assert!(!kept.contains('\r'));
+        // Not a cookies file, or YouTube cookies without a login.
+        assert!(youtube_cookies("hello\nworld\n").is_err());
+        assert!(youtube_cookies(&line(".youtube.com", "PREF")).is_err());
+        assert!(youtube_cookies(&line(".notyoutube.com", "SAPISID")).is_err());
     }
 
     #[test]

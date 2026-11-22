@@ -199,7 +199,7 @@
     <key name="youtube-browser" type="s">
       <default>""</default>
       <summary>Browser for the YouTube Music login</summary>
-      <description>Which install to use, such as "firefox", "librewolf-flatpak" or "brave-snap". Empty means the first one found.</description>
+      <description>Which install to use, such as "firefox", "librewolf-flatpak" or "brave-snap", or "cookies-file" for a cookies file you chose. Empty means the first one found.</description>
     </key>
     <key name="search-scope" type="s">
       <choices>

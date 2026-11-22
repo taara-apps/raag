@@ -11,7 +11,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-dir="${1:?usage: scripts/check-flatpak.sh <build-dir>}"
+if [ $# -ne 1 ] || [ ! -d "$1/files" ]; then
+  echo "Say which build to check: the folder flatpak-builder built into, e.g." >&2
+  echo "  scripts/check-flatpak.sh ~/Documents/flathub-raag/builddir" >&2
+  exit 2
+fi
+dir="$1"
 
 out=$(printf '{"id":1,"cmd":"check"}\n' |
   flatpak build "$dir" env RAAG_JS_PATH=/app/bin/qjs \

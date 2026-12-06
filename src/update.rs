@@ -1,9 +1,14 @@
 //! Looking for a newer Raag on GitHub: only when the person asks, from the
 //! main menu. Raag says it is about to connect, asks, and then makes one
 //! request for the latest release (and a second for its sizes file, if the
-//! release has one). Nothing is downloaded or installed: the answer is the
-//! version, what's new, how much it is to download, how the disk space
+//! release has one). Looking costs nothing but those requests: the answer is
+//! the version, what's new, how much it is to download, how the disk space
 //! changes, and how to update the way this copy of Raag was installed.
+//!
+//! A copy installed from the ready-built download can also update itself,
+//! but only when the person presses Download and Install: the file is
+//! fetched from this project's own GitHub release, checked against the
+//! release's published checksums, unpacked, and its `install.sh` run.
 
 use std::path::Path;
 use std::time::Duration;
@@ -76,6 +81,19 @@ pub struct Update {
     pub download: Option<u64>,
     /// Bytes the new version takes once installed (when the release says).
     pub installed: Option<u64>,
+    /// What "Download and Install" fetches, for a copy that can update
+    /// itself (the ready-built download): the file, its name, its published
+    /// size and the checksums file.
+    pub file: Option<InstallFiles>,
+}
+
+/// The release's files for updating a ready-built install in place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstallFiles {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+    pub sums_url: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -133,14 +151,18 @@ pub fn plain_notes(markdown: &str) -> String {
     out.join("\n")
 }
 
+/// What the release offers for `kind`.
+struct Assets {
+    /// The download's size, when there is a file.
+    size: Option<u64>,
+    sizes_url: Option<String>,
+    /// For a ready-built install: everything needed to update it in place.
+    install: Option<InstallFiles>,
+}
+
 /// The file to download for `kind` among the release's assets, with its
-/// size, and the name of the sizes file if the release has one.
-fn pick_assets(
-    release: &Value,
-    kind: Kind,
-    version: &str,
-    arch: &str,
-) -> (Option<u64>, Option<String>) {
+/// size, and the sizes file if the release has one.
+fn pick_assets(release: &Value, kind: Kind, version: &str, arch: &str) -> Assets {
     let assets = release
         .get("assets")
         .and_then(Value::as_array)
@@ -152,16 +174,29 @@ fn pick_assets(
         Kind::Source => format!("raag-{version}.tar.gz"),
         Kind::System | Kind::Development => String::new(),
     };
-    let size = assets
-        .iter()
-        .find(|a| a.get("name").and_then(Value::as_str) == Some(wanted.as_str()))
-        .and_then(|a| a.get("size")?.as_u64());
-    let sizes_name = format!("raag-{version}-sizes.json");
-    let sizes_url = assets
-        .iter()
-        .find(|a| a.get("name").and_then(Value::as_str) == Some(sizes_name.as_str()))
-        .and_then(|a| a.get("browser_download_url")?.as_str().map(str::to_string));
-    (size, sizes_url)
+    let find = |name: &str| {
+        assets
+            .iter()
+            .find(|a| a.get("name").and_then(Value::as_str) == Some(name))
+    };
+    let url_of = |name: &str| {
+        find(name).and_then(|a| a.get("browser_download_url")?.as_str().map(str::to_string))
+    };
+    let size = find(&wanted).and_then(|a| a.get("size")?.as_u64());
+    let install = match (kind, size, url_of(&wanted), url_of("SHA256SUMS")) {
+        (Kind::Release, Some(size), Some(url), Some(sums_url)) => Some(InstallFiles {
+            name: wanted.clone(),
+            url,
+            size,
+            sums_url,
+        }),
+        _ => None,
+    };
+    Assets {
+        size,
+        sizes_url: url_of(&format!("raag-{version}-sizes.json")),
+        install,
+    }
 }
 
 /// The installed size the release's sizes file gives for `kind`.
@@ -192,8 +227,9 @@ pub fn read_release(
     if !newer(&latest, current) {
         return Ok(Found::Current(latest));
     }
-    let (download, sizes_url) = pick_assets(release, kind, &latest, arch);
-    let installed = sizes_url
+    let assets = pick_assets(release, kind, &latest, arch);
+    let installed = assets
+        .sizes_url
         .and_then(|u| fetch_sizes(&u))
         .and_then(|s| installed_from(&s, kind));
     Ok(Found::Newer(Update {
@@ -204,8 +240,9 @@ pub fn read_release(
             .unwrap_or(RELEASES_PAGE)
             .to_string(),
         version: latest,
-        download,
+        download: assets.size,
         installed,
+        file: assets.install,
     }))
 }
 
@@ -281,6 +318,255 @@ pub fn disk_change(
         (None, Some(new)) => format!("Takes about {} once installed", format(new)),
         _ => "The release doesn't say how much room it takes".into(),
     }
+}
+
+// ---- Download and Install --------------------------------------------------
+
+/// Where the update is fetched from. Anything else is refused.
+const TRUSTED: &str = "https://github.com/taara-apps/raag/releases/download/";
+
+/// SHA-256 of some bytes, as lowercase hex (so no extra crate is needed to
+/// check a download).
+pub fn sha256_hex(mut feed: impl FnMut(&mut dyn FnMut(&[u8]))) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    fn block(h: &mut [u32; 8], chunk: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for (i, b) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*b);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let mut v = *h;
+        for i in 0..64 {
+            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+            let t1 = v[7]
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+            let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+            let t2 = s0.wrapping_add(maj);
+            v = [
+                t1.wrapping_add(t2),
+                v[0],
+                v[1],
+                v[2],
+                v[3].wrapping_add(t1),
+                v[4],
+                v[5],
+                v[6],
+            ];
+        }
+        for (a, b) in h.iter_mut().zip(v) {
+            *a = a.wrapping_add(b);
+        }
+    }
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let mut pending: Vec<u8> = Vec::new();
+    let mut total: u64 = 0;
+    feed(&mut |data: &[u8]| {
+        total += data.len() as u64;
+        pending.extend_from_slice(data);
+        let whole = pending.len() / 64 * 64;
+        for chunk in pending[..whole].as_chunks::<64>().0 {
+            block(&mut h, chunk);
+        }
+        pending.drain(..whole);
+    });
+    pending.push(0x80);
+    while pending.len() % 64 != 56 {
+        pending.push(0);
+    }
+    pending.extend_from_slice(&(total * 8).to_be_bytes());
+    for chunk in pending.as_chunks::<64>().0 {
+        block(&mut h, chunk);
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+/// The checksum a `SHA256SUMS` file lists for `name`.
+pub fn checksum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (hash, file) = line.split_once(char::is_whitespace)?;
+        let file = file.trim_start().trim_start_matches('*');
+        (file == name && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    })
+}
+
+fn fetch(url: &str, limit: Duration) -> Result<ureq::Body, String> {
+    let r = ureq::get(url)
+        .header("User-Agent", USER_AGENT)
+        .config()
+        .timeout_global(Some(limit))
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .map_err(|e| format!("couldn’t reach GitHub ({e})"))?;
+    match r.status().as_u16() {
+        200..=299 => Ok(r.into_body()),
+        code => Err(format!(
+            "GitHub answered with status {code} for the download"
+        )),
+    }
+}
+
+/// The last few lines of what a program said, for an error.
+fn tail(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(4)..].join(" / ")
+}
+
+/// Download the new ready-built Raag, check it, and run its installer to
+/// update this copy. Blocking: run it off the main loop. `work` is a folder
+/// of Raag's own to unpack in; it is emptied first and removed after.
+pub fn install(files: &InstallFiles, version: &str, work: &Path) -> Result<(), String> {
+    // The only folder this ever empties is Raag's own scratch folder.
+    if !work.ends_with("raag/update") {
+        return Err("the working folder isn’t Raag’s own".into());
+    }
+    for url in [&files.url, &files.sums_url] {
+        if !url.starts_with(TRUSTED) {
+            return Err("the release points somewhere other than this project’s GitHub".into());
+        }
+    }
+    install_from(files, version, work)
+}
+
+fn install_from(files: &InstallFiles, version: &str, work: &Path) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let _ = std::fs::remove_dir_all(work);
+    std::fs::create_dir_all(work)
+        .map_err(|e| format!("couldn’t make a folder to work in ({e})"))?;
+    let result = (|| {
+        // The published checksum first: if it isn't there, nothing is downloaded.
+        let sums = fetch(&files.sums_url, Duration::from_secs(30))?
+            .read_to_string()
+            .map_err(|e| format!("couldn’t read the checksums ({e})"))?;
+        let want = checksum_for(&sums, &files.name)
+            .ok_or("the release’s checksums don’t list this download")?;
+
+        let archive = work.join(&files.name);
+        let mut body = fetch(&files.url, Duration::from_secs(20 * 60))?;
+        let mut out = std::fs::File::create(&archive)
+            .map_err(|e| format!("couldn’t save the download ({e})"))?;
+        let mut reader = body.as_reader();
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut got: u64 = 0;
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| format!("the download broke off ({e})"))?;
+            if n == 0 {
+                break;
+            }
+            got += n as u64;
+            if got > files.size.saturating_add(1024 * 1024) {
+                return Err("the download is bigger than the release says".into());
+            }
+            out.write_all(&buf[..n])
+                .map_err(|e| format!("couldn’t save the download ({e})"))?;
+        }
+        out.flush().map_err(|e| e.to_string())?;
+        drop(out);
+        if got != files.size {
+            return Err(format!(
+                "the download is incomplete ({got} of {} bytes)",
+                files.size
+            ));
+        }
+
+        let mut file = std::fs::File::open(&archive).map_err(|e| e.to_string())?;
+        let mut read_err = None;
+        let have = sha256_hex(|sink| {
+            let mut chunk = vec![0u8; 64 * 1024];
+            loop {
+                match file.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => sink(&chunk[..n]),
+                    Err(e) => {
+                        read_err = Some(e.to_string());
+                        break;
+                    }
+                }
+            }
+        });
+        if let Some(e) = read_err {
+            return Err(format!("couldn’t check the download ({e})"));
+        }
+        if have != want {
+            return Err(
+                "the download doesn’t match the release’s checksum, so it was not installed".into(),
+            );
+        }
+
+        let tar = std::process::Command::new("tar")
+            .arg("-xzf")
+            .arg(&archive)
+            .arg("--no-same-owner")
+            .arg("-C")
+            .arg(work)
+            .output()
+            .map_err(|e| format!("couldn’t run tar to unpack it ({e})"))?;
+        if !tar.status.success() {
+            return Err(format!(
+                "couldn’t unpack the download ({})",
+                tail(&String::from_utf8_lossy(&tar.stderr))
+            ));
+        }
+        let dir = work.join(files.name.trim_end_matches(".tar.gz"));
+        let script = dir.join("install.sh");
+        if !script.is_file() {
+            return Err("the download has no installer in it".into());
+        }
+        // --yes: update this copy, never add a second one. No YouTube
+        // tools: the ones already set up are kept, and nothing new is
+        // fetched behind the person's back.
+        let run = std::process::Command::new("bash")
+            .arg(&script)
+            .args(["--yes", "--no-youtube"])
+            .env("RAAG_INSTALL_PAUSE", "0")
+            .current_dir(&dir)
+            .output()
+            .map_err(|e| format!("couldn’t run the installer ({e})"))?;
+        let said = String::from_utf8_lossy(&run.stdout).to_string()
+            + &String::from_utf8_lossy(&run.stderr);
+        if !run.status.success() {
+            return Err(format!("the installer stopped: {}", tail(&said)));
+        }
+        if !said.contains("Raag is installed") {
+            return Err(format!(
+                "the installer didn’t change anything: {}",
+                tail(&said)
+            ));
+        }
+        crate::log::info(&format!("updated to Raag {version}"));
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(work);
+    result
 }
 
 /// How to update, in the way this copy was installed.
@@ -440,5 +726,168 @@ mod tests {
             ),
             Kind::Development
         );
+    }
+
+    #[test]
+    fn sha256_matches_the_known_answers() {
+        assert_eq!(
+            sha256_hex(|_| {}),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(|sink| sink(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // In pieces, across the 64-byte block edge: same answer as in one go.
+        let long = vec![b'a'; 1000];
+        let whole = sha256_hex(|sink| sink(&long));
+        let pieces = sha256_hex(|sink| {
+            for c in long.chunks(37) {
+                sink(c);
+            }
+        });
+        assert_eq!(whole, pieces);
+        assert_eq!(
+            whole,
+            "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
+        );
+    }
+
+    #[test]
+    fn finds_a_files_checksum() {
+        let h = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let sums = format!("{h}  raag-1.0.0.tar.gz\n{h}  other\nnot a line\n");
+        assert_eq!(checksum_for(&sums, "raag-1.0.0.tar.gz").as_deref(), Some(h));
+        assert_eq!(checksum_for(&sums, "missing"), None);
+        assert_eq!(
+            checksum_for("short  raag-1.0.0.tar.gz", "raag-1.0.0.tar.gz"),
+            None
+        );
+    }
+
+    #[test]
+    fn only_a_ready_built_install_can_update_itself() {
+        let mut release = release();
+        release["tag_name"] = json!("v0.4.0");
+        release["assets"] = json!([
+            {"name": "raag-0.4.0-x86_64-linux.tar.gz", "size": 6_000_000,
+             "browser_download_url": "https://github.com/taara-apps/raag/releases/download/v0.4.0/raag-0.4.0-x86_64-linux.tar.gz"},
+            {"name": "SHA256SUMS", "size": 300,
+             "browser_download_url": "https://github.com/taara-apps/raag/releases/download/v0.4.0/SHA256SUMS"},
+        ]);
+        let file = |kind| match read_release(&release, "0.3.0", kind, "x86_64", |_| None) {
+            Ok(Found::Newer(u)) => u.file,
+            other => panic!("{other:?}"),
+        };
+        let f = file(Kind::Release).expect("a ready-built install can update");
+        assert_eq!(f.name, "raag-0.4.0-x86_64-linux.tar.gz");
+        assert_eq!(f.size, 6_000_000);
+        assert!(file(Kind::Flatpak).is_none());
+        assert!(file(Kind::Source).is_none());
+        assert!(file(Kind::Local).is_none());
+        // Without the checksums file there is nothing to check against.
+        release["assets"].as_array_mut().unwrap().pop();
+        assert!(matches!(
+            read_release(&release, "0.3.0", Kind::Release, "x86_64", |_| None),
+            Ok(Found::Newer(Update { file: None, .. }))
+        ));
+    }
+
+    #[test]
+    fn refuses_files_from_anywhere_else() {
+        let f = InstallFiles {
+            name: "raag-9.9.9-x86_64-linux.tar.gz".into(),
+            url: "https://evil.example/raag.tar.gz".into(),
+            size: 1,
+            sums_url: "https://github.com/taara-apps/raag/releases/download/v9/SHA256SUMS".into(),
+        };
+        let work = std::env::temp_dir().join("raag-update-test-refuse/raag/update");
+        assert!(install(&f, "9.9.9", &work).is_err());
+        // Never empties a folder that isn't Raag's own scratch folder.
+        let precious = std::env::temp_dir().join("raag-update-test-precious");
+        std::fs::create_dir_all(&precious).unwrap();
+        std::fs::write(precious.join("keep.txt"), "mine").unwrap();
+        let good = InstallFiles {
+            url: "https://github.com/taara-apps/raag/releases/download/v9/x.tar.gz".into(),
+            ..f
+        };
+        assert!(install(&good, "9.9.9", &precious).is_err());
+        assert!(precious.join("keep.txt").exists());
+        let _ = std::fs::remove_dir_all(&precious);
+    }
+
+    /// The whole update, against a tiny local server: download, check, unpack,
+    /// run the installer. A wrong checksum must stop it before any unpacking.
+    #[test]
+    fn updates_from_a_download_and_refuses_a_bad_one() {
+        use std::io::{Read, Write};
+        let base = std::env::temp_dir().join(format!("raag-update-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let pack = base.join("pack/raag-9.9.9-x86_64-linux");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(
+            pack.join("install.sh"),
+            "#!/bin/sh\ntouch \"$PWD/../../ran-with-$1-$2\"\necho 'Raag is installed.'\n",
+        )
+        .unwrap();
+        let name = "raag-9.9.9-x86_64-linux.tar.gz";
+        let tar = std::process::Command::new("tar")
+            .args(["-czf"])
+            .arg(base.join(name))
+            .arg("-C")
+            .arg(base.join("pack"))
+            .arg("raag-9.9.9-x86_64-linux")
+            .status()
+            .unwrap();
+        assert!(tar.success());
+        let bytes = std::fs::read(base.join(name)).unwrap();
+        let good = sha256_hex(|sink| sink(&bytes));
+        let sums_ok = format!("{good}  {name}\n");
+        let sums_bad = format!("{}  {name}\n", "0".repeat(64));
+
+        let serve = |sums: String, bytes: Vec<u8>| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for _ in 0..2 {
+                    let Ok((mut c, _)) = listener.accept() else {
+                        return;
+                    };
+                    let mut req = [0u8; 2048];
+                    let n = c.read(&mut req).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&req[..n]).to_string();
+                    let body = if head.starts_with("GET /sums") {
+                        sums.clone().into_bytes()
+                    } else {
+                        bytes.clone()
+                    };
+                    let _ = write!(
+                        c,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = c.write_all(&body);
+                }
+            });
+            port
+        };
+        let files = |port: u16| InstallFiles {
+            name: name.into(),
+            url: format!("http://127.0.0.1:{port}/file"),
+            size: bytes.len() as u64,
+            sums_url: format!("http://127.0.0.1:{port}/sums"),
+        };
+
+        let work = base.join("work");
+        let port = serve(sums_bad, bytes.clone());
+        let err = install_from(&files(port), "9.9.9", &work).unwrap_err();
+        assert!(err.contains("checksum"), "{err}");
+        assert!(!base.join("ran-with---yes---no-youtube").exists());
+
+        let port = serve(sums_ok, bytes.clone());
+        install_from(&files(port), "9.9.9", &work).expect("a good download installs");
+        assert!(base.join("pack").exists());
+        assert!(!work.exists(), "the working folder is cleaned up");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

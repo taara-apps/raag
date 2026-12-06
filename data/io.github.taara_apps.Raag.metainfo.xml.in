@@ -90,6 +90,14 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.2" date="2026-12-06">
+      <description>
+        <p>Check for Updates can now install the update for you.</p>
+        <ul>
+          <li>For a Raag installed from the ready-built download, the update dialog has a Download and Install button. It only runs when you press it, checks the download against the release's checksums, updates this copy and keeps your library and settings. Flatpak, source and distribution copies still get the steps to follow</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-06">
       <description>
         <p>YouTube Music works again with the installer's tools, and online features wait for your yes.</p>

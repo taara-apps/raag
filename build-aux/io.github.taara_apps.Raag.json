@@ -82,8 +82,8 @@
         {
           "type": "git",
           "url": "https://github.com/taara-apps/raag.git",
-          "tag": "v0.2.2",
-          "commit": "807d8fb8433dc031ee4cebeec5d81af47142d99a"
+          "tag": "v0.3.0",
+          "commit": "faad06954510fad24dca910e8964b526051419f4"
         },
         "cargo-sources.json"
       ]

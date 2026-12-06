@@ -136,9 +136,9 @@
 
     <!-- Lyrics -->
     <key name="lyrics-online" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Download lyrics</summary>
-      <description>Look up timed lyrics on lrclib.net.</description>
+      <description>Look up timed lyrics on lrclib.net. Off until you turn it on, and never while working offline.</description>
     </key>
     <key name="lyrics-save-files" type="b">
       <default>true</default>
@@ -207,8 +207,9 @@
       <description>Stop everything that connects to the internet (lyrics downloads, YouTube Music). On until you turn it off.</description>
     </key>
     <key name="youtube" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Use YouTube Music</summary>
+      <description>Off until you turn it on, and never while working offline.</description>
     </key>
     <key name="youtube-fast" type="b">
       <default>true</default>

@@ -26,15 +26,19 @@ impl Ctx {
     pub(crate) fn emit_now(&self) {
         let cur = self.player.current();
         let playing = self.player.state() == PlayState::Playing;
-        self.now_watchers
-            .borrow_mut()
-            .retain(|(w, f)| match w.upgrade() {
-                Some(w) => {
-                    f(&w, cur, playing);
-                    true
-                }
-                None => false,
-            });
+        // The list is taken out while calling, so a watcher may add another
+        // (a widget it builds); those were already told when they joined.
+        let mut watchers = std::mem::take(&mut *self.now_watchers.borrow_mut());
+        watchers.retain(|(w, f)| match w.upgrade() {
+            Some(w) => {
+                f(&w, cur, playing);
+                true
+            }
+            None => false,
+        });
+        let mut list = self.now_watchers.borrow_mut();
+        watchers.append(&mut list);
+        *list = watchers;
     }
 
     pub fn watch_fav(

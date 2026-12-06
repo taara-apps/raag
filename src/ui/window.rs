@@ -128,6 +128,26 @@ fn sheet_swipe(sheet: &adw::BottomSheet, open: bool) -> gestures::Drag {
     }
 }
 
+/// A click on the bar's open space opens the full player. Its buttons and
+/// seek line claim their own presses, so they never get here.
+fn open_on_click(ctx: &Rc<Ctx>, bar: &gtk::Box) {
+    let click = gtk::GestureClick::new();
+    let from = Rc::new(Cell::new((0.0, 0.0)));
+    let start = from.clone();
+    click.connect_pressed(move |_, _, x, y| start.set((x, y)));
+    let c = ctx.clone();
+    click.connect_released(move |g, _, x, y| {
+        let (x0, y0): (f64, f64) = from.get();
+        // A press that wandered off isn't a click, and neither is one in a
+        // popover hanging off the bar (volume).
+        let slid = (x - x0).hypot(y - y0) > 8.0;
+        if !slid && g.widget().is_some_and(|w| w.contains(x, y)) {
+            c.ui().open_np(None);
+        }
+    });
+    bar.add_controller(click);
+}
+
 /// SelectionMode's actions work only while choosing (so Escape does its
 /// usual job otherwise).
 fn set_selection_actions(app: &adw::Application, on: bool) {
@@ -470,6 +490,14 @@ impl Ui {
             .set("download", status.map(|(t, f)| (t, Some(f))));
     }
 
+    /// Songs being upgraded: ("Upgrading 3 of 25 · Title", fraction), with
+    /// what the Stop button does. `None` removes the row.
+    pub fn set_upgrade(&self, status: Option<(String, f64)>, stop: Option<Rc<dyn Fn()>>) {
+        self.progress
+            .set("upgrade", status.map(|(t, f)| (t, Some(f))));
+        self.progress.stoppable("upgrade", stop);
+    }
+
     /// A library tool's progress: ("Organizing 12 of 80", fraction).
     pub fn set_task(&self, status: Option<(String, f64)>) {
         self.progress.set("task", status.map(|(t, f)| (t, Some(f))));
@@ -479,6 +507,25 @@ impl Ui {
     /// with a pulsing bar.
     pub fn set_busy(&self, status: Option<String>) {
         self.progress.set("busy", status.map(|t| (t, None)));
+    }
+
+    /// The half-hourly tidy-up: mixes and ages move on. Home keeps the page
+    /// it planned.
+    pub fn refresh_on_timer(&self, ctx: &Rc<Ctx>) {
+        self.dirty
+            .borrow_mut()
+            .extend(SECTIONS.into_iter().filter(|s| *s != "home"));
+        self.refresh_visible(ctx);
+        self.sidebar.refresh(ctx);
+        self.np.refresh_queue(ctx);
+        self.nav.update_header(ctx);
+    }
+
+    /// Home forgot what it learned (or Undo): plan it again.
+    pub fn replan_home(&self, ctx: &Rc<Ctx>) {
+        self.home.visit();
+        self.dirty.borrow_mut().insert("home");
+        self.refresh_visible(ctx);
     }
 
     /// The library changed: rebuild the section on screen (keeping its
@@ -518,7 +565,12 @@ impl Ui {
             "all" => (self.songs.scroller(), Box::new(|| self.songs.refresh(ctx))),
             _ => (self.favs.scroller(), Box::new(|| self.favs.refresh(ctx))),
         };
-        let saved = self.saved_scroll.borrow_mut().remove(page);
+        let mut saved = self.saved_scroll.borrow_mut().remove(page);
+        // A fresh Home starts at the top, wherever the old one was left.
+        if page == "home" && self.home.is_new_visit() {
+            self.home.root.vadjustment().set_value(0.0);
+            saved = Some(0.0);
+        }
         crate::debug::timed(&format!("refresh: {page}"), || {
             keep_scroll(scroller.as_ref(), saved, refresh)
         });
@@ -531,6 +583,9 @@ impl Ui {
         let before = self.shown_root.replace(now);
         if before == now {
             return;
+        }
+        if before == Some("home") {
+            self.home.left();
         }
         if let Some(page) = now
             && let Some(t) = self.unload_timers.borrow_mut().remove(page)
@@ -642,7 +697,6 @@ impl Ui {
     pub fn set_track(&self, ctx: &Rc<Ctx>, t: Option<&Track>) {
         // Taara: never show an empty player.
         self.np_rev.set_reveal_bottom_bar(t.is_some());
-        self.np_rev.set_can_open(t.is_some());
         crate::debug::timed("track: bar", || self.bar.set_track(ctx, t));
         crate::debug::timed("track: now playing", || self.np.set_track(ctx, t));
     }
@@ -742,9 +796,9 @@ impl Ui {
     pub fn go_root(&self, ctx: &Rc<Ctx>, key: &str) {
         let key = section(key);
         self.exit_selection(&ctx.app);
-        // Coming to Home from elsewhere is a new visit: plan it fresh.
-        if key == "home" && self.nav.visible_root() != Some("home") {
-            self.home.visit();
+        // Coming to Home from elsewhere is a new visit (plan it fresh),
+        // unless you were only gone a moment.
+        if key == "home" && self.nav.visible_root() != Some("home") && self.home.arrive() {
             self.dirty.borrow_mut().insert("home");
         }
         self.close_np();
@@ -875,6 +929,22 @@ impl Ui {
         let heading = adw::WindowTitle::new(&title, &subtitle);
         title_when_scrolled(&heading, &widget, &title, &subtitle);
         let header = adw::HeaderBar::builder().title_widget(&heading).build();
+        // The same two controls as the top page: the main menu, and search
+        // (which covers the whole library, so it returns to the top page).
+        let menu = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .tooltip_text("Main Menu")
+            .menu_model(&sidebar::main_menu())
+            .build();
+        menu.update_property(&[gtk::accessible::Property::Label("Main Menu")]);
+        let search = gtk::Button::builder()
+            .icon_name("system-search-symbolic")
+            .tooltip_text("Search")
+            .action_name("app.search")
+            .build();
+        search.update_property(&[gtk::accessible::Property::Label("Search")]);
+        header.pack_end(&menu);
+        header.pack_end(&search);
         let tv = adw::ToolbarView::builder()
             .content(&with_aura(ctx, &widget))
             .top_bar_style(adw::ToolbarStyle::Raised)
@@ -1413,11 +1483,14 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         page.set_child(Some(&drawer));
     }
 
-    // The player bar in the bottom sheet's bar slot: click it (or swipe it
-    // up) to open the full player.
+    // The player bar in the bottom sheet's bar slot: click it (or swipe up
+    // on it with two fingers) to open the full player. The sheet's own
+    // drag-to-open stays off (`can-open` in window.blp): a press that slid
+    // made the bar fade away under the pointer.
     let bar = PlayerBar::new(ctx);
     let np = NowPlaying::new(ctx);
     np_rev.set_bottom_bar(Some(&bar.root));
+    open_on_click(ctx, &bar.root);
     np_rev.set_sheet(Some(&super::widgets::Tall::new(&np.root)));
     // The bar is drawn over the bottom of the content; keep the content
     // above it so a page's last song isn't hidden underneath.
@@ -1645,7 +1718,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
                 let (c, n, generation) = (c.clone(), n.clone(), generation.clone());
                 glib::spawn_future_local(async move {
                     // Wait for typing to pause before asking YouTube.
-                    glib::timeout_future(std::time::Duration::from_millis(600)).await;
+                    glib::timeout_future(std::time::Duration::from_millis(300)).await;
                     if generation.get() != my_gen {
                         return;
                     }
@@ -1906,6 +1979,19 @@ fn name_dialog(
 }
 
 /// A row with a segmented choice, saved under `key`.
+/// Learn How Songs Sound's description, with how far it has got.
+fn learned_so_far(ctx: &Ctx) -> String {
+    let (heard, total) =
+        if ctx.choice("sound-detail", &["Quick", "Detailed"], "Quick") == "Detailed" {
+            ctx.db.heard_tone_count()
+        } else {
+            ctx.db.heard_count()
+        };
+    format!(
+        "Listen to each song once, in the background, to find songs that sound alike · {heard} of {total} heard"
+    )
+}
+
 fn choice_row<const N: usize>(
     ctx: &Rc<Ctx>,
     title: &str,
@@ -1916,6 +2002,8 @@ fn choice_row<const N: usize>(
     let (key, options, default) = choice;
     let group = adw::ToggleGroup::builder()
         .homogeneous(true)
+        // The row's description wraps instead of these labels being cut off.
+        .can_shrink(false)
         .valign(gtk::Align::Center)
         .css_classes(["capsule", "small"])
         .build();
@@ -1942,6 +2030,9 @@ pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::PreferencesDialog {
     let dialog = adw::PreferencesDialog::builder()
         .title("Preferences")
         .search_enabled(false)
+        // Wide enough for the six tabs to sit at the top, where they're
+        // noticed; libadwaita moves them to the bottom when there's no room.
+        .content_width(900)
         .build();
     dialog.add(&general_page(ctx));
     dialog.add(&library_page(ctx, &dialog));
@@ -2083,6 +2174,15 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         c.ui().np.refresh_queue(&c);
     });
     playback.add(&autoplay);
+    let plain = adw::SwitchRow::builder()
+        .title("Plain Random Shuffle")
+        .subtitle("Shuffle without favouring songs you like")
+        .active(ctx.pref_bool("plain-shuffle"))
+        .build();
+    let c = ctx.clone();
+    // Takes hold the next time something is shuffled.
+    plain.connect_active_notify(move |r| c.set_pref_bool("plain-shuffle", r.is_active()));
+    playback.add(&plain);
     page.add(&playback);
 
     let appearance = adw::PreferencesGroup::builder().title("Appearance").build();
@@ -2115,6 +2215,19 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     });
     appearance.add(&matchc);
     appearance.add(&style);
+    let icons = adw::SwitchRow::builder()
+        .title("Use System Icons")
+        .subtitle("Draw icons with your icon theme. Some themes miss icons, so Raag uses Adwaita")
+        .active(ctx.pref_bool("system-icons"))
+        .build();
+    let c = ctx.clone();
+    icons.connect_active_notify(move |r| {
+        c.set_pref_bool("system-icons", r.is_active());
+        if let Some(s) = gtk::Settings::default() {
+            crate::apply_icon_theme(&s, r.is_active());
+        }
+    });
+    appearance.add(&icons);
     // Four options: each its own width, so none gets cut off.
     let styles = adw::ToggleGroup::builder()
         .homogeneous(false)
@@ -2281,6 +2394,41 @@ pub fn choose_folder(ctx: &Rc<Ctx>, from: &gtk::Widget) {
     });
 }
 
+/// Start Home over: what it learned, what you hid and today's line.
+fn reset_home_row(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title("Reset What Home Has Learned")
+        .subtitle("Home forgets which shelves you use and what you hid. Plays, favourites and playlists stay.")
+        .build();
+    let button = gtk::Button::builder()
+        .label("Reset")
+        .valign(gtk::Align::Center)
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label(
+        "Reset What Home Has Learned",
+    )]);
+    let (c, d) = (ctx.clone(), dialog.downgrade());
+    button.connect_clicked(move |_| {
+        let was = c.home_reset();
+        c.ui().replan_home(&c);
+        let Some(d) = d.upgrade() else { return };
+        let toast = adw::Toast::builder()
+            .title("Home starts over")
+            .button_label("Undo")
+            .timeout(8)
+            .build();
+        let c = c.clone();
+        toast.connect_button_clicked(move |_| {
+            c.home_restore(&was);
+            c.ui().replan_home(&c);
+        });
+        d.add_toast(toast);
+    });
+    row.add_suffix(&button);
+    row.set_activatable_widget(Some(&button));
+    row
+}
+
 fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("library")
@@ -2368,12 +2516,9 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
     let c = ctx.clone();
     watch.connect_active_notify(move |r| c.set_watch(r.is_active()));
     library.add(&watch);
-    let (heard, total) = ctx.db.heard_count();
     let learn = adw::SwitchRow::builder()
         .title("Learn How Songs Sound")
-        .subtitle(format!(
-            "Listen to each song once, in the background, for tempo and energy, to find songs that sound alike · {heard} of {total} heard"
-        ))
+        .subtitle(learned_so_far(ctx))
         .active(ctx.pref_bool("learn-sound"))
         .build();
     let c = ctx.clone();
@@ -2386,6 +2531,17 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
         }
     });
     library.add(&learn);
+    let row = learn.clone();
+    library.add(&choice_row(
+        ctx,
+        "Listening Detail",
+        "Quick hears a minute of each song. Detailed hears all of it for a closer match, with about three times the work.",
+        ("sound-detail", ["Quick", "Detailed"], "Quick"),
+        move |c| {
+            row.set_subtitle(&learned_so_far(c));
+            c.change_listening();
+        },
+    ));
     // Rescan Library lives here (LibrarySources), not in the primary menu.
     let rescan = adw::ActionRow::builder()
         .title("Rescan Library")
@@ -2400,6 +2556,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
     rescan.add_suffix(&again);
     rescan.set_activatable_widget(Some(&again));
     library.add(&rescan);
+    library.add(&reset_home_row(ctx, dialog));
     let rebuild = adw::ActionRow::builder()
         .title("Rebuild Library Index")
         .subtitle("Read every file in your music folders again, if something looks wrong. Plays, favourites and playlists stay.")
@@ -2469,6 +2626,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
         None => downloads.set_subtitle("No music waiting in ~/Downloads"),
     }
     tools.add(&downloads);
+    upgrade_rows(ctx, dialog, &tools);
     page.add(&tools);
     page
 }
@@ -2588,6 +2746,273 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::PreferencesDialog) -> adw::Alert
     });
     alert.present(Some(parent));
     alert
+}
+
+/// Upgrade Audio Quality, and the old files it keeps.
+fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog, group: &adw::PreferencesGroup) {
+    if !ctx.pref_bool("youtube") {
+        return;
+    }
+    let row = adw::ActionRow::builder()
+        .title("Upgrade Audio Quality")
+        .build();
+    let go = gtk::Button::builder()
+        .label("Upgrade…")
+        .valign(gtk::Align::Center)
+        .build();
+    let found = ctx.upgradable();
+    if ctx.upgrading.get() {
+        row.set_subtitle("Upgrading songs now. Stop is in the bar at the top, too.");
+        go.set_label("Stop");
+        let c = ctx.clone();
+        go.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            c.stop_upgrade();
+        });
+    } else if let Err(why) = ctx.upgrade_gate() {
+        row.set_subtitle(&format!("{why}."));
+        go.set_sensitive(false);
+    } else if found.is_empty() {
+        row.set_subtitle("No songs to upgrade. Songs already at good quality are never touched.");
+        go.set_sensitive(false);
+    } else {
+        row.set_subtitle(&glib::markup_escape_text(&format!(
+            "{} from YouTube Music could be 256 kbps (YouTube’s best)",
+            plural(found.len(), "song")
+        )));
+        let (c, d) = (ctx.clone(), dialog.downgrade());
+        go.connect_clicked(move |_| {
+            if let Some(d) = d.upgrade() {
+                upgrade_dialog(&c, &d, c.upgradable());
+            }
+        });
+    }
+    row.add_suffix(&go);
+    group.add(&row);
+
+    let (n, bytes) = ctx.kept_originals();
+    if n == 0 {
+        return;
+    }
+    let kept = adw::ActionRow::builder()
+        .title("Originals of Upgraded Songs")
+        .subtitle(format!(
+            "{} kept, {}",
+            plural(n, "old file"),
+            glib::format_size(bytes)
+        ))
+        .build();
+    let put_back = gtk::Button::builder()
+        .label("Put Back…")
+        .tooltip_text("Put the old files back in place of the upgraded songs")
+        .valign(gtk::Align::Center)
+        .build();
+    let remove = gtk::Button::builder()
+        .label("Remove…")
+        .tooltip_text("Delete the old files for good")
+        .valign(gtk::Align::Center)
+        .css_classes(["destructive-action"])
+        .build();
+    for (button, put) in [(&put_back, true), (&remove, false)] {
+        let (c, d, row) = (ctx.clone(), dialog.downgrade(), kept.downgrade());
+        button.connect_clicked(move |_| {
+            let Some(d) = d.upgrade() else { return };
+            let (n, bytes) = c.kept_originals();
+            let alert = adw::AlertDialog::builder()
+                .heading(if put {
+                    "Put Originals Back?"
+                } else {
+                    "Remove Originals?"
+                })
+                .body(if put {
+                    format!(
+                        "{} will go back in place of the upgraded ones, at their old quality. Their tags stay as they are now.",
+                        plural(n, "song")
+                    )
+                } else {
+                    format!(
+                        "{} ({}) will be deleted for good. The upgraded songs stay.",
+                        plural(n, "old file"),
+                        glib::format_size(bytes)
+                    )
+                })
+                .build();
+            let go = if put { "put" } else { "remove" };
+            alert.add_responses(&[
+                ("cancel", "Cancel"),
+                (go, if put { "Put Back" } else { "Remove" }),
+            ]);
+            alert.set_response_appearance(
+                go,
+                if put {
+                    adw::ResponseAppearance::Suggested
+                } else {
+                    adw::ResponseAppearance::Destructive
+                },
+            );
+            alert.set_close_response("cancel");
+            let c = c.clone();
+            let row = row.clone();
+            // Once done, the row says what is left, or goes away.
+            let refresh = {
+                let c = c.clone();
+                move || {
+                    let Some(row) = row.upgrade() else { return };
+                    match c.kept_originals() {
+                        (0, _) => row.set_visible(false),
+                        (n, bytes) => row.set_subtitle(&format!(
+                            "{} kept, {}",
+                            plural(n, "old file"),
+                            glib::format_size(bytes)
+                        )),
+                    }
+                }
+            };
+            alert.connect_response(None, move |_, response| match response {
+                "put" => c.restore_originals(refresh.clone()),
+                "remove" => c.remove_originals(refresh.clone()),
+                _ => {}
+            });
+            alert.present(Some(&d));
+        });
+    }
+    kept.add_suffix(&put_back);
+    kept.add_suffix(&remove);
+    group.add(&kept);
+}
+
+/// Shows the songs that could be upgraded, to choose from, and what that
+/// will cost; then upgrades the chosen ones, in batches.
+fn upgrade_dialog(
+    ctx: &Rc<Ctx>,
+    parent: &adw::PreferencesDialog,
+    all: Vec<crate::library::upgrade::Candidate>,
+) {
+    use crate::library::upgrade;
+    if all.is_empty() {
+        return;
+    }
+    let alert = adw::AlertDialog::builder()
+        .heading("Upgrade Songs?")
+        .build();
+    alert.add_responses(&[("cancel", "Cancel"), ("upgrade", "Upgrade")]);
+    alert.set_response_appearance("upgrade", adw::ResponseAppearance::Suggested);
+    alert.set_default_response(Some("upgrade"));
+    alert.set_close_response("cancel");
+
+    let list = gtk::ListBox::builder()
+        .css_classes(["boxed-list"])
+        .selection_mode(gtk::SelectionMode::None)
+        .build();
+    let everyone = gtk::CheckButton::builder().active(true).build();
+    everyone.update_property(&[gtk::accessible::Property::Label("Select all songs")]);
+    let head = adw::ActionRow::builder()
+        .title("Select All")
+        .activatable_widget(&everyone)
+        .build();
+    head.add_prefix(&everyone);
+    list.append(&head);
+    let checks: Rc<Vec<(gtk::CheckButton, upgrade::Candidate)>> = Rc::new(
+        all.into_iter()
+            .map(|c| {
+                let check = gtk::CheckButton::builder().active(true).build();
+                check.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "{}, {}",
+                    c.title, c.artist
+                ))]);
+                let row = adw::ActionRow::builder()
+                    .title(glib::markup_escape_text(&c.title))
+                    .subtitle(glib::markup_escape_text(&c.artist))
+                    .activatable_widget(&check)
+                    .build();
+                row.add_prefix(&check);
+                list.append(&row);
+                (check, c)
+            })
+            .collect(),
+    );
+    let sw = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(300)
+        .child(&list)
+        .build();
+    alert.set_extra_child(Some(&sw));
+
+    // What's chosen, and what it costs, kept up to date.
+    let metered = gio::NetworkMonitor::default().is_network_metered();
+    let summary: Rc<dyn Fn()> = {
+        let (alert, checks) = (alert.clone(), checks.clone());
+        Rc::new(move || {
+            let chosen: Vec<&upgrade::Candidate> = checks
+                .iter()
+                .filter(|(b, _)| b.is_active())
+                .map(|(_, c)| c)
+                .collect();
+            let bytes: u64 = chosen.iter().map(|c| c.bytes()).sum();
+            let mut body = if chosen.is_empty() {
+                "Choose the songs to upgrade.".to_string()
+            } else {
+                format!(
+                    "{} chosen, about {} to download. Each is replaced with YouTube Music’s 256 kbps version, when there is one of the same length.\n\nThey go {} at a time, a few seconds apart, with a {}-minute rest after each batch. Stop any time; songs already done stay done. Tags, lyrics and playlists stay, and the old files are kept until you remove them.",
+                    plural(chosen.len(), "song"),
+                    glib::format_size(bytes),
+                    upgrade::BATCH,
+                    upgrade::REST_SECS / 60,
+                )
+            };
+            if metered {
+                body.push_str("\n\nYour connection is metered, so this may use your data plan.");
+            }
+            alert.set_body(&body);
+            alert.set_response_enabled("upgrade", !chosen.is_empty());
+        })
+    };
+    summary();
+    let busy = Rc::new(std::cell::Cell::new(false));
+    for (check, _) in checks.iter() {
+        let (summary, busy, everyone, checks) = (
+            summary.clone(),
+            busy.clone(),
+            everyone.clone(),
+            checks.clone(),
+        );
+        check.connect_toggled(move |_| {
+            if !busy.get() {
+                // "Select All" shows whether every song is chosen.
+                busy.set(true);
+                everyone.set_active(checks.iter().all(|(b, _)| b.is_active()));
+                busy.set(false);
+            }
+            summary();
+        });
+    }
+    {
+        let (summary, busy, checks) = (summary.clone(), busy.clone(), checks.clone());
+        everyone.connect_toggled(move |all| {
+            if busy.get() {
+                return;
+            }
+            busy.set(true);
+            for (b, _) in checks.iter() {
+                b.set_active(all.is_active());
+            }
+            busy.set(false);
+            summary();
+        });
+    }
+    let c = ctx.clone();
+    alert.connect_response(None, move |_, response| {
+        if response == "upgrade" {
+            let chosen = checks
+                .iter()
+                .filter(|(b, _)| b.is_active())
+                .map(|(_, c)| c.clone())
+                .collect();
+            c.upgrade_songs(chosen);
+        }
+    });
+    alert.present(Some(parent));
 }
 
 /// The segmented control inside a `choice_row`.
@@ -2716,6 +3141,14 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .active(ctx.pref_bool("youtube"))
         .build();
     yt.add(&use_yt);
+    let fast = adw::SwitchRow::builder()
+        .title("Faster Song Loading")
+        .subtitle("Load songs by a quicker route first. Turn this off if songs stop loading.")
+        .active(ctx.pref_bool("youtube-fast"))
+        .build();
+    let c = ctx.clone();
+    fast.connect_active_notify(move |r| c.set_pref_bool("youtube-fast", r.is_active()));
+    yt.add(&fast);
     let signin = adw::SwitchRow::builder()
         .title("Sign In With Your Account")
         .subtitle("Your likes, playlists and Premium-quality downloads. The login is read from your browser when needed and kept in memory only, or from a cookies file you choose.")
@@ -2802,10 +3235,14 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     };
     account_rows(ctx.youtube_account());
     if !crate::online::available() {
-        use_yt.set_subtitle("Needs gytmdl: pipx install gytmdl");
+        use_yt.set_subtitle("Not set up yet. Run Raag’s install script again to add it");
         use_yt.set_sensitive(false);
         signin.set_visible(false);
         account_rows(false);
+        fast.set_visible(false);
+    }
+    if crate::online::available() {
+        yt.add(&tools_row(ctx));
     }
     page.add(&yt);
 
@@ -2986,6 +3423,112 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     page
 }
 
+/// Preferences → Online → YouTube Tools: let the user fetch a newer yt-dlp
+/// when YouTube changes and no Raag update has arrived, and go back again.
+fn tools_row(ctx: &Rc<Ctx>) -> adw::ActionRow {
+    const WHAT: &str = "Update downloads yt-dlp from pypi.org and runs it";
+    let row = adw::ActionRow::builder()
+        .title("YouTube Tools")
+        .subtitle(WHAT)
+        .build();
+    let bundled = gtk::Button::builder()
+        .label("Use Bundled")
+        .tooltip_text("Go back to the version that came with Raag")
+        .valign(gtk::Align::Center)
+        .visible(false)
+        .build();
+    let update = gtk::Button::builder()
+        .label("Update")
+        .valign(gtk::Align::Center)
+        .build();
+    row.add_suffix(&bundled);
+    row.add_suffix(&update);
+    let cache = ctx
+        .paths
+        .covers
+        .parent()
+        .unwrap_or(&ctx.paths.covers)
+        .to_path_buf();
+    // Asking the helper which version it has doesn't connect to anything.
+    let show: Rc<dyn Fn()> = {
+        let (row, bundled, cache) = (row.clone(), bundled.clone(), cache.clone());
+        Rc::new(move || {
+            let (row, bundled, cache) = (row.clone(), bundled.clone(), cache.clone());
+            glib::spawn_future_local(async move {
+                let found = gio::spawn_blocking(move || crate::online::tools_version(&cache)).await;
+                let Ok(Ok(tools)) = found else { return };
+                let from = if tools.downloaded {
+                    "downloaded"
+                } else {
+                    "came with Raag"
+                };
+                row.set_subtitle(&glib::markup_escape_text(&format!(
+                    "Version {}, {from}. {WHAT}.",
+                    tools.version
+                )));
+                bundled.set_visible(tools.downloaded);
+            });
+        })
+    };
+    show();
+    let (c, sh) = (ctx.clone(), show.clone());
+    update.connect_clicked(move |b| {
+        // Said in Preferences while it's open (the window's toasts are
+        // behind it).
+        let dialog = b
+            .ancestor(adw::PreferencesDialog::static_type())
+            .and_downcast::<adw::PreferencesDialog>();
+        let say = {
+            let c = c.clone();
+            move |text: &str| match dialog.as_ref().filter(|d| d.is_mapped()) {
+                Some(d) => d.add_toast(adw::Toast::new(&glib::markup_escape_text(text))),
+                None => c.ui().toast(text),
+            }
+        };
+        // Only while YouTube Music may connect.
+        if c.ytm().is_none() {
+            return say("Turn on YouTube Music and turn off Work Offline first");
+        }
+        b.set_sensitive(false);
+        b.set_label("Updating…");
+        let (c, sh, b, cache) = (c.clone(), sh.clone(), b.clone(), cache.clone());
+        glib::spawn_future_local(async move {
+            let done = gio::spawn_blocking(move || crate::online::update_tools(&cache)).await;
+            b.set_sensitive(true);
+            b.set_label("Update");
+            let text = match done {
+                Ok(Ok((version, true))) => {
+                    // The helpers start again with the new one.
+                    c.restart_youtube();
+                    sh();
+                    format!("Updated YouTube tools to {version}")
+                }
+                Ok(Ok((version, false))) => format!("YouTube tools {version} are up to date"),
+                Ok(Err(e)) => {
+                    crate::log::warn(&format!("cannot update yt-dlp: {e}"));
+                    // Why, without the Python error's class name.
+                    let why = e.split_once("Error: ").map_or(e.as_str(), |(_, why)| why);
+                    let why: String = why.chars().take(100).collect();
+                    format!("Couldn’t update the YouTube tools: {why}")
+                }
+                Err(_) => "Couldn’t update the YouTube tools".into(),
+            };
+            say(&text);
+        });
+    });
+    let (c, sh) = (ctx.clone(), show);
+    bundled.connect_clicked(move |_| {
+        match crate::online::use_bundled_tools(&crate::online::tools_dir()) {
+            Ok(()) => {
+                c.restart_youtube();
+                sh();
+            }
+            Err(e) => crate::log::warn(&format!("cannot go back to the bundled yt-dlp: {e}")),
+        }
+    });
+    row
+}
+
 fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("sidebar")
@@ -3010,6 +3553,136 @@ fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     }
     page.add(&parts);
     page
+}
+
+/// Main menu → Check for Updates: say that Raag is about to connect, and
+/// only then ask GitHub (see `update`).
+fn check_updates(ctx: &Rc<Ctx>) {
+    use crate::update;
+    let window = ctx.ui().window.clone();
+    let kind = update::kind();
+    if kind == update::Kind::Development {
+        let alert = adw::AlertDialog::builder()
+            .heading("Development Build")
+            .body("This is a development build of Raag, so it isn’t updated this way.")
+            .build();
+        alert.add_response("ok", "OK");
+        alert.present(Some(&window));
+        return;
+    }
+    if ctx.offline() {
+        ctx.ui().toast("Turn off Work Offline to check for updates");
+        return;
+    }
+    let ask = adw::AlertDialog::builder()
+        .heading("Check for Updates?")
+        .body("Raag will connect to GitHub for a moment to look for a newer version. GitHub sees your internet address and that you asked; nothing about you or your music is sent. Nothing is downloaded or installed.")
+        .build();
+    ask.add_responses(&[("cancel", "Cancel"), ("check", "Check")]);
+    ask.set_response_appearance("check", adw::ResponseAppearance::Suggested);
+    ask.set_default_response(Some("check"));
+    ask.set_close_response("cancel");
+    let c = ctx.clone();
+    ask.connect_response(None, move |_, response| {
+        if response != "check" {
+            return;
+        }
+        let c = c.clone();
+        glib::spawn_future_local(async move {
+            c.ui().set_busy(Some("Checking for updates…".into()));
+            let answer = gio::spawn_blocking(move || {
+                let found = update::check(kind);
+                let now = update::installed_now(kind);
+                (found, now)
+            })
+            .await;
+            c.ui().set_busy(None);
+            let window = c.ui().window.clone();
+            match answer {
+                Ok((Ok(update::Found::Current(v)), _)) => {
+                    let alert = adw::AlertDialog::builder()
+                        .heading("Raag Is Up to Date")
+                        .body(format!(
+                            "You have Raag {}, which is the newest ({v}).",
+                            env!("CARGO_PKG_VERSION")
+                        ))
+                        .build();
+                    alert.add_response("ok", "OK");
+                    alert.present(Some(&window));
+                }
+                Ok((Ok(update::Found::Newer(u)), now)) => update_dialog(&c, kind, &u, now),
+                Ok((Err(e), _)) => {
+                    crate::log::warn(&format!("update check failed: {e}"));
+                    let alert = adw::AlertDialog::builder()
+                        .heading("Couldn’t Check for Updates")
+                        .body(format!("{e}. Check your connection and try again."))
+                        .build();
+                    alert.add_response("ok", "OK");
+                    alert.present(Some(&window));
+                }
+                Err(_) => c.ui().toast("Couldn’t check for updates"),
+            }
+        });
+    });
+    ask.present(Some(&window));
+}
+
+/// A newer Raag: what's new, what it costs, how to get it.
+fn update_dialog(
+    ctx: &Rc<Ctx>,
+    kind: crate::update::Kind,
+    u: &crate::update::Update,
+    now: Option<u64>,
+) {
+    use crate::update;
+    let size = |b: u64| glib::format_size(b).to_string();
+    let download = match u.download {
+        Some(b) => format!("Download: {}", size(b)),
+        None if kind == update::Kind::System => {
+            "Download: your distribution provides it".to_string()
+        }
+        None => "Download: this release has no file for your kind of install".to_string(),
+    };
+    let disk = update::disk_change(now, u.installed, size);
+    let mut body = format!(
+        "You have {}; {} is out.\n\n{download}\n{disk}\n\n{}",
+        env!("CARGO_PKG_VERSION"),
+        u.version,
+        update::how_to(kind, u)
+    );
+    if kind == update::Kind::Source {
+        body.push_str("\n\nBuilding needs a few GB of free space while it works.");
+    }
+    let alert = adw::AlertDialog::builder()
+        .heading(format!("Raag {} Is Available", u.version))
+        .body(body)
+        .build();
+    alert.add_responses(&[("close", "Close"), ("page", "Open Release Page")]);
+    alert.set_response_appearance("page", adw::ResponseAppearance::Suggested);
+    alert.set_close_response("close");
+    let notes = gtk::Label::builder()
+        .label(&u.notes)
+        .wrap(true)
+        .xalign(0.0)
+        .selectable(true)
+        .build();
+    let sw = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(260)
+        .child(&notes)
+        .build();
+    sw.update_property(&[gtk::accessible::Property::Label("What’s new")]);
+    if !u.notes.is_empty() {
+        alert.set_extra_child(Some(&sw));
+    }
+    let page = u.page.clone();
+    alert.connect_response(None, move |_, response| {
+        if response == "page" {
+            gtk::UriLauncher::new(&page).launch(gtk::Window::NONE, gio::Cancellable::NONE, |_| {});
+        }
+    });
+    alert.present(Some(&ctx.ui().window));
 }
 
 fn install_actions(ctx: &Rc<Ctx>) {
@@ -3161,6 +3834,8 @@ fn install_actions(ctx: &Rc<Ctx>) {
         Box::new(move || c.ui().toggle_sidebar(&c)),
     );
     let c = ctx.clone();
+    simple("check-updates", Box::new(move || check_updates(&c)));
+    let c = ctx.clone();
     simple(
         "about",
         Box::new(move || {
@@ -3215,9 +3890,9 @@ fn install_actions(ctx: &Rc<Ctx>) {
     with_id(
         "play-next",
         Box::new(move |id| {
-            c.player.enqueue_next(id);
-            if let Some(t) = c.lib.borrow().get(id) {
-                c.ui().toast(&format!("“{}” will play next", t.title));
+            let title = c.lib.borrow().get(id).map(|t| t.title.clone());
+            if let Some(title) = title {
+                c.play_next(&[id], &format!("“{title}”"));
             }
         }),
     );
@@ -3303,9 +3978,6 @@ fn install_actions(ctx: &Rc<Ctx>) {
     with_ids(
         "play-next-songs",
         Box::new(move |ids| {
-            for id in ids.iter().rev() {
-                c.player.enqueue_next(*id);
-            }
             let what = match ids.as_slice() {
                 [one] => c
                     .lib
@@ -3315,7 +3987,7 @@ fn install_actions(ctx: &Rc<Ctx>) {
                     .unwrap_or_default(),
                 many => plural(many.len(), "song"),
             };
-            c.ui().toast(&format!("{what} will play next"));
+            c.play_next(&ids, &what);
         }),
     );
     let c = ctx.clone();

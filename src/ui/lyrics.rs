@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, graphene};
+use gtk::{gdk, glib, graphene, gsk};
 
 use super::common::label;
 use super::icons::icon;
@@ -112,16 +112,19 @@ impl LyricsView {
             .child(&lines_box)
             .css_classes(["lyr"])
             .build();
-        let source = label("", &["dim-label", "caption-12"]);
+        // The footer box is dimmed; dimming its label too made it unreadable.
+        let source = label("", &["caption-12"]);
         let foot = gtk::Box::builder()
             .spacing(8)
             .margin_start(16)
+            .margin_top(8)
+            .margin_bottom(8)
             .css_classes(["dim-label"])
             .build();
         foot.append(&icon("folder", 14));
         foot.append(&source);
         let with = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        with.append(&scroller);
+        with.append(&EdgeFade::new(&scroller));
         with.append(&foot);
 
         let none_title = gtk::Label::builder()
@@ -706,7 +709,12 @@ impl Groove {
     /// music plays; an outgoing line finishes its wobble, then stops.
     fn ensure_tick(&self) {
         let imp = self.imp();
-        if imp.motion.get() == Motion::Still || imp.tick.borrow().is_some() || !self.is_mapped() {
+        let reduced = imp.vibe.borrow().as_ref().is_some_and(|v| !v.motion.get());
+        if reduced
+            || imp.motion.get() == Motion::Still
+            || imp.tick.borrow().is_some()
+            || !self.is_mapped()
+        {
             return;
         }
         let id = self.add_tick_callback(|w, clock| {
@@ -717,7 +725,10 @@ impl Groove {
                 .as_ref()
                 .map(|v| {
                     v.tick(clock.frame_time());
-                    (v.playing.get(), v.frame_due(clock.frame_time()))
+                    (
+                        v.playing.get() && v.motion.get(),
+                        v.frame_due(clock.frame_time()),
+                    )
                 })
                 .unwrap_or((false, true));
             if due {
@@ -733,5 +744,79 @@ impl Groove {
             }
         });
         imp.tick.replace(Some(id));
+    }
+}
+
+/// How tall the fade at the top and bottom of the lyrics is (px).
+const FADE: f32 = 40.0;
+
+mod fade_imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct EdgeFade {}
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for EdgeFade {
+        const NAME: &'static str = "RaagEdgeFade";
+        type Type = super::EdgeFade;
+        type ParentType = gtk::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_layout_manager_type::<gtk::BinLayout>();
+        }
+    }
+
+    impl ObjectImpl for EdgeFade {
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for EdgeFade {
+        fn snapshot(&self, s: &gtk::Snapshot) {
+            let obj = self.obj();
+            let (w, h) = (obj.width() as f32, obj.height() as f32);
+            if w <= 0.0 || h <= 0.0 {
+                return;
+            }
+            let edge = (FADE / h).min(0.25);
+            // Only the alpha counts: this is the mask, not a colour on screen.
+            let clear = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
+            let solid = gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
+            s.push_mask(gsk::MaskMode::Alpha);
+            s.append_linear_gradient(
+                &graphene::Rect::new(0.0, 0.0, w, h),
+                &graphene::Point::new(0.0, 0.0),
+                &graphene::Point::new(0.0, h),
+                &[
+                    gsk::ColorStop::new(0.0, clear),
+                    gsk::ColorStop::new(edge, solid),
+                    gsk::ColorStop::new(1.0 - edge, solid),
+                    gsk::ColorStop::new(1.0, clear),
+                ],
+            );
+            s.pop();
+            self.parent_snapshot(s);
+            s.pop();
+        }
+    }
+}
+
+glib::wrapper! {
+    /// Lyrics fade out at the top and bottom instead of being sliced off.
+    pub struct EdgeFade(ObjectSubclass<fade_imp::EdgeFade>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl EdgeFade {
+    fn new(child: &impl IsA<gtk::Widget>) -> Self {
+        let obj: Self = glib::Object::new();
+        obj.set_vexpand(true);
+        child.set_parent(&obj);
+        obj
     }
 }

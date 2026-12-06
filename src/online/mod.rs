@@ -2,9 +2,12 @@
 //! yt-dlp (bundled in the Flatpak; elsewhere the user's gytmdl install),
 //! and the user's browser login.
 
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
 
@@ -151,10 +154,15 @@ const BUNDLED_JS: &str = "/app/bin/qjs";
 
 /// The Python that runs the helper: inside the Flatpak, the runtime's own,
 /// with the packages the Flatpak bundles (ytmusicapi, yt-dlp); elsewhere
-/// gytmdl's, found from its launcher script.
+/// the private environment Raag's install script sets up, or else gytmdl's
+/// Python, found from its launcher script.
 pub fn helper_python() -> Option<PathBuf> {
     if crate::host::in_flatpak() {
         return bundled().then(|| PathBuf::from("/usr/bin/python3"));
+    }
+    let own = tools_env().join("bin/python3");
+    if own.is_file() {
+        return Some(own);
     }
     let gytmdl = crate::host::find_program("gytmdl")?;
     let first = crate::host::first_line(&gytmdl)?;
@@ -252,7 +260,8 @@ fn youtube_cookies(text: &str) -> Result<(String, usize), String> {
         if domain != "youtube.com" && !domain.ends_with(".youtube.com") {
             continue;
         }
-        login |= matches!(fields[5], "SAPISID" | "__Secure-3PAPISID");
+        // ytmusicapi signs requests with this one; without it, no login.
+        login |= fields[5] == "__Secure-3PAPISID";
         kept.push_str(line);
         kept.push('\n');
         n += 1;
@@ -497,6 +506,59 @@ fn browsers_in(home: &Path) -> Vec<Browser> {
     out
 }
 
+/// The Python environment the install script makes for the YouTube Music
+/// tools (ytmusicapi, yt-dlp and a JavaScript engine), outside the Flatpak.
+pub fn tools_env() -> PathBuf {
+    gtk::glib::user_data_dir().join("raag").join("youtube-env")
+}
+
+/// Where a yt-dlp the user downloaded is kept (see "update" in the helper).
+pub fn tools_dir() -> PathBuf {
+    gtk::glib::user_data_dir()
+        .join("raag")
+        .join("youtube-tools")
+}
+
+/// Go back to the yt-dlp that came with Raag: forget which download to use.
+/// The files stay until the next update, as a running helper may hold them.
+pub fn use_bundled_tools(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join("current")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The yt-dlp in use, as the helper reports it.
+#[derive(Debug, PartialEq)]
+pub struct Tools {
+    pub version: String,
+    /// Downloaded by the user rather than the one that came with Raag.
+    pub downloaded: bool,
+}
+
+/// Which yt-dlp is in use. Blocking; doesn't use the network.
+pub fn tools_version(cache_dir: &Path) -> Result<Tools, String> {
+    let mut helper = Helper::new(cache_dir, None).ok_or("YouTube Music isn’t installed")?;
+    let v = helper.call("version", Value::Null)?;
+    Ok(Tools {
+        version: s(&v, "version"),
+        downloaded: v
+            .get("downloaded")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+/// Download the newest yt-dlp from PyPI: only ever when the user asks.
+/// Blocking. Returns the version, and whether it's a new one.
+pub fn update_tools(cache_dir: &Path) -> Result<(String, bool), String> {
+    // Its own helper, without the account.
+    let mut helper = Helper::new(cache_dir, None).ok_or("YouTube Music isn’t installed")?;
+    let v = helper.call("update", Value::Null)?;
+    let new = v.get("updated").and_then(Value::as_bool).unwrap_or(false);
+    Ok((s(&v, "version"), new))
+}
+
 /// Whether the YouTube Music tools (ytmusicapi and yt-dlp, with a Python to
 /// run them) are there: always in the Flatpak, elsewhere with gytmdl.
 pub fn available() -> bool {
@@ -507,6 +569,19 @@ struct Proc {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+}
+
+/// How asking for a song's best version went.
+#[derive(Debug, PartialEq)]
+pub enum Upgrade {
+    /// Downloaded, at 256 kbps.
+    Better(PathBuf),
+    /// YouTube has nothing better (or the song is gone).
+    NothingBetter,
+    /// What YouTube has is another length: not the same recording.
+    OtherLength,
+    /// Stopped by the user.
+    Cancelled,
 }
 
 /// One long-lived helper process, used from a worker thread.
@@ -546,7 +621,10 @@ impl Helper {
             None => vec![("RAAG_ACCOUNT", "0".as_ref())],
         };
         let mut cmd = std::process::Command::new(&self.python);
-        cmd.envs(env).arg("-I").arg(&self.script);
+        cmd.envs(env)
+            .env("RAAG_TOOLS_DIR", tools_dir())
+            .arg("-I")
+            .arg(&self.script);
         if self.browser.is_none() {
             cmd.env_remove("RAAG_BROWSER")
                 .env_remove("RAAG_BROWSER_PROFILE");
@@ -556,6 +634,15 @@ impl Helper {
         if crate::host::in_flatpak() {
             cmd.env("RAAG_JS_RUNTIME", "quickjs")
                 .env("RAAG_JS_PATH", BUNDLED_JS);
+        } else if self.python.starts_with(tools_env()) {
+            // The environment's own Deno, so yt-dlp finds it.
+            let bin = tools_env().join("bin");
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut dirs = vec![bin];
+            dirs.extend(std::env::split_paths(&path));
+            if let Ok(joined) = std::env::join_paths(dirs) {
+                cmd.env("PATH", joined);
+            }
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -625,46 +712,96 @@ impl Drop for Helper {
     }
 }
 
-type Job = (String, Value, async_channel::Sender<Result<Value, String>>);
+struct Job {
+    cmd: String,
+    arg: Value,
+    /// Which search this is, for searches: only the newest is still wanted.
+    search: Option<u64>,
+    reply: async_channel::Sender<Result<Value, String>>,
+}
 
-/// Async front-end: requests run one at a time on a worker thread.
+impl Job {
+    /// A search that was typed over while it waited its turn.
+    fn superseded(&self, newest: &AtomicU64) -> bool {
+        self.search
+            .is_some_and(|n| n != newest.load(Ordering::Relaxed))
+    }
+}
+
+/// One thread running `helper`'s requests in the order they're sent.
+fn worker(mut helper: Helper, newest: Arc<AtomicU64>) -> std::sync::mpsc::Sender<Job> {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    std::thread::spawn(move || {
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+                Ok(job) => {
+                    let result = if job.superseded(&newest) {
+                        Err("a newer search replaced this one".into())
+                    } else {
+                        helper.call(&job.cmd, job.arg)
+                    };
+                    let _ = job.reply.send_blocking(result);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => helper.stop(),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+    tx
+}
+
+/// Async front-end: requests run one at a time on a worker thread, and
+/// loading a song to play on a second one, so nothing waits for it.
 #[derive(Clone)]
 pub struct Ytm {
     tx: std::sync::mpsc::Sender<Job>,
+    /// Songs being loaded to play: a whole song can take a while.
+    songs: std::sync::mpsc::Sender<Job>,
+    /// The number of the newest search asked for.
+    searches: Arc<AtomicU64>,
 }
 
 impl Ytm {
-    /// Starts the helper's worker; it (and the helper process) stop when the
-    /// last clone of this is dropped. The Python helper itself only starts on
-    /// the first request and quits after five idle minutes (it's ~65 MB).
-    /// `browser`: whose login to use, or None to work without an account.
+    /// Starts the workers; they (and their helper processes) stop when the
+    /// last clone of this is dropped. A Python helper only starts on its
+    /// worker's first request and quits after five idle minutes (each is
+    /// ~65 MB). `browser`: whose login to use, or None to work without an
+    /// account.
     pub fn start(cache_dir: &Path, browser: Option<Browser>) -> Option<Ytm> {
-        let mut helper = Helper::new(cache_dir, browser)?;
-        let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        std::thread::spawn(move || {
-            loop {
-                match rx.recv_timeout(std::time::Duration::from_secs(300)) {
-                    Ok((cmd, arg, reply)) => {
-                        let _ = reply.send_blocking(helper.call(&cmd, arg));
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => helper.stop(),
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            }
-        });
-        Some(Ytm { tx })
+        let searches = Arc::new(AtomicU64::new(0));
+        let tx = worker(Helper::new(cache_dir, browser.clone())?, searches.clone());
+        let songs = worker(Helper::new(cache_dir, browser)?, searches.clone());
+        Some(Ytm {
+            tx,
+            songs,
+            searches,
+        })
     }
 
     async fn call(&self, cmd: &str, arg: Value) -> Result<Value, String> {
-        let (rtx, rrx) = async_channel::bounded(1);
-        self.tx
-            .send((cmd.to_string(), arg, rtx))
-            .map_err(|e| e.to_string())?;
+        Self::send(&self.tx, cmd, arg, None).await
+    }
+
+    async fn send(
+        to: &std::sync::mpsc::Sender<Job>,
+        cmd: &str,
+        arg: Value,
+        search: Option<u64>,
+    ) -> Result<Value, String> {
+        let (reply, rrx) = async_channel::bounded(1);
+        to.send(Job {
+            cmd: cmd.to_string(),
+            arg,
+            search,
+            reply,
+        })
+        .map_err(|e| e.to_string())?;
         rrx.recv().await.map_err(|e| e.to_string())?
     }
 
     pub async fn search(&self, q: &str) -> Result<SearchResults, String> {
-        let v = self.call("search", json!(q)).await?;
+        let n = self.searches.fetch_add(1, Ordering::Relaxed) + 1;
+        let v = Self::send(&self.tx, "search", json!(q), Some(n)).await?;
         Ok(SearchResults {
             songs: list(&v, "songs", song),
             albums: list(&v, "albums", album_ref),
@@ -736,16 +873,13 @@ impl Ytm {
     /// A song's audio, fetched into `dir` (or the copy already there) to
     /// play from disk: YouTube refuses the ranged requests a player makes
     /// on its streaming addresses.
-    pub async fn fetch(&self, video_id: &str, dir: &Path) -> Result<PathBuf, String> {
+    /// `fast`: try the quick source first (see Preferences → Online).
+    pub async fn fetch(&self, video_id: &str, dir: &Path, fast: bool) -> Result<PathBuf, String> {
         if !valid_id(video_id) {
             return Err("not a YouTube Music song".into());
         }
-        let v = self
-            .call(
-                "fetch",
-                json!({ "videoId": video_id, "dir": dir.to_string_lossy() }),
-            )
-            .await?;
+        let arg = json!({ "videoId": video_id, "dir": dir.to_string_lossy(), "fast": fast });
+        let v = Self::send(&self.songs, "fetch", arg, None).await?;
         let path = PathBuf::from(s(&v, "path"));
         // Only ever a file in the folder we asked for.
         if path.parent() != Some(dir) || !path.is_file() {
@@ -762,6 +896,7 @@ impl Ytm {
         video_id: &str,
         dir: &Path,
         lyrics: bool,
+        fast: bool,
     ) -> Result<Downloaded, String> {
         if !valid_id(video_id) {
             return Err("not a YouTube Music song".into());
@@ -769,7 +904,7 @@ impl Ytm {
         let v = self
             .call(
                 "download",
-                json!({ "videoId": video_id, "dir": dir.to_string_lossy(), "lyrics": lyrics }),
+                json!({ "videoId": video_id, "dir": dir.to_string_lossy(), "lyrics": lyrics, "fast": fast }),
             )
             .await?;
         let path = PathBuf::from(s(&v, "path"));
@@ -788,7 +923,49 @@ impl Ytm {
                 .and_then(|t| t.as_u64().or_else(|| t.as_str()?.parse().ok()))
                 .map(|n| n as u32),
             lyrics: found_lyrics(v.get("lyrics")),
+            format: s(&v, "format"),
+            signed_out: opt(&v, "signedOut"),
         })
+    }
+
+    /// Ask for the best version (256 kbps) of a song Raag has at a lower
+    /// quality, into `dir`. Needs the login; never gives a lower quality.
+    /// Creating the file `cancel` stops it, even in the middle of a download.
+    pub async fn upgrade(
+        &self,
+        video_id: &str,
+        dir: &Path,
+        seconds: f64,
+        cancel: &Path,
+    ) -> Result<Upgrade, String> {
+        if !valid_id(video_id) {
+            return Err("not a YouTube Music song".into());
+        }
+        let v = self
+            .call(
+                "upgrade",
+                json!({
+                    "videoId": video_id,
+                    "dir": dir.to_string_lossy(),
+                    "seconds": seconds,
+                    "cancel": cancel.to_string_lossy(),
+                }),
+            )
+            .await?;
+        match s(&v, "status").as_str() {
+            "upgraded" => {
+                let path = PathBuf::from(s(&v, "path"));
+                // Only ever a file in the folder we asked for, at the best quality.
+                if path.parent() != Some(dir) || !path.is_file() || s(&v, "format") != "141" {
+                    return Err("the download didn't arrive".into());
+                }
+                Ok(Upgrade::Better(path))
+            }
+            "nobetter" => Ok(Upgrade::NothingBetter),
+            "other" => Ok(Upgrade::OtherLength),
+            "cancelled" => Ok(Upgrade::Cancelled),
+            other => Err(format!("unexpected answer: {other}")),
+        }
     }
 
     /// YouTube Music's lyrics for a song: by its ID when it's known, else
@@ -832,6 +1009,26 @@ pub struct Downloaded {
     pub album_artist: String,
     pub track: Option<u32>,
     pub lyrics: Option<FoundLyrics>,
+    /// YouTube's number for the audio format ("141" is 256 kbps AAC).
+    pub format: String,
+    /// Signed in, but this one came without the login: why.
+    pub signed_out: Option<String>,
+}
+
+/// How many covers are fetched at once.
+const COVERS_AT_ONCE: usize = 6;
+
+/// One HTTP client for every cover, so connections are reused instead of
+/// set up again for each picture.
+fn cover_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(15)))
+            .max_idle_connections_per_host(COVERS_AT_ONCE)
+            .build()
+            .into()
+    })
 }
 
 /// Download cover art into the cover cache; returns (cover key, palette).
@@ -847,12 +1044,7 @@ pub fn fetch_cover(url: &str, cover_dir: &Path) -> Option<Cover> {
     if !url.starts_with("https://") {
         return None;
     }
-    let mut res = ureq::get(url)
-        .config()
-        .timeout_global(Some(std::time::Duration::from_secs(15)))
-        .build()
-        .call()
-        .ok()?;
+    let mut res = cover_agent().get(url).call().ok()?;
     let bytes = res.body_mut().read_to_vec().ok()?;
     let palette = scanner::cache_cover(&bytes, &key, cover_dir);
     if let Some(p) = &palette {
@@ -864,36 +1056,45 @@ pub fn fetch_cover(url: &str, cover_dir: &Path) -> Option<Cover> {
 /// (cover key, encoded palette) for a downloaded cover.
 pub type Cover = (String, Option<String>);
 
-/// Fetch many covers in parallel (a few at a time): (url, cover) pairs.
-pub fn fetch_covers(
+/// Fetch many covers, a few at a time in the order given: (url, cover) pairs,
+/// each sent as soon as it's there. The channel closes after the last one.
+pub fn stream_covers(
     urls: Vec<String>,
     cover_dir: PathBuf,
-) -> async_channel::Receiver<Vec<(String, Option<Cover>)>> {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let chunks: Vec<Vec<String>> = urls
-            .chunks(urls.len().div_ceil(6).max(1))
-            .map(<[String]>::to_vec)
-            .collect();
-        let handles: Vec<_> = chunks
-            .into_iter()
-            .map(|chunk| {
-                let dir = cover_dir.clone();
-                std::thread::spawn(move || {
-                    chunk
-                        .into_iter()
-                        .map(|u| (u.clone(), fetch_cover(&u, &dir)))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        let all = handles
-            .into_iter()
-            .flat_map(|h| h.join().unwrap_or_default())
-            .collect();
-        let _ = tx.send_blocking(all);
-    });
+) -> async_channel::Receiver<(String, Option<Cover>)> {
+    let (tx, rx) = async_channel::unbounded();
+    // Once each: two threads mustn't write the same picture.
+    let mut seen = HashSet::new();
+    let queue: VecDeque<String> = urls
+        .into_iter()
+        .filter(|u| seen.insert(u.clone()))
+        .collect();
+    let workers = queue.len().min(COVERS_AT_ONCE);
+    let queue = Arc::new(Mutex::new(queue));
+    for _ in 0..workers {
+        let (queue, tx, dir) = (queue.clone(), tx.clone(), cover_dir.clone());
+        std::thread::spawn(move || {
+            loop {
+                let next = queue.lock().ok().and_then(|mut q| q.pop_front());
+                let Some(url) = next else { break };
+                let cover = fetch_cover(&url, &dir);
+                if tx.send_blocking((url, cover)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
     rx
+}
+
+/// `stream_covers`, waiting for all of them.
+pub async fn fetch_covers(urls: Vec<String>, cover_dir: PathBuf) -> Vec<(String, Option<Cover>)> {
+    let rx = stream_covers(urls, cover_dir);
+    let mut all = Vec::new();
+    while let Ok(found) = rx.recv().await {
+        all.push(found);
+    }
+    all
 }
 
 #[cfg(test)]
@@ -913,11 +1114,66 @@ mod tests {
     }
 
     #[test]
+    fn only_the_newest_search_is_still_wanted() {
+        let newest = AtomicU64::new(2);
+        let job = |search| Job {
+            cmd: "search".into(),
+            arg: Value::Null,
+            search,
+            reply: async_channel::bounded(1).0,
+        };
+        assert!(job(Some(1)).superseded(&newest));
+        assert!(!job(Some(2)).superseded(&newest));
+        // Anything that isn't a search always runs.
+        assert!(!job(None).superseded(&newest));
+    }
+
+    #[test]
+    fn going_back_to_the_bundled_tools_forgets_only_the_pointer() {
+        let dir = std::env::temp_dir().join(format!("raag-tools-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("2030.1.1")).unwrap();
+        std::fs::write(dir.join("current"), "2030.1.1").unwrap();
+        use_bundled_tools(&dir).unwrap();
+        assert!(!dir.join("current").exists());
+        // The files stay for any helper still running from them.
+        assert!(dir.join("2030.1.1").is_dir());
+        // Already bundled: nothing to do, not an error.
+        use_bundled_tools(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn every_cover_is_reported_once() {
+        let dir = std::env::temp_dir().join(format!("raag-covers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cached = "https://example.com/cached.jpg";
+        let key = format!("{:016x}", scanner::fnv1a(cached.as_bytes()));
+        std::fs::write(dir.join(format!("{key}-256.jpg")), b"").unwrap();
+        // Not https, so never asked of the network.
+        let urls = [cached, "no-1", cached, "no-2"].map(String::from).to_vec();
+        let rx = stream_covers(urls, dir.clone());
+        let mut got = Vec::new();
+        while let Ok((url, cover)) = rx.recv_blocking() {
+            got.push((url, cover.map(|c| c.0)));
+        }
+        got.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            got,
+            [
+                (cached.to_string(), Some(key)),
+                ("no-1".to_string(), None),
+                ("no-2".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
     fn cookies_files_keep_only_a_youtube_login() {
         let line = |d: &str, name: &str| format!("{d}\tTRUE\t/\tTRUE\t1900000000\t{name}\tv\n");
         let text = format!(
             "# Netscape HTTP Cookie File\n# a comment\n\n{}{}#HttpOnly_{}{}",
-            line(".youtube.com", "SAPISID"),
+            line(".youtube.com", "__Secure-3PAPISID"),
             line(".google.com", "SID"),
             line(".youtube.com", "LOGIN_INFO"),
             line("music.youtube.com", "PREF").replace('\n', "\r\n"),
@@ -930,7 +1186,9 @@ mod tests {
         // Not a cookies file, or YouTube cookies without a login.
         assert!(youtube_cookies("hello\nworld\n").is_err());
         assert!(youtube_cookies(&line(".youtube.com", "PREF")).is_err());
-        assert!(youtube_cookies(&line(".notyoutube.com", "SAPISID")).is_err());
+        assert!(youtube_cookies(&line(".notyoutube.com", "__Secure-3PAPISID")).is_err());
+        // SAPISID alone isn't enough for ytmusicapi.
+        assert!(youtube_cookies(&line(".youtube.com", "SAPISID")).is_err());
     }
 
     #[test]

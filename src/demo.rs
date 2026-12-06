@@ -162,6 +162,45 @@ const CATALOGUE: &[(&str, &str, u32, &str, &[&str])] = &[
             "Afterimage",
         ],
     ),
+    (
+        "Pind Da Chann",
+        "Sarson Di Raat",
+        2025,
+        "Punjabi Folk",
+        &[
+            "Sarson Da Khet",
+            "Chann Te Chunni",
+            "Pind Di Raat",
+            "Tur Chalan Gey",
+            "Charkha",
+            "Vaisakhi Da Din",
+        ],
+    ),
+    (
+        "The Wassail Fellows",
+        "Hearth and Hollow",
+        2023,
+        "Folk",
+        &[
+            "The Miller's Daughter of Thorne",
+            "Hey Nonny, Hey",
+            "Wassail",
+            "The Ploughman's Farewell",
+            "A Maid in the Meadow",
+        ],
+    ),
+    (
+        "Sham-e-Ghazal Ensemble",
+        "Purani Mehfil",
+        1964,
+        "Ghazal",
+        &[
+            "Raat Ka Safar",
+            "Tum Jo Mile",
+            "Purani Mehfil",
+            "Chaand Aaya",
+        ],
+    ),
 ];
 
 /// Synced lyrics for a few songs: (artist, title, [(seconds, line)]).
@@ -199,6 +238,93 @@ const LYRICS: &[Lyrics] = &[
             (31.0, "Le aayi teri baat"),
             (36.0, "Barsaat, barsaat"),
             (40.0, "Bheegi saari raat"),
+        ],
+    ),
+    (
+        "The Lantern Hours",
+        "Paper Moons",
+        &[
+            (6.0, "We cut our moons from paper, taped them to the sky"),
+            (
+                12.0,
+                "Said we'd keep them shining till the morning rolled by",
+            ),
+            (
+                18.0,
+                "Now the glue has lost its patience and the corners curl",
+            ),
+            (
+                24.0,
+                "But I still look up at midnight like it's yours, my world",
+            ),
+            (30.0, "Paper moons, paper moons"),
+            (35.0, "Fold me into June"),
+            (41.0, "Paper moons, paper moons"),
+            (46.0, "Hum me one more tune"),
+        ],
+    ),
+    (
+        "Pind Da Chann",
+        "Sarson Da Khet",
+        &[
+            (6.0, "ਸਰ੍ਹੋਂ ਦੇ ਖੇਤ ਵਿੱਚ ਸੂਰਜ ਡੁੱਬਦਾ"),
+            (11.0, "ਪੀਲੀ ਪੀਲੀ ਧੁੱਪ ਤੇਰੀ ਯਾਦ ਲਿਆਂਦੀ"),
+            (17.0, "ਚੰਨ ਵੇ, ਚੰਨ ਵੇ, ਮੁੜ ਆ ਪਿੰਡ ਨੂੰ"),
+            (23.0, "ਤੇਰੇ ਬਿਨਾਂ ਸੁੰਨਾ ਸਾਰਾ ਵਿਹੜਾ"),
+            (29.0, "ਸਰ੍ਹੋਂ ਦੇ ਖੇਤ, ਸਰ੍ਹੋਂ ਦੇ ਖੇਤ"),
+            (34.0, "ਹਵਾ ਵਿੱਚ ਤੇਰਾ ਨਾਂ ਲਿਖਿਆ"),
+            (40.0, "ਮੁੜ ਆ ਵੇ, ਮੁੜ ਆ"),
+        ],
+    ),
+    (
+        "Kavi Rao",
+        "Chai at Midnight",
+        &[
+            (5.0, "आधी रात को चाय की प्याली"),
+            (10.0, "खिड़की पे बैठा चाँद सवाली"),
+            (16.0, "तेरी बातें, तेरी हँसी"),
+            (21.0, "सब कुछ है पर तू नहीं"),
+            (27.0, "चाय ठंडी हो गई, याद गरम है"),
+            (33.0, "यह रात भी तुझसे कुछ कम है"),
+            (39.0, "लौट आ, लौट आ"),
+        ],
+    ),
+    (
+        "Sham-e-Ghazal Ensemble",
+        "Raat Ka Safar",
+        &[
+            (8.0, "रात का सफ़र है, तन्हा हूँ मैं"),
+            (15.0, "चाँदनी बिछी है राहों पर"),
+            (22.0, "कोई तो पुकारे नाम मेरा"),
+            (29.0, "दिल की महफ़िल सजी है आज"),
+            (36.0, "आहिस्ता चल ऐ वक़्त ज़रा"),
+            (43.0, "ये रात फिर न आएगी"),
+        ],
+    ),
+    (
+        "The Wassail Fellows",
+        "The Miller's Daughter of Thorne",
+        &[
+            (
+                7.0,
+                "Come hither, gentle neighbours all, and hearken to my tale",
+            ),
+            (
+                14.0,
+                "Of a miller's daughter fair of Thorne, as fair as flower in vale",
+            ),
+            (
+                21.0,
+                "She wore a gown of linen grey, with ribbons blue as sky",
+            ),
+            (
+                28.0,
+                "And many a lad from Mellor Hill did sigh as she passed by",
+            ),
+            (35.0, "Hey nonny, nonny, hey"),
+            (41.0, "The mill wheel turns by break of day"),
+            (48.0, "Hey nonny, nonny, ho"),
+            (54.0, "Where the quiet waters flow"),
         ],
     ),
 ];

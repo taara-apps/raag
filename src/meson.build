@@ -1,5 +1,9 @@
 # Cargo builds the program; Meson installs it with the rest of the app.
 cargo = find_program('cargo')
+# Tools build.rs runs: say so now, not from deep inside the build.
+find_program('blueprint-compiler')
+find_program('glib-compile-resources')
+find_program('glib-compile-schemas')
 # The app ID and profile are built into the program (see src/config.rs).
 cargo_env = ['RAAG_APP_ID=' + app_id, 'RAAG_PROFILE=' + profile]
 

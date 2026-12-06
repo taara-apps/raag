@@ -1,7 +1,8 @@
 [package]
 name = "raag"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
+rust-version = "1.96"
 license = "GPL-3.0-or-later"
 description = "Play your music"
 repository = "https://github.com/taara-apps/raag"
@@ -15,6 +16,7 @@ devtools = []
 adw = { version = "0.8", package = "libadwaita", features = ["v1_8"] }
 anyhow = "1.0.104"
 async-channel = "2.5.0"
+bliss-audio = { version = "0.14.0", default-features = false, features = ["analysis"] }
 fastrand = "2.5.0"
 gst = { version = "0.24", package = "gstreamer" }
 gtk = { version = "0.10", package = "gtk4", features = ["v4_16"] }

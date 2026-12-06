@@ -20,6 +20,15 @@
       <summary>Learn how songs sound</summary>
       <description>Listen to each song once, in the background, to find tempo and energy for picking songs that sound alike.</description>
     </key>
+    <key name="sound-detail" type="s">
+      <choices>
+        <choice value="Quick"/>
+        <choice value="Detailed"/>
+      </choices>
+      <default>"Quick"</default>
+      <summary>Listening detail</summary>
+      <description>How closely to listen: a minute of each song, or all of it with the bliss library.</description>
+    </key>
     <key name="watch" type="b">
       <default>true</default>
       <summary>Watch for new files</summary>
@@ -43,6 +52,11 @@
     <key name="shuffle" type="b">
       <default>false</default>
       <summary>Shuffle</summary>
+    </key>
+    <key name="plain-shuffle" type="b">
+      <default>false</default>
+      <summary>Plain random shuffle</summary>
+      <description>Shuffle without favouring songs you like.</description>
     </key>
     <key name="repeat" type="s">
       <choices>
@@ -93,6 +107,11 @@
       <default>false</default>
       <summary>Album colours</summary>
       <description>Tint the app with the cover of the song that's playing, on a dark background.</description>
+    </key>
+    <key name="system-icons" type="b">
+      <default>false</default>
+      <summary>Use system icons</summary>
+      <description>Draw icons with the system's icon theme instead of Adwaita.</description>
     </key>
     <key name="style" type="s">
       <choices>
@@ -190,6 +209,11 @@
     <key name="youtube" type="b">
       <default>true</default>
       <summary>Use YouTube Music</summary>
+    </key>
+    <key name="youtube-fast" type="b">
+      <default>true</default>
+      <summary>Faster song loading from YouTube Music</summary>
+      <description>Ask one YouTube source for audio first, signed out, and the usual way (or, when signed in, the login) only if that fails. Downloads made while signed in use the login first. Off, songs load the usual way.</description>
     </key>
     <key name="youtube-account" type="b">
       <default>false</default>

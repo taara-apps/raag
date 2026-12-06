@@ -431,6 +431,7 @@ impl PlayerBar {
         } else {
             0.0
         };
+        self.seek.set_duration(dur);
         self.seek.set_fraction(f);
         if self.thin.is_visible() {
             self.thin.set_fraction(f);

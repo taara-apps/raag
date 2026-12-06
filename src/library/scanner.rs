@@ -16,7 +16,7 @@ use crate::smart::names;
 const AUDIO_EXT: &[&str] = &[
     "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "webm", "mka", "wma", "alac",
 ];
-const SKIP_DIRS: &[&str] = &["target", "node_modules", "__pycache__"];
+pub(crate) const SKIP_DIRS: &[&str] = &["target", "node_modules", "__pycache__"];
 
 pub enum ScanEvent {
     Progress {
@@ -261,6 +261,24 @@ fn traits(tag: &lofty::tag::Tag) -> (Option<String>, Option<String>, Option<u32>
     )
 }
 
+/// The YouTube link in an MP4's `©url` atom, as downloads write it. lofty's
+/// generic tag leaves that atom out, so it's read from the file's own list.
+pub(crate) fn mp4_source(path: &Path, tagged: &lofty::file::TaggedFile) -> Option<String> {
+    use lofty::config::ParseOptions;
+    use lofty::mp4::{AtomData, AtomIdent, Mp4File};
+    if tagged.file_type() != lofty::file::FileType::Mp4 {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let opts = ParseOptions::new().read_cover_art(false);
+    let mp4 = Mp4File::read_from(&mut file, opts).ok()?;
+    let atom = mp4.ilst()?.get(&AtomIdent::Fourcc(*b"\xa9url"))?;
+    atom.data().find_map(|d| match d {
+        AtomData::UTF8(text) | AtomData::UTF16(text) => names::youtube_id(text),
+        _ => None,
+    })
+}
+
 fn read_track(
     path: &Path,
     root: &Path,
@@ -290,6 +308,7 @@ fn read_track(
         row.album_artist = tag.get_string(ItemKey::AlbumArtist).map(str::to_string);
         row.track_no = tag.track();
         row.track_total = tag.track_total();
+        row.disc_no = tag.disk();
         row.year = tag
             .get_string(ItemKey::RecordingDate)
             .or_else(|| tag.get_string(ItemKey::Year))
@@ -301,7 +320,8 @@ fn read_track(
             .filter(|l| !l.trim().is_empty());
         row.source_id = tag
             .items()
-            .find_map(|it| it.value().text().and_then(names::youtube_id));
+            .find_map(|it| it.value().text().and_then(names::youtube_id))
+            .or_else(|| mp4_source(path, &tagged));
         (row.genre, row.mood, row.bpm, row.language) = traits(tag);
         picture = tag
             .pictures()
@@ -579,6 +599,29 @@ mod tests {
     }
 
     #[test]
+    fn the_disc_number_is_read() {
+        use lofty::config::WriteOptions;
+        use lofty::tag::{Accessor, Tag, TagExt, TagType};
+        let base = std::env::temp_dir().join(format!("raag-disc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let music = base.join("Music");
+        let covers = base.join("covers");
+        let db_path = base.join("library.db");
+        let song = music.join("Artist/Album/01 One.wav");
+        make_song(&song, "One", "Artist", "Album", 1).unwrap();
+        // A WAV's plain INFO chunk has no disc number; ID3v2 does.
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.set_title("One".into());
+        tag.set_disk(2);
+        tag.save_to_path(&song, WriteOptions::default()).unwrap();
+        let roots = [music.clone()];
+        reread(&db_path, &roots, &covers, std::slice::from_ref(&song)).unwrap();
+        let row = Db::open(&db_path).unwrap().load_tracks().unwrap().remove(0);
+        assert_eq!(row.disc_no, Some(2));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn genre_mood_bpm_and_language_are_read() {
         use lofty::tag::{Tag, TagType};
         let mut tag = Tag::new(TagType::Id3v2);
@@ -635,11 +678,39 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_youtube_link_of_a_download() {
+        use lofty::mp4::{Atom, AtomData, AtomIdent, Ilst};
+        let dir = std::env::temp_dir().join(format!("raag-link-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("song.m4a");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/src/library/fixtures/tiny128.m4a"
+            ),
+            &song,
+        )
+        .unwrap();
+        let read = |p: &Path| mp4_source(p, &lofty::read_from_path(p).unwrap());
+        assert_eq!(read(&song), None);
+
+        let mut ilst = Ilst::new();
+        ilst.insert(Atom::new(
+            AtomIdent::Fourcc(*b"\xa9url"),
+            AtomData::UTF8("https://music.youtube.com/watch?v=ufCaQrNCUC4".into()),
+        ));
+        ilst.save_to_path(&song, lofty::config::WriteOptions::default())
+            .unwrap();
+        assert_eq!(read(&song).as_deref(), Some("ufCaQrNCUC4"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn system_folders_are_off_limits() {
         assert!(!allowed_dir(Path::new("/proc/1/cwd")));
         assert!(!allowed_dir(Path::new("/run/host/proc")));
         assert!(!allowed_dir(Path::new("/sys/class")));
-        assert!(allowed_dir(Path::new("/run/media/nave/USB/Music")));
+        assert!(allowed_dir(Path::new("/run/media/me/USB/Music")));
         assert!(allowed_dir(Path::new("/home/someone/Music")));
     }
 }

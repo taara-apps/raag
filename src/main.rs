@@ -17,6 +17,7 @@ mod prefs;
 mod shell_search;
 mod smart;
 mod ui;
+mod update;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -81,6 +82,7 @@ fn main() -> glib::ExitCode {
                 gtk::IconTheme::for_display(&display).add_search_path(icons);
             }
         }
+        keep_adwaita_icons();
         debug::mark("styles loaded");
     });
 
@@ -129,4 +131,36 @@ fn main() -> glib::ExitCode {
     });
 
     app.run()
+}
+
+/// Raag's icons are GNOME's own (Adwaita). Third-party icon themes often
+/// miss some of them, or draw them differently, and a Flatpak can't reach
+/// the sets such themes lean on: gaps and half-drawn icons. So the icon
+/// theme stays Adwaita, even if the system one changes while Raag runs,
+/// unless "Use System Icons" is turned on in Preferences.
+fn keep_adwaita_icons() {
+    let Some(settings) = gtk::Settings::default() else {
+        return;
+    };
+    apply_icon_theme(&settings, prefs::Prefs::open().bool("system-icons"));
+    settings.connect_gtk_icon_theme_name_notify(|s| {
+        if !SYSTEM_ICONS.with(|f| f.get()) && s.gtk_icon_theme_name().as_deref() != Some("Adwaita")
+        {
+            s.set_gtk_icon_theme_name(Some("Adwaita"));
+        }
+    });
+}
+
+thread_local! {
+    static SYSTEM_ICONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Adwaita, or the system's own icon theme.
+pub fn apply_icon_theme(settings: &gtk::Settings, system: bool) {
+    SYSTEM_ICONS.with(|f| f.set(system));
+    if system {
+        settings.reset_property("gtk-icon-theme-name");
+    } else if settings.gtk_icon_theme_name().as_deref() != Some("Adwaita") {
+        settings.set_gtk_icon_theme_name(Some("Adwaita"));
+    }
 }

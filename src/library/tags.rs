@@ -356,7 +356,7 @@ fn edit<R>(path: &Path, f: impl FnOnce(&mut Tag) -> Result<R, String>) -> Result
 /// atoms hold one (two for the tempo), and readers such as GStreamer and
 /// FFmpeg read only that much: a song kept as "Music" (1) would come back
 /// as "Movie" (0). Put them back at their own width.
-fn narrow_ints(ilst: &mut lofty::mp4::Ilst) {
+pub(crate) fn narrow_ints(ilst: &mut lofty::mp4::Ilst) {
     use lofty::mp4::{Atom, AtomData, AtomIdent, DataType};
     let narrow = [
         (*b"stik", 1),

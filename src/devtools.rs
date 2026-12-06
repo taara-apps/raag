@@ -886,6 +886,11 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         glib::spawn_future_local(async move { run_bench(&ctx).await });
         return;
     }
+    if let Some(dir) = std::env::var_os("RAAG_FILM") {
+        let ctx = ctx.clone();
+        glib::spawn_future_local(async move { film(&ctx, &std::path::PathBuf::from(dir)).await });
+        return;
+    }
     if let Some(out) = std::env::var_os("RAAG_STORE_SHOTS") {
         let ctx = ctx.clone();
         glib::spawn_future_local(
@@ -909,9 +914,15 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         shot(&ctx, &format!("{dir}/01g-home-wide.png")).await;
         ctx.ui().window.set_default_size(900, 640);
         wait(2).await;
-        // Right Now moves on by itself.
+        // Right Now moves on by itself (it holds still with animations off).
+        if let Some(s) = gtk::Settings::default() {
+            s.set_gtk_enable_animations(true);
+        }
         wait(9).await;
         shot(&ctx, &format!("{dir}/01a-banner-next.png")).await;
+        if let Some(s) = gtk::Settings::default() {
+            s.set_gtk_enable_animations(false);
+        }
         // Halfway through a slide (animations on for a moment).
         if let Some(car) = ctx.ui().home.banner()
             && car.n_pages() > 1
@@ -2071,7 +2082,7 @@ async fn seek_test(ctx: &Rc<Ctx>) {
 
 /// `RAAG_STORE_SHOTS=<folder>` (with a demo library as RAAG_MUSIC_DIR, see
 /// demo.rs): a few weeks of made-up listening, then the store screenshots.
-async fn store_shots(ctx: &Rc<Ctx>, out: &std::path::Path) {
+async fn prepare_demo(ctx: &Rc<Ctx>, out: &std::path::Path) {
     let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
     std::fs::create_dir_all(out).ok();
     let ui = ctx.ui();
@@ -2096,7 +2107,14 @@ async fn store_shots(ctx: &Rc<Ctx>, out: &std::path::Path) {
     if ctx.db.load_plays().unwrap_or_default().is_empty() {
         let mut rng = fastrand::Rng::with_seed(7);
         let now = crate::app::now();
-        let liked = ["Mira Sol", "Kavi Rao", "Arjun Vale", "Velvet Harbor"];
+        let liked = [
+            "Mira Sol",
+            "Kavi Rao",
+            "Arjun Vale",
+            "Velvet Harbor",
+            "Pind Da Chann",
+            "The Lantern Hours",
+        ];
         for (id, artist, _, dur) in &tracks {
             let n = if liked.contains(&artist.as_str()) {
                 rng.u32(3..9)
@@ -2145,7 +2163,12 @@ async fn store_shots(ctx: &Rc<Ctx>, out: &std::path::Path) {
         let _ = tx.try_send(());
     });
     let _ = rx.recv().await;
+}
 
+async fn store_shots(ctx: &Rc<Ctx>, out: &std::path::Path) {
+    prepare_demo(ctx, out).await;
+    let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
+    let ui = ctx.ui();
     // Playing the song with lyrics, a little way in.
     let album: Vec<i64> = {
         let lib = ctx.lib.borrow();
@@ -2185,8 +2208,76 @@ async fn store_shots(ctx: &Rc<Ctx>, out: &std::path::Path) {
     ctx.player.seek_ms(29_000);
     wait(3000).await;
     shot(ctx, &out.join("lyrics.png").to_string_lossy()).await;
+    // The queue, while that song plays.
+    ui.open_np(Some("queue"));
+    wait(1500).await;
+    shot(ctx, &out.join("queue.png").to_string_lossy()).await;
     ui.close_np();
     wait(1500).await;
+
+    // Lyrics in other languages: (title, file name, seconds in).
+    for (title, name, at) in [
+        ("Sarson Da Khet", "lyrics-punjabi.png", 24_000),
+        ("Chai at Midnight", "lyrics-hindi.png", 22_000),
+        (
+            "The Miller's Daughter of Thorne",
+            "lyrics-old-english.png",
+            29_000,
+        ),
+        ("Raat Ka Safar", "lyrics-ghazal.png", 30_000),
+    ] {
+        let id = ctx
+            .lib
+            .borrow()
+            .visible()
+            .find(|t| t.title == title)
+            .map(|t| t.id);
+        let Some(id) = id else {
+            eprintln!("store: no song called {title}");
+            continue;
+        };
+        ctx.play_ids(vec![id], 0, title);
+        wait(1500).await;
+        ui.open_np(Some("lyrics"));
+        wait(1500).await;
+        ctx.player.seek_ms(at);
+        wait(3500).await;
+        shot(ctx, &out.join(name).to_string_lossy()).await;
+        // Punjabi and Hindi again in Latin letters, and with both.
+        if name.contains("punjabi") || name.contains("hindi") {
+            for (script, suffix) in [("Latin", "latin"), ("Both", "both")] {
+                set_script(ctx, script);
+                wait(1500).await;
+                shot(
+                    ctx,
+                    &out.join(name.replace(".png", &format!("-{suffix}.png")))
+                        .to_string_lossy(),
+                )
+                .await;
+            }
+            set_script(ctx, "Original");
+        }
+        ui.close_np();
+        wait(1200).await;
+    }
+
+    // Mixes, a playlist and a search.
+    ui.go_root(ctx, "mixes");
+    wait(2500).await;
+    shot(ctx, &out.join("mixes.png").to_string_lossy()).await;
+    let playlist = ctx.playlists.borrow().first().map(|p| p.id);
+    if let Some(id) = playlist {
+        ui.show_playlist(ctx, id, false);
+        wait(2500).await;
+        shot(ctx, &out.join("playlist.png").to_string_lossy()).await;
+    }
+    ui.go_root(ctx, "all");
+    wait(1200).await;
+    ui.debug_search("sarson", false);
+    wait(3000).await;
+    shot(ctx, &out.join("search.png").to_string_lossy()).await;
+    ui.debug_search("", false);
+    wait(1200).await;
 
     ui.go_root(ctx, "all");
     wait(2500).await;
@@ -2197,6 +2288,157 @@ async fn store_shots(ctx: &Rc<Ctx>, out: &std::path::Path) {
     shot(ctx, &out.join("artists.png").to_string_lossy()).await;
 
     eprintln!("store: done");
+    ctx.player.pause();
+    ctx.app.quit();
+}
+
+/// The lyrics script setting (Original, Latin or Both), applied at once.
+fn set_script(ctx: &Rc<Ctx>, value: &str) {
+    ctx.set_choice("lyrics.script", value);
+    ctx.ui().np.lyrics.restyle(ctx);
+    let playing = ctx
+        .player
+        .current()
+        .and_then(|id| ctx.lib.borrow().get(id).cloned());
+    ctx.ui().bar.set_lyrics(ctx, playing.as_ref());
+}
+
+/// `RAAG_FILM=<folder>` (with RAAG_SNAPSHOT and a demo library): a scripted
+/// tour of the real app, for screen recording. It waits for the file
+/// `<folder>/go`, then prints `film: <scene> <seconds>` as each scene
+/// begins, so the footage can be cut to the scenes. The Punjabi and Hindi
+/// scenes are recorded twice with identical timing (as written, then in
+/// Latin letters) so the two can be swiped between.
+async fn film(ctx: &Rc<Ctx>, dir: &std::path::Path) {
+    let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
+    let ui = ctx.ui();
+    ui.window.set_default_size(1120, 700);
+    ui.window.fullscreen();
+    prepare_demo(ctx, dir).await;
+    ctx.player.pause();
+    set_script(ctx, "Original");
+    ui.go_root(ctx, "all");
+    wait(800).await;
+    while !dir.join("go").exists() {
+        wait(100).await;
+    }
+    let t0 = std::time::Instant::now();
+    let scene = |name: &str| eprintln!("film: {name} {:.2}", t0.elapsed().as_secs_f64());
+    let find = |title: &str| {
+        ctx.lib
+            .borrow()
+            .visible()
+            .find(|t| t.title == title)
+            .map(|t| t.id)
+    };
+    let play = |title: &str, at: u64| {
+        if let Some(id) = find(title) {
+            ctx.play_ids(vec![id], 0, title);
+            ctx.player.seek_ms(at);
+        }
+    };
+    // One lyrics take: the same song from the same moment, every time.
+    let take =
+        |name: &'static str, title: &'static str, at: u64, script: &'static str, secs: u64| {
+            let ctx = ctx.clone();
+            async move {
+                let ui = ctx.ui();
+                set_script(&ctx, script);
+                eprintln!("film: {name} {:.2}", t0.elapsed().as_secs_f64());
+                if let Some(id) = ctx
+                    .lib
+                    .borrow()
+                    .visible()
+                    .find(|t| t.title == title)
+                    .map(|t| t.id)
+                {
+                    ctx.play_ids(vec![id], 0, title);
+                    ctx.player.seek_ms(at);
+                }
+                glib::timeout_future(std::time::Duration::from_millis(1200)).await;
+                ui.open_np(Some("lyrics"));
+                glib::timeout_future(std::time::Duration::from_millis(secs * 1000)).await;
+                ui.close_np();
+                glib::timeout_future(std::time::Duration::from_millis(1500)).await;
+            }
+        };
+
+    scene("home");
+    ui.go_root(ctx, "home");
+    wait(9000).await;
+
+    take("english", "Write Me in Gold", 2_500, "Original", 12).await;
+    take("punjabi-original", "Sarson Da Khet", 2_500, "Original", 11).await;
+    take("punjabi-latin", "Sarson Da Khet", 2_500, "Latin", 11).await;
+    take("punjabi-both", "Sarson Da Khet", 2_500, "Both", 9).await;
+    take("hindi-original", "Chai at Midnight", 1_500, "Original", 11).await;
+    take("hindi-latin", "Chai at Midnight", 1_500, "Latin", 11).await;
+    set_script(ctx, "Original");
+
+    scene("queue");
+    ctx.play_ids(
+        ctx.lib
+            .borrow()
+            .visible()
+            .filter(|t| t.album == "Paper Moons")
+            .map(|t| t.id)
+            .collect(),
+        0,
+        "Paper Moons",
+    );
+    wait(1500).await;
+    ui.open_np(Some("queue"));
+    wait(7000).await;
+    ui.close_np();
+    wait(1500).await;
+
+    scene("albums");
+    ui.go_root(ctx, "albums");
+    wait(3500).await;
+    let key = ctx
+        .lib
+        .borrow()
+        .visible()
+        .find(|t| t.album == "Hearth and Hollow")
+        .map(crate::library::album_key);
+    if let Some(key) = key {
+        ui.show_album(ctx, &key);
+        wait(4000).await;
+        ui.back();
+        wait(1500).await;
+    }
+    scene("mixes");
+    ui.go_root(ctx, "mixes");
+    wait(4000).await;
+    scene("playlist");
+    let playlist = ctx.playlists.borrow().first().map(|p| p.id);
+    if let Some(id) = playlist {
+        ui.show_playlist(ctx, id, true);
+        wait(4500).await;
+    }
+
+    scene("search");
+    ui.go_root(ctx, "all");
+    wait(800).await;
+    let query = "paper moon";
+    for i in 1..=query.len() {
+        ui.debug_search(&query[..i], false);
+        wait(190).await;
+    }
+    wait(5000).await;
+    ui.debug_search("", false);
+    wait(1500).await;
+
+    scene("colours");
+    ui.go_root(ctx, "home");
+    play("Barsaat", 1_000);
+    wait(3000).await;
+    ctx.set_album_colours(true);
+    wait(6000).await;
+    ui.open_np(Some("lyrics"));
+    wait(10_000).await;
+
+    scene("end");
     ctx.player.pause();
     ctx.app.quit();
 }

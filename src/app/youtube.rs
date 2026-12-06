@@ -74,9 +74,10 @@ impl Ctx {
         let Some(ytm) = self.ytm() else { return };
         let ctx = self.clone();
         let dir = self.stream_cache();
+        let fast = self.pref_bool("youtube-fast");
         glib::spawn_future_local(async move {
             let res = match std::fs::create_dir_all(&dir) {
-                Ok(()) => ytm.fetch(&video_id, &dir).await,
+                Ok(()) => ytm.fetch(&video_id, &dir, fast).await,
                 Err(e) => Err(e.to_string()),
             };
             ctx.resolving.borrow_mut().remove(&id);
@@ -112,6 +113,14 @@ impl Ctx {
     /// Make YouTube Music songs playable (downloaded ones map to the local
     /// file) and fetch their covers. Returns their track ids, in order.
     pub async fn online_tracks(self: &Rc<Self>, songs: &[Song]) -> Vec<i64> {
+        let (ids, want) = self.add_online_tracks(songs);
+        self.load_online_covers(want).await;
+        ids
+    }
+
+    /// `online_tracks` without waiting for the covers: the ids, and the
+    /// (id, address) of each cover still to pass to `load_online_covers`.
+    pub fn add_online_tracks(&self, songs: &[Song]) -> (Vec<i64>, Vec<(i64, String)>) {
         let mut ids = Vec::with_capacity(songs.len());
         let mut want: Vec<(i64, String)> = Vec::new();
         {
@@ -133,34 +142,43 @@ impl Ctx {
                 ids.push(id);
             }
         }
-        if !want.is_empty() {
-            let urls: Vec<String> = want.iter().map(|(_, u)| u.clone()).collect();
-            if let Ok(covers) = online::fetch_covers(urls, self.paths.covers.clone())
-                .recv()
+        (ids, want)
+    }
+
+    pub async fn load_online_covers(&self, want: Vec<(i64, String)>) {
+        if want.is_empty() {
+            return;
+        }
+        let urls = want.iter().map(|(_, u)| u.clone()).collect();
+        let found: std::collections::HashMap<String, online::Cover> =
+            online::fetch_covers(urls, self.paths.covers.clone())
                 .await
-            {
-                let found: std::collections::HashMap<String, (String, Option<String>)> = covers
-                    .into_iter()
-                    .filter_map(|(u, c)| Some((u, c?)))
-                    .collect();
-                let mut lib = self.lib.borrow_mut();
-                for (id, url) in want {
-                    if let (Some(t), Some((key, pal))) = (lib.online.get_mut(&id), found.get(&url))
-                    {
-                        t.cover_key = Some(key.clone());
-                        t.palette = pal.as_deref().and_then(Palette::decode).unwrap_or_default();
-                    }
-                }
+                .into_iter()
+                .filter_map(|(u, c)| Some((u, c?)))
+                .collect();
+        for (id, url) in want {
+            if let Some(cover) = found.get(&url) {
+                self.set_online_cover(id, cover);
             }
         }
-        ids
+    }
+
+    /// Give an online song the cover that arrived for it.
+    pub fn set_online_cover(&self, id: i64, (key, palette): &online::Cover) {
+        if let Some(t) = self.lib.borrow_mut().online.get_mut(&id) {
+            t.cover_key = Some(key.clone());
+            t.palette = palette
+                .as_deref()
+                .and_then(Palette::decode)
+                .unwrap_or_default();
+        }
     }
 
     /// A cover for a collection header (album, playlist, artist).
     pub async fn online_cover(self: &Rc<Self>, url: Option<String>) -> Option<gtk::gdk::Texture> {
         let url = url?;
-        let rx = online::fetch_covers(vec![url], self.paths.covers.clone());
-        let (_, c) = rx.recv().await.ok()?.into_iter().next()?;
+        let all = online::fetch_covers(vec![url], self.paths.covers.clone()).await;
+        let (_, c) = all.into_iter().next()?;
         let (key, _) = c?;
         gtk::gdk::Texture::from_filename(self.covers.path(&key, 512)).ok()
     }
@@ -368,6 +386,8 @@ impl Ctx {
         }
         let total = ids.len();
         let mut error = None;
+        // Songs that arrived without the login (so at 128 kbps).
+        let mut without = 0;
         for (i, id) in ids.iter().enumerate() {
             let text = if total > 1 {
                 format!("Downloading {} of {total} · {label}", i + 1)
@@ -376,8 +396,26 @@ impl Ctx {
             };
             self.ui()
                 .set_download(Some((text, i as f64 / total.max(1) as f64)));
-            let result = match helper.download(id, &temp, self.lyrics_online()).await {
-                Ok(d) => file_download(&d, &self.download_dir()).map(|saved| (saved, d.lyrics)),
+            let result = match helper
+                .download(
+                    id,
+                    &temp,
+                    self.lyrics_online(),
+                    self.pref_bool("youtube-fast"),
+                )
+                .await
+            {
+                Ok(d) => {
+                    crate::log::info(&format!("downloaded “{}” (format {})", d.title, d.format));
+                    if let Some(why) = &d.signed_out {
+                        without += 1;
+                        crate::log::warn(&format!(
+                            "“{}” was downloaded without your sign-in: {why}",
+                            d.title
+                        ));
+                    }
+                    file_download(&d, &self.download_dir()).map(|saved| (saved, d.lyrics))
+                }
                 Err(e) => Err(e),
             };
             match result {
@@ -395,6 +433,15 @@ impl Ctx {
                 Ok(_) => {}
                 Err(e) => error = Some(e),
             }
+        }
+        match without {
+            0 => {}
+            1 => self
+                .ui()
+                .toast("Downloaded without your sign-in, at 128 kbps"),
+            n => self.ui().toast(&format!(
+                "{n} songs downloaded without your sign-in, at 128 kbps"
+            )),
         }
         error
     }

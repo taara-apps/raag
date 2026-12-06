@@ -8,6 +8,7 @@ use adw::prelude::*;
 
 use super::common::{CoverThumb, label};
 use super::icons::icon;
+use super::reorder::Reorder;
 use super::widgets::*;
 use crate::app::Ctx;
 
@@ -655,8 +656,42 @@ pub fn album_page(ctx: &Rc<Ctx>, key: &str) -> Option<(gtk::Widget, String, Stri
         header_menu(ctx, ids.clone(), first.artists.clone()),
     );
     content.append(&header);
-    content.append(&track_list(ctx, ids, RowMode::Album, &a.title));
+    let discs: Vec<u32> = {
+        let lib = ctx.lib.borrow();
+        ids.iter()
+            .filter_map(|id| lib.get(*id).map(|t| t.disc_no))
+            .collect()
+    };
+    let list = track_list(ctx, ids, RowMode::Album, &a.title);
+    disc_headings(&list, discs);
+    content.append(&list);
     Some((sw.upcast(), a.title, a.artist))
+}
+
+/// "Disc 1", "Disc 2"… above each disc's first song, when there's more than
+/// one. Headers, not rows: a row's index is its song's place in the album.
+fn disc_headings(list: &gtk::ListBox, discs: Vec<u32>) {
+    if discs.windows(2).all(|d| d[0] == d[1]) {
+        return;
+    }
+    list.set_header_func(move |row, _| {
+        let i = row.index().max(0) as usize;
+        let Some(&disc) = discs.get(i) else { return };
+        if i > 0 && discs.get(i - 1) == Some(&disc) {
+            row.set_header(None::<&gtk::Widget>);
+            return;
+        }
+        let heading = gtk::Label::builder()
+            .label(format!("Disc {disc}"))
+            .xalign(0.0)
+            .margin_start(12)
+            .margin_top(12)
+            .margin_bottom(6)
+            .accessible_role(gtk::AccessibleRole::Heading)
+            .css_classes(["heading"])
+            .build();
+        row.set_header(Some(&heading));
+    });
 }
 
 /// An artist's page (ArtistPage): a centred header, their five most
@@ -879,9 +914,14 @@ pub fn songs_page(ctx: &Rc<Ctx>, title: &str, ids: Rc<Vec<i64>>) -> gtk::Widget 
 pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, String)> {
     let pl = ctx.playlist(id)?;
     let (sw, content) = page(960, 32, 28);
+    // One list for the page's life, refilled when the playlist changes: the
+    // dragging belongs to it and to the page's scroller.
+    let songs = PlaylistSongs::new(ctx, id, &sw);
+    let bin = adw::Bin::builder().child(&songs.reorder.root).build();
     let fill = {
         let (c, content) = (ctx.clone(), content.clone());
         move || {
+            songs.clear();
             clear(&content);
             let Some(pl) = c.playlist(id) else { return };
             let ids = Rc::new(c.playlist_ids(&pl));
@@ -971,12 +1011,15 @@ pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, Str
                 content.append(&add);
                 return;
             }
-            content.append(&playlist_songs(&c, id, &pl.name, ids));
+            songs.fill(&c, &ids);
+            content.append(&songs.list);
         }
     };
     fill();
-    ctx.watch_playlists(&sw, move |_| fill());
-    Some((sw.upcast(), pl.name, "Playlist".into()))
+    // Watched on the outermost widget, which `fill` holds nothing of: when
+    // the page goes, so does everything here.
+    ctx.watch_playlists(&bin, move |_| fill());
+    Some((bin.upcast(), pl.name, "Playlist".into()))
 }
 
 /// Pick songs from the library to add to playlist `id`: search, then +
@@ -1144,109 +1187,144 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
     Some(dialog)
 }
 
-/// The songs of a playlist: click to play from there, drag to reorder,
-/// the × removes (with Undo).
-fn playlist_songs(ctx: &Rc<Ctx>, id: i64, name: &str, ids: Rc<Vec<i64>>) -> gtk::ListBox {
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["track-list", "playlist-list"])
-        .build();
-    let lib = ctx.lib.borrow();
-    let paths: Rc<Vec<String>> = Rc::new(
-        ids.iter()
-            .filter_map(|i| lib.get(*i))
-            .map(|t| t.path.to_string_lossy().into_owned())
-            .collect(),
-    );
-    let reorder: Rc<dyn Fn(usize, usize)> = {
-        let (c, paths) = (ctx.clone(), paths.clone());
-        Rc::new(move |from, to| {
-            if let (Some(a), Some(b)) = (paths.get(from), paths.get(to)) {
-                c.move_in_playlist(id, a, b);
-            }
-        })
-    };
-    for (i, tid) in ids.iter().enumerate() {
-        let Some(t) = lib.get(*tid) else { continue };
-        let row_box = gtk::Box::builder()
-            .spacing(12)
-            .margin_start(10)
-            .margin_end(8)
-            .margin_top(6)
-            .margin_bottom(6)
+/// The songs of a playlist: click to play from there, drag to reorder (as
+/// in Up Next), the × removes (with Undo).
+struct PlaylistSongs {
+    id: i64,
+    list: gtk::ListBox,
+    reorder: Rc<Reorder>,
+    /// The songs showing, in the rows' order: their ids and files.
+    ids: Rc<RefCell<Rc<Vec<i64>>>>,
+    paths: Rc<RefCell<Vec<String>>>,
+}
+
+impl PlaylistSongs {
+    fn new(ctx: &Rc<Ctx>, id: i64, scroller: &gtk::ScrolledWindow) -> Self {
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["track-list", "playlist-list"])
             .build();
-        let handle = icon("grip", 16);
-        handle.add_css_class("drag-handle");
-        handle.set_tooltip_text(Some("Drag to reorder"));
-        row_box.append(&handle);
-        let cover = CoverThumb::new(40);
-        cover.frame.add_css_class("small");
-        cover.load(ctx, t);
-        row_box.append(&cover.frame);
-        let text = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        let title = label(&t.title, &["row-title"]);
-        title.set_max_width_chars(1);
-        text.append(&title);
-        let sub = label(
-            &if t.is_single {
-                t.artist_line()
-            } else {
-                format!("{} · {}", t.artist_line(), t.album)
-            },
-            &["dim-label", "caption-13"],
-        );
-        sub.set_max_width_chars(1);
-        text.append(&sub);
-        row_box.append(&text);
-        row_box.append(&label(
-            &super::common::fmt_time(t.duration_ms),
-            &["dim-label", "caption-13", "numeric"],
-        ));
-        let rm = icon_button(
-            "close",
-            14,
-            &format!("Remove {} from this playlist", t.title),
-            &["flat", "circular", "ract"],
-        );
-        rm.set_size_request(32, 32);
-        let (c, path) = (ctx.clone(), t.path.to_string_lossy().into_owned());
-        rm.connect_clicked(move |_| c.remove_from_playlist(id, &path));
-        row_box.append(&rm);
-        let row = gtk::ListBoxRow::builder()
-            .child(&row_box)
-            .activatable(true)
-            .build();
-        let song = t.clone();
-        super::menus::attach(
-            &row,
-            Rc::new(move || {
-                Some(super::menus::songs(
-                    std::slice::from_ref(&song),
-                    super::menus::Place { playlist: Some(id) },
-                ))
+        let ids: Rc<RefCell<Rc<Vec<i64>>>> = Rc::default();
+        let paths: Rc<RefCell<Vec<String>>> = Rc::default();
+        let (c, shown) = (ctx.clone(), ids.clone());
+        list.connect_row_activated(move |_, row| {
+            let Some(pl) = c.playlist(id) else { return };
+            let ids = shown.borrow().clone();
+            c.play_or_toggle(&ids, row.index().max(0) as usize, &pl.name)
+        });
+        let (c, shown) = (ctx.clone(), paths.clone());
+        let reorder = Reorder::new(
+            &list,
+            scroller,
+            Rc::new(move |from, to| {
+                // Copied out: moving refills the list.
+                let pair = {
+                    let p = shown.borrow();
+                    p.get(from).cloned().zip(p.get(to).cloned())
+                };
+                if let Some((a, b)) = pair {
+                    c.move_in_playlist(id, &a, &b);
+                }
             }),
         );
-        let tid = t.id;
-        ctx.watch_now(&row, move |w, cur, _| {
-            if cur == Some(tid) {
-                w.add_css_class("current")
-            } else {
-                w.remove_css_class("current")
-            }
-        });
-        make_draggable(&row, i, reorder.clone());
-        list.append(&row);
+        PlaylistSongs {
+            id,
+            list,
+            reorder,
+            ids,
+            paths,
+        }
     }
-    drop(lib);
-    let (c, name) = (ctx.clone(), name.to_string());
-    list.connect_row_activated(move |_, row| {
-        c.play_or_toggle(&ids, row.index().max(0) as usize, &name)
-    });
-    list
+
+    fn clear(&self) {
+        self.reorder.clear();
+        self.list.remove_all();
+    }
+
+    fn fill(&self, ctx: &Rc<Ctx>, ids: &Rc<Vec<i64>>) {
+        let id = self.id;
+        let lib = ctx.lib.borrow();
+        let songs: Vec<_> = ids.iter().filter_map(|i| lib.get(*i)).collect();
+        *self.ids.borrow_mut() = Rc::new(songs.iter().map(|t| t.id).collect());
+        *self.paths.borrow_mut() = songs
+            .iter()
+            .map(|t| t.path.to_string_lossy().into_owned())
+            .collect();
+        for (i, t) in songs.into_iter().enumerate() {
+            let row_box = gtk::Box::builder()
+                .spacing(12)
+                .margin_start(10)
+                .margin_end(8)
+                .margin_top(6)
+                .margin_bottom(6)
+                .build();
+            let handle = icon("grip", 16);
+            handle.add_css_class("drag-handle");
+            handle.set_tooltip_text(Some("Drag to reorder"));
+            row_box.append(&handle);
+            let cover = CoverThumb::new(40);
+            cover.frame.add_css_class("small");
+            cover.load(ctx, t);
+            row_box.append(&cover.frame);
+            let text = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .hexpand(true)
+                .valign(gtk::Align::Center)
+                .build();
+            let title = label(&t.title, &["row-title"]);
+            title.set_max_width_chars(1);
+            text.append(&title);
+            let sub = label(
+                &if t.is_single {
+                    t.artist_line()
+                } else {
+                    format!("{} · {}", t.artist_line(), t.album)
+                },
+                &["dim-label", "caption-13"],
+            );
+            sub.set_max_width_chars(1);
+            text.append(&sub);
+            row_box.append(&text);
+            row_box.append(&label(
+                &super::common::fmt_time(t.duration_ms),
+                &["dim-label", "caption-13", "numeric"],
+            ));
+            let rm = icon_button(
+                "close",
+                14,
+                &format!("Remove {} from this playlist", t.title),
+                &["flat", "circular", "ract"],
+            );
+            rm.set_size_request(32, 32);
+            let (c, path) = (ctx.clone(), t.path.to_string_lossy().into_owned());
+            rm.connect_clicked(move |_| c.remove_from_playlist(id, &path));
+            row_box.append(&rm);
+            let row = gtk::ListBoxRow::builder()
+                .child(&row_box)
+                .activatable(true)
+                .build();
+            let song = t.clone();
+            super::menus::attach(
+                &row,
+                Rc::new(move || {
+                    Some(super::menus::songs(
+                        std::slice::from_ref(&song),
+                        super::menus::Place { playlist: Some(id) },
+                    ))
+                }),
+            );
+            let tid = t.id;
+            ctx.watch_now(&row, move |w, cur, _| {
+                if cur == Some(tid) {
+                    w.add_css_class("current")
+                } else {
+                    w.remove_css_class("current")
+                }
+            });
+            self.list.append(&row);
+            self.reorder.add(&row, i);
+        }
+    }
 }
 
 pub fn mix_page(ctx: &Rc<Ctx>, id: &str) -> Option<(gtk::Widget, String, String)> {
@@ -1492,7 +1570,7 @@ fn yt_album_card(
     a: &crate::online::AlbumRef,
     cover: Option<&str>,
     size: i32,
-) -> gtk::Widget {
+) -> (gtk::Widget, CoverThumb) {
     let thumb = CoverThumb::new(size);
     thumb.frame.add_css_class("card-cover");
     thumb.load_key(ctx, cover);
@@ -1530,14 +1608,14 @@ fn yt_album_card(
         .halign(gtk::Align::Start)
         .build();
     o.set_child(Some(&b));
-    o.upcast()
+    (o.upcast(), thumb)
 }
 
-fn yt_artist_card(ctx: &Rc<Ctx>, a: &crate::online::ArtistRef, cover: Option<&str>) -> gtk::Widget {
+fn yt_artist_card(ctx: &Rc<Ctx>, a: &crate::online::ArtistRef) -> (gtk::Widget, CoverThumb) {
     let thumb = CoverThumb::new(128);
     thumb.frame.add_css_class("round");
     thumb.frame.set_halign(gtk::Align::Center);
-    thumb.load_key(ctx, cover);
+    thumb.load_key(ctx, None);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
     body.append(&thumb.frame);
     let n = gtk::Label::builder()
@@ -1554,7 +1632,7 @@ fn yt_artist_card(ctx: &Rc<Ctx>, a: &crate::online::ArtistRef, cover: Option<&st
     b.set_size_request(150, -1);
     let (c, id) = (ctx.clone(), a.browse_id.clone());
     b.connect_clicked(move |_| c.ui().show_online_artist(&c, &id));
-    b.upcast()
+    (b.upcast(), thumb)
 }
 
 /// "Your Library | YouTube Music" results for a query.
@@ -1567,21 +1645,11 @@ pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> O
             return Some(0);
         }
     };
-    let ids = Rc::new(ctx.online_tracks(&res.songs).await);
-    let urls: Vec<String> = res
-        .albums
-        .iter()
-        .filter_map(|a| a.thumb.clone())
-        .chain(res.artists.iter().filter_map(|a| a.thumb.clone()))
-        .collect();
-    let covers: std::collections::HashMap<String, (String, Option<String>)> =
-        crate::online::fetch_covers(urls, ctx.paths.covers.clone())
-            .recv()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(u, c)| Some((u, c?)))
-            .collect();
+    // Results first; the pictures are filled in as soon as they're here.
+    let (ids, want) = ctx.add_online_tracks(&res.songs);
+    let ids = Rc::new(ids);
+    let mut rows = Vec::new();
+    let mut cards = Vec::new();
     clear(content);
     let n = ids.len() + res.albums.len() + res.artists.len();
     if n == 0 {
@@ -1601,24 +1669,23 @@ pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> O
             "Songs",
             Some("Click to stream · download to keep it offline"),
         ));
-        content.append(&track_list(
+        let (list, found) = track_list_with_rows(
             ctx,
             ids,
             RowMode::Both,
             &format!("“{}” on YouTube Music", q.trim()),
-        ));
+        );
+        content.append(&list);
+        rows = found;
     }
     if !res.albums.is_empty() {
         let l = label("Albums", &["section-title-17"]);
         content.append(&l);
         let row = gtk::Box::builder().spacing(20).margin_bottom(8).build();
         for a in &res.albums {
-            row.append(&yt_album_card(
-                ctx,
-                a,
-                cover_key(a.thumb.as_ref().and_then(|u| covers.get(u))),
-                160,
-            ));
+            let (card, thumb) = yt_album_card(ctx, a, None, 160);
+            row.append(&card);
+            cards.extend(a.thumb.clone().map(|u| (u, thumb)));
         }
         let sc = gtk::ScrolledWindow::builder()
             .vscrollbar_policy(gtk::PolicyType::Never)
@@ -1630,11 +1697,9 @@ pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> O
         content.append(&label("Artists", &["section-title-17"]));
         let row = gtk::Box::builder().spacing(14).build();
         for a in &res.artists {
-            row.append(&yt_artist_card(
-                ctx,
-                a,
-                cover_key(a.thumb.as_ref().and_then(|u| covers.get(u))),
-            ));
+            let (card, thumb) = yt_artist_card(ctx, a);
+            row.append(&card);
+            cards.extend(a.thumb.clone().map(|u| (u, thumb)));
         }
         let sc = gtk::ScrolledWindow::builder()
             .vscrollbar_policy(gtk::PolicyType::Never)
@@ -1642,7 +1707,49 @@ pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> O
             .build();
         content.append(&sc);
     }
+    fill_search_covers(ctx, content, want, rows, cards);
     Some(n)
+}
+
+/// Fetch the pictures of search results already on screen, showing each one
+/// as it arrives: the songs' first, then albums and artists.
+fn fill_search_covers(
+    ctx: &Rc<Ctx>,
+    content: &gtk::Box,
+    want: Vec<(i64, String)>,
+    rows: Vec<SongRow>,
+    cards: Vec<(String, CoverThumb)>,
+) {
+    let urls = want
+        .iter()
+        .map(|(_, u)| u.clone())
+        .chain(cards.iter().map(|(u, _)| u.clone()))
+        .collect();
+    let rx = crate::online::stream_covers(urls, ctx.paths.covers.clone());
+    let (ctx, content) = (ctx.clone(), content.clone());
+    gtk::glib::spawn_future_local(async move {
+        while let Ok((url, cover)) = rx.recv().await {
+            // Typed past: these results are gone. Dropping `rx` stops the
+            // downloads, leaving the bandwidth to the newer search.
+            if content.root().is_none() {
+                break;
+            }
+            let Some(cover) = cover else { continue };
+            for (id, _) in want.iter().filter(|(_, u)| *u == url) {
+                ctx.set_online_cover(*id, &cover);
+                for row in rows.iter().filter(|r| r.shown_id() == Some(*id)) {
+                    row.reload_cover(&ctx);
+                }
+                // Played before its cover arrived: show it in the player too.
+                if ctx.player.current() == Some(*id) {
+                    ctx.refresh_playing();
+                }
+            }
+            for (_, thumb) in cards.iter().filter(|(u, _)| *u == url) {
+                thumb.load_key(&ctx, Some(&cover.0));
+            }
+        }
+    });
 }
 
 /// An album, playlist or Liked Songs from YouTube Music.
@@ -1745,9 +1852,7 @@ pub async fn fill_online_artist(
     let urls: Vec<String> = a.albums.iter().filter_map(|x| x.thumb.clone()).collect();
     let covers: std::collections::HashMap<String, (String, Option<String>)> =
         crate::online::fetch_covers(urls, ctx.paths.covers.clone())
-            .recv()
             .await
-            .unwrap_or_default()
             .into_iter()
             .filter_map(|(u, c)| Some((u, c?)))
             .collect();
@@ -1780,12 +1885,15 @@ pub async fn fill_online_artist(
         content.append(&label("Releases", &["section-title-17"]));
         let g = grid(2);
         for al in &a.albums {
-            g.append(&yt_album_card(
-                ctx,
-                al,
-                cover_key(al.thumb.as_ref().and_then(|u| covers.get(u))),
-                148,
-            ));
+            g.append(
+                &yt_album_card(
+                    ctx,
+                    al,
+                    cover_key(al.thumb.as_ref().and_then(|u| covers.get(u))),
+                    148,
+                )
+                .0,
+            );
         }
         content.append(&g);
     }

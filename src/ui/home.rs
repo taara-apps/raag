@@ -3,6 +3,7 @@
 //! shelves picked and ordered by what you play from them.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -13,8 +14,13 @@ use super::widgets::*;
 use crate::app::{Ctx, now};
 use crate::smart::home::{Card, Hero, Plan, Shelf};
 
-/// A visit is new when you come back after this long.
+/// Back to the window after this long: a new visit.
 const AWAY_SECS: i64 = 15 * 60;
+/// Back to Home from another part of Raag within this long: the same page.
+const KEEP_SECS: i64 = 5 * 60;
+/// The sections that are always there when they have something to show:
+/// "Show Less" hides one for a month rather than ranking it lower.
+const ALWAYS: [&str; 2] = ["different", "forgotten"];
 
 pub struct HomePage {
     pub root: gtk::ScrolledWindow,
@@ -32,6 +38,19 @@ pub struct HomePage {
     live: RefCell<Option<Live>>,
     /// The clock and the now-playing watcher are set up.
     hooked: Cell<bool>,
+    /// Bumped for every new plan, so a slow search for an old one is dropped.
+    visit_no: Cell<u32>,
+    /// What of this plan has been on screen (see `look`).
+    seen: RefCell<HashSet<String>>,
+    /// Parts not yet seen: (widget, key, kind).
+    unseen: RefCell<Vec<(glib::WeakRef<gtk::Widget>, String, &'static str)>>,
+    looking: Cell<bool>,
+    /// "Show Less" on the row that follows the song: gone for this visit.
+    hide_playing: Cell<bool>,
+    /// What of this plan you've played or opened from, counted once.
+    used: Rc<RefCell<HashSet<String>>>,
+    /// The day today's line was looked for.
+    line_day: Cell<i32>,
 }
 
 /// The parts of the page that change while you look at it.
@@ -39,6 +58,8 @@ struct Live {
     /// "Because You're Playing…", following the current song.
     playing: gtk::Box,
     playing_for: Cell<Option<i64>>,
+    /// The songs that row holds, and its heading.
+    playing_ids: RefCell<(Vec<i64>, Option<gtk::Label>)>,
     line: RefCell<Option<LineUi>>,
 }
 
@@ -59,8 +80,8 @@ impl HomePage {
     pub fn new() -> Rc<Self> {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(32)
-            .margin_top(24)
+            .spacing(24)
+            .margin_top(18)
             .margin_bottom(56)
             .css_classes(["page-column"])
             .build();
@@ -81,6 +102,13 @@ impl HomePage {
             line: RefCell::default(),
             live: RefCell::default(),
             hooked: Cell::new(false),
+            visit_no: Cell::new(0),
+            seen: RefCell::default(),
+            unseen: RefCell::default(),
+            looking: Cell::new(false),
+            hide_playing: Cell::new(false),
+            used: Rc::default(),
+            line_day: Cell::new(0),
         })
     }
 
@@ -104,17 +132,47 @@ impl HomePage {
         self.seen_at.set(now());
     }
 
+    /// You came to Home from another part of Raag: a new visit, unless you
+    /// only stepped away for a moment.
+    pub fn arrive(&self) -> bool {
+        let new = now() - self.seen_at.get() >= KEEP_SECS;
+        if new {
+            self.visit();
+        }
+        new
+    }
+
+    /// The next refresh will plan afresh.
+    pub fn is_new_visit(&self) -> bool {
+        self.new_visit.get()
+    }
+
     pub fn unload(&self) {
         self.live.replace(None);
         clear(&self.content);
     }
 
     pub fn refresh(self: &Rc<Self>, ctx: &Rc<Ctx>) {
-        let visit = self.new_visit.replace(false) || self.plan.borrow().is_none();
+        // An empty plan (made before the library was read) isn't worth
+        // keeping.
+        let visit = self.new_visit.replace(false)
+            || self
+                .plan
+                .borrow()
+                .as_ref()
+                .is_none_or(|p| p.heroes.is_empty() && p.shelves.is_empty());
         if visit {
             let plan = crate::debug::timed("home: plan", || ctx.plan_home());
             self.plan.replace(Some(plan));
-            self.line.replace(None);
+            // The day's line stays up while it's checked again.
+            let today = gtk::glib::DateTime::now_local().map_or(0, |d| d.day_of_year());
+            if self.line_day.replace(today) != today {
+                self.line.replace(None);
+            }
+            self.used.borrow_mut().clear();
+            self.visit_no.set(self.visit_no.get() + 1);
+            self.seen.borrow_mut().clear();
+            self.hide_playing.set(false);
             self.find_line(ctx);
         }
         self.seen_at.set(now());
@@ -134,13 +192,81 @@ impl HomePage {
                 me.follow(&c, cur);
             }
         });
+        // Not built while Home was out of sight: catch up on the way back.
+        let (me, c) = (Rc::downgrade(self), ctx.clone());
+        self.root.connect_map(move |_| {
+            if let Some(me) = me.upgrade() {
+                me.follow(&c, c.player.current());
+                me.look_soon(&c);
+            }
+        });
+        // Scrolling, or the page growing, brings more of it into view.
+        let adj = self.root.vadjustment();
+        let (me, c) = (Rc::downgrade(self), ctx.clone());
+        adj.connect_value_changed(move |_| {
+            if let Some(me) = me.upgrade() {
+                me.look_soon(&c);
+            }
+        });
+        let (me, c) = (Rc::downgrade(self), ctx.clone());
+        adj.connect_changed(move |_| {
+            if let Some(me) = me.upgrade() {
+                me.look_soon(&c);
+            }
+        });
+        self.look_soon(ctx);
+    }
+
+    /// Note what has come on screen, once things have settled.
+    fn look_soon(self: &Rc<Self>, ctx: &Rc<Ctx>) {
+        if self.looking.replace(true) {
+            return;
+        }
+        let (me, c) = (Rc::downgrade(self), ctx.clone());
+        glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+            if let Some(me) = me.upgrade() {
+                me.looking.set(false);
+                me.look(&c);
+            }
+        });
+    }
+
+    /// Count the parts you can see. What stayed below the fold wasn't
+    /// passed over, so Home doesn't hold it against it.
+    fn look(&self, ctx: &Ctx) {
+        if !self.root.is_mapped() {
+            return;
+        }
+        let height = self.root.height() as f32;
+        let mut now_seen = Vec::new();
+        self.unseen.borrow_mut().retain(|(w, key, kind)| {
+            let Some(w) = w.upgrade() else { return false };
+            let in_view = w.is_mapped()
+                && w.compute_bounds(&self.root).is_some_and(|b| {
+                    // At least a good strip of it.
+                    b.height() > 0.0 && b.y() + 60.0 < height && b.y() + b.height() > 60.0
+                });
+            if in_view {
+                now_seen.push((key.clone(), *kind));
+            }
+            !in_view
+        });
+        for (key, kind) in now_seen {
+            self.mark_seen(ctx, key, kind);
+        }
+    }
+
+    fn mark_seen(&self, ctx: &Ctx, key: String, kind: &str) {
+        if self.seen.borrow_mut().insert(key) {
+            ctx.home_seen(kind);
+        }
     }
 
     /// The song changed: the row that follows it, and today's line.
-    fn follow(&self, ctx: &Rc<Ctx>, cur: Option<i64>) {
+    fn follow(self: &Rc<Self>, ctx: &Rc<Ctx>, cur: Option<i64>) {
         let live = self.live.borrow();
         let Some(live) = live.as_ref() else { return };
-        if live.playing_for.replace(cur) == cur {
+        if live.playing_for.get() == cur {
             return;
         }
         if let Some(l) = live.line.borrow().as_ref()
@@ -150,7 +276,29 @@ impl HomePage {
             l.sung.set_visible(false);
             l.at.set(None);
         }
+        // Out of sight: leave the row until you're back.
+        if !self.root.is_mapped() {
+            return;
+        }
+        live.playing_for.set(cur);
+        // One of the row's own songs: leave the row as it is, so what you
+        // just picked doesn't vanish from under the pointer.
+        {
+            let held = live.playing_ids.borrow();
+            if let (ids, Some(heading)) = (&held.0, &held.1)
+                && cur.is_some_and(|c| ids.contains(&c))
+            {
+                if let Some(from) = heading.label().strip_prefix("Because You're Playing ") {
+                    heading.set_label(&format!("Because You Played {from}"));
+                }
+                return;
+            }
+        }
+        live.playing_ids.replace(Default::default());
         clear(&live.playing);
+        if self.hide_playing.get() {
+            return;
+        }
         let Some(id) = cur.filter(|id| *id >= 0) else {
             return;
         };
@@ -161,15 +309,23 @@ impl HomePage {
         if ids.len() < 4 {
             return;
         }
+        let ids: Vec<i64> = ids.into_iter().take(12).collect();
         let shelf = Shelf {
             kind: "playing",
             title: format!("Because You're Playing {title}"),
             reason: "Songs that go with it, changing as you listen".into(),
-            cards: ids.into_iter().take(12).map(Card::Song).collect(),
+            cards: ids.iter().copied().map(Card::Song).collect(),
             note: None,
         };
-        if let Some(w) = self.shelf(ctx, &shelf) {
+        if let Some((w, heading)) = self.shelf(ctx, &shelf) {
             live.playing.append(&w);
+            live.playing_ids.replace((ids, Some(heading)));
+            self.unseen.borrow_mut().push((
+                w.upcast::<gtk::Widget>().downgrade(),
+                "playing".into(),
+                "playing",
+            ));
+            self.look_soon(ctx);
         }
     }
 
@@ -240,20 +396,35 @@ impl HomePage {
         self.live.replace(Some(Live {
             playing: playing.clone(),
             playing_for: Cell::new(None),
+            playing_ids: RefCell::default(),
             line: RefCell::default(),
         }));
+        self.unseen.borrow_mut().clear();
 
         if ctx.lib.borrow().visible().next().is_none() {
-            let empty = adw::StatusPage::builder()
-                .icon_name("folder-music-symbolic")
-                .title("No Music Yet")
-                .description("Add a music folder in Preferences, and Home fills up as you listen.")
-                .build();
-            self.content.append(&empty);
+            let (title, what) = if ctx.is_scanning() {
+                (
+                    "Looking for Music…",
+                    "Your songs show up here as they're found.",
+                )
+            } else {
+                (
+                    "No Music Yet",
+                    "Add a music folder in Preferences, and Home fills up as you listen.",
+                )
+            };
+            self.content.append(&empty_page(title, what));
+            return;
+        }
+        if plan.heroes.is_empty() && plan.shelves.is_empty() {
+            self.content.append(&empty_page(
+                "Nothing to Suggest Yet",
+                "Play something, and Home fills up as you listen.",
+            ));
             return;
         }
 
-        if let Some(banner) = banner(ctx, &plan.heroes) {
+        if let Some(banner) = banner(self, ctx, &plan.heroes) {
             self.content.append(&banner);
         }
         // Filled in when today's line is found.
@@ -263,18 +434,22 @@ impl HomePage {
         if let Some(line) = self.line.borrow().as_ref() {
             self.set_line(fill_line(ctx, &slot, line));
         }
-        self.content.append(&playing);
-        self.follow(ctx, ctx.player.current());
         // On a new visit, the first shelf now and the rest one at a time
         // once the page shows (below the fold, and idle work comes after
         // drawing), so switching to Home isn't held up by them. A refresh
         // of the page in view builds them all at once, so it keeps its
         // scroll position.
         let mut shelves = plan.shelves.clone().into_iter();
-        let first = if progressive { 1 } else { usize::MAX };
-        for shelf in shelves.by_ref().take(first) {
-            if let Some(w) = self.shelf(ctx, &shelf) {
-                self.content.append(&w);
+        if let Some(first) = shelves.next() {
+            self.add_shelf(ctx, &first);
+        }
+        // The row that follows the song sits below the first shelf, so
+        // appearing doesn't move what you were about to press.
+        self.content.append(&playing);
+        self.follow(ctx, ctx.player.current());
+        if !progressive {
+            for shelf in shelves.by_ref() {
+                self.add_shelf(ctx, &shelf);
             }
         }
         let rest = RefCell::new(shelves);
@@ -285,13 +460,24 @@ impl HomePage {
                 return glib::ControlFlow::Break;
             };
             let Some(shelf) = rest.borrow_mut().next() else {
+                me.look_soon(&c);
                 return glib::ControlFlow::Break;
             };
-            if let Some(w) = me.shelf(&c, &shelf) {
-                me.content.append(&w);
-            }
+            me.add_shelf(&c, &shelf);
             glib::ControlFlow::Continue
         });
+    }
+
+    fn add_shelf(self: &Rc<Self>, ctx: &Rc<Ctx>, shelf: &Shelf) {
+        let Some((w, _)) = self.shelf(ctx, shelf) else {
+            return;
+        };
+        self.content.append(&w);
+        self.unseen.borrow_mut().push((
+            w.upcast::<gtk::Widget>().downgrade(),
+            format!("shelf:{}", shelf.kind),
+            shelf.kind,
+        ));
     }
 
     /// Test tour: Right Now's carousel.
@@ -331,11 +517,14 @@ impl HomePage {
     /// Look for today's line off the main loop, then show it.
     fn find_line(self: &Rc<Self>, ctx: &Rc<Ctx>) {
         let (me, c) = (Rc::downgrade(self), ctx.clone());
+        let visit = self.visit_no.get();
         glib::spawn_future_local(async move {
             let Some(line) = c.line_for_today().await else {
                 return;
             };
-            let Some(me) = me.upgrade() else { return };
+            let Some(me) = me.upgrade().filter(|m| m.visit_no.get() == visit) else {
+                return;
+            };
             me.line.replace(Some(line.clone()));
             // Into the page that's showing, if it has a place for it.
             let mut child = me.content.first_child();
@@ -352,7 +541,7 @@ impl HomePage {
     }
 
     /// A titled row of cards that scrolls sideways, with arrows.
-    fn shelf(&self, ctx: &Rc<Ctx>, shelf: &Shelf) -> Option<gtk::Box> {
+    fn shelf(self: &Rc<Self>, ctx: &Rc<Ctx>, shelf: &Shelf) -> Option<(gtk::Box, gtk::Label)> {
         let songs: Rc<Vec<i64>> = Rc::new(
             shelf
                 .cards
@@ -375,7 +564,7 @@ impl HomePage {
             }
         });
         let size = 156;
-        let mut n = 0;
+        let mut cards: Vec<gtk::Widget> = Vec::new();
         for card in &shelf.cards {
             let w: Option<gtk::Widget> = match card {
                 Card::Album(key) => {
@@ -407,11 +596,20 @@ impl HomePage {
                 // Never stretched to share out spare width (a card's title
                 // asks to expand, which would spread a short shelf out).
                 w.set_hexpand(false);
+                // The cover's Play button is for the pointer; by keyboard
+                // the card opens, and Shift+F10 has Play.
+                if matches!(card, Card::Album(_)) {
+                    each_button(&w, &mut |b| {
+                        if b.has_css_class("hp") {
+                            b.set_focusable(false);
+                        }
+                    });
+                }
                 row.append(&w);
-                n += 1;
+                cards.push(w);
             }
         }
-        if n == 0 {
+        if cards.is_empty() {
             return None;
         }
 
@@ -445,7 +643,11 @@ impl HomePage {
         );
         head.append(&back);
         head.append(&fwd);
-        head.append(&less_menu(ctx, &sec, shelf.kind, &shelf.title));
+        let target = match shelf.kind {
+            "playing" => Target::Playing,
+            kind => Target::Shelf(kind),
+        };
+        head.append(&less_menu(self, ctx, &sec, target, &shelf.title));
         sec.append(&head);
 
         let strip = gtk::ScrolledWindow::builder()
@@ -455,7 +657,8 @@ impl HomePage {
             .css_classes(["shelf"])
             .build();
         forward_vertical_scroll(&strip, &self.root);
-        learn_from(ctx, &strip, shelf.kind);
+        let used = (self.used.clone(), format!("shelf:{}", shelf.kind));
+        learn_from(ctx, &cards, used, shelf.kind);
         // Weak references throughout: the strip owns its adjustment, so a
         // strong one back to the strip (or its arrows) would keep the
         // whole shelf alive after Home is rebuilt.
@@ -492,20 +695,96 @@ impl HomePage {
             });
         }
         sec.append(&strip);
-        Some(sec)
+        Some((sec, t))
     }
 }
 
-/// A menu with "Show Less Like This": hides `part` now, and Home shows
-/// that kind less from then on. Undo brings it back.
+fn empty_page(title: &str, what: &str) -> adw::StatusPage {
+    adw::StatusPage::builder()
+        .icon_name("folder-music-symbolic")
+        .title(title)
+        .description(what)
+        .build()
+}
+
+/// What a "More Options" menu is for.
+#[derive(Clone)]
+enum Target {
+    /// A shelf of this kind.
+    Shelf(&'static str),
+    /// The row that follows the song.
+    Playing,
+    /// A pick in Right Now: (key, kind).
+    Pick(String, &'static str),
+}
+
+/// What was taken out of the plan, for Undo.
+enum Taken {
+    Nothing,
+    Shelf(usize, Shelf),
+    Pick(usize, Hero),
+}
+
+impl HomePage {
+    /// Out of the plan too, so a redraw doesn't bring it back.
+    fn take(&self, target: &Target) -> Taken {
+        let mut plan = self.plan.borrow_mut();
+        let Some(plan) = plan.as_mut() else {
+            return Taken::Nothing;
+        };
+        match target {
+            Target::Shelf(kind) => match plan.shelves.iter().position(|s| s.kind == *kind) {
+                Some(i) => Taken::Shelf(i, plan.shelves.remove(i)),
+                None => Taken::Nothing,
+            },
+            Target::Pick(key, _) => match plan.heroes.iter().position(|h| h.key == *key) {
+                Some(i) => Taken::Pick(i, plan.heroes.remove(i)),
+                None => Taken::Nothing,
+            },
+            Target::Playing => Taken::Nothing,
+        }
+    }
+
+    fn put_back(&self, taken: &Taken) {
+        let mut plan = self.plan.borrow_mut();
+        let Some(plan) = plan.as_mut() else { return };
+        match taken {
+            Taken::Shelf(i, s) => plan.shelves.insert((*i).min(plan.shelves.len()), s.clone()),
+            Taken::Pick(i, h) => plan.heroes.insert((*i).min(plan.heroes.len()), h.clone()),
+            Taken::Nothing => {}
+        }
+    }
+}
+
+/// Move the keyboard on before `part` goes away: to what follows it, or
+/// what came before.
+fn focus_beyond(part: &gtk::Widget) {
+    let next = std::iter::successors(part.next_sibling(), |w| w.next_sibling());
+    let before = std::iter::successors(part.prev_sibling(), |w| w.prev_sibling());
+    let to: Vec<gtk::Widget> = next.chain(before).filter(|w| w.is_visible()).collect();
+    // Once the menu has closed and handed the focus back.
+    glib::idle_add_local_once(move || {
+        for w in to {
+            if w.child_focus(gtk::DirectionType::TabForward) {
+                break;
+            }
+        }
+    });
+}
+
+/// A "More Options" menu: hides `part` now and keeps it out, with Undo.
 fn less_menu(
+    home: &Rc<HomePage>,
     ctx: &Rc<Ctx>,
     part: &impl IsA<gtk::Widget>,
-    kind: &'static str,
+    target: Target,
     title: &str,
 ) -> gtk::MenuButton {
     let tip = format!("More Options for {title}");
     let menu = gio::Menu::new();
+    if matches!(target, Target::Pick(..)) {
+        menu.append(Some("Hide This Pick"), Some("home.hide"));
+    }
     menu.append(Some("Show Less Like This"), Some("home.less"));
     let button = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
@@ -515,43 +794,99 @@ fn less_menu(
         .css_classes(["flat", "circular"])
         .build();
     button.update_property(&[gtk::accessible::Property::Label(&tip)]);
-    let action = gio::SimpleAction::new("less", None);
-    let (c, part, title) = (ctx.clone(), part.as_ref().downgrade(), title.to_string());
-    action.connect_activate(move |_, _| {
-        c.home_less(kind, true);
-        let Some(part) = part.upgrade() else { return };
-        // Whatever's around it moves up (a banner page leaves the banner);
-        // Undo puts it back.
-        let hidden = part;
-        let in_banner = hidden.parent().and_downcast::<adw::Carousel>().map(|car| {
-            let at = (0..car.n_pages())
-                .find(|i| car.nth_page(*i) == hidden)
-                .unwrap_or(0);
-            car.remove(&hidden);
-            (car, at)
-        });
-        if in_banner.is_none() {
-            hidden.set_visible(false);
-        }
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!(
-                "Home will show less like “{title}”"
-            )))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
-        let c2 = c.clone();
-        toast.connect_button_clicked(move |_| {
-            c2.home_less(kind, false);
-            match &in_banner {
-                Some((car, at)) => car.insert(&hidden, (*at).min(car.n_pages()) as i32),
-                None => hidden.set_visible(true),
-            }
-        });
-        c.ui().add_toast(toast);
-    });
     let group = gio::SimpleActionGroup::new();
-    group.add_action(&action);
+    for name in ["hide", "less"] {
+        let action = gio::SimpleAction::new(name, None);
+        let hide_only = name == "hide";
+        let (me, c, target) = (Rc::downgrade(home), ctx.clone(), target.clone());
+        let (part, title) = (part.as_ref().downgrade(), title.to_string());
+        action.connect_activate(move |_, _| {
+            let (Some(me), Some(part)) = (me.upgrade(), part.upgrade()) else {
+                return;
+            };
+            // What to remember, and how to say it.
+            let (key, kind, said) = match &target {
+                Target::Shelf(kind) if ALWAYS.contains(kind) => (
+                    Some(format!("shelf:{kind}")),
+                    None,
+                    format!("“{title}” hidden for a month"),
+                ),
+                Target::Shelf(kind) => (
+                    None,
+                    Some(*kind),
+                    format!("Home will show less like “{title}”"),
+                ),
+                Target::Playing => (None, None, "Hidden until your next visit".to_string()),
+                Target::Pick(key, _) if hide_only => (
+                    Some(key.clone()),
+                    None,
+                    format!("“{title}” hidden for a month"),
+                ),
+                Target::Pick(_, kind) => {
+                    let what = match *kind {
+                        "hero-album" => "albums",
+                        "hero-artist" => "artists",
+                        "hero-mix" => "mixes",
+                        _ => "songs",
+                    };
+                    (
+                        None,
+                        Some(*kind),
+                        format!("Right Now will show fewer {what}"),
+                    )
+                }
+            };
+            let apply = {
+                let (c, key) = (c.clone(), key.clone());
+                move |on: bool| {
+                    if let Some(key) = &key {
+                        c.home_hide(key, on);
+                    }
+                    if let Some(kind) = kind {
+                        c.home_less(kind, on);
+                    }
+                }
+            };
+            apply(true);
+            if matches!(target, Target::Playing) {
+                me.hide_playing.set(true);
+            }
+            let taken = me.take(&target);
+            // A pick leaves the banner; a shelf just steps out of sight.
+            focus_beyond(&part);
+            let in_banner = part.parent().and_downcast::<adw::Carousel>().map(|car| {
+                let at = (0..car.n_pages())
+                    .find(|i| car.nth_page(*i) == part)
+                    .unwrap_or(0);
+                car.remove(&part);
+                (car, at)
+            });
+            if in_banner.is_none() {
+                part.set_visible(false);
+            }
+            let toast = adw::Toast::builder()
+                .title(glib::markup_escape_text(&said))
+                .button_label("Undo")
+                .timeout(5)
+                .build();
+            let (me, part, target) = (Rc::downgrade(&me), part.clone(), target.clone());
+            toast.connect_button_clicked(move |_| {
+                apply(false);
+                if let Some(me) = me.upgrade() {
+                    me.put_back(&taken);
+                    if matches!(target, Target::Playing) {
+                        me.hide_playing.set(false);
+                    }
+                }
+                match &in_banner {
+                    Some((car, at)) => car.insert(&part, (*at).min(car.n_pages()) as i32),
+                    None => part.set_visible(true),
+                }
+            });
+            c.ui().add_toast(toast);
+        });
+        group.add_action(&action);
+    }
     button.insert_action_group("home", Some(&group));
     button
 }
@@ -573,33 +908,58 @@ fn arrow(icon_name: &str, tip: &str) -> gtk::Button {
     b
 }
 
+/// Every button inside `w`, including `w` itself.
+fn each_button(w: &gtk::Widget, f: &mut impl FnMut(&gtk::Button)) {
+    if let Some(b) = w.downcast_ref::<gtk::Button>() {
+        f(b);
+    }
+    let mut child = w.first_child();
+    while let Some(c) = child {
+        each_button(&c, f);
+        child = c.next_sibling();
+    }
+}
+
 /// Count it when you play or open something from a shelf (by pointer,
-/// touch or keyboard), once per visit.
-fn learn_from(ctx: &Rc<Ctx>, strip: &impl IsA<gtk::Widget>, kind: &'static str) {
-    let done = Rc::new(Cell::new(false));
+/// touch or keyboard), once per visit (`once`: the page's counted set and
+/// this part's key in it). `parts` are the cards, or the boxes
+/// round the buttons: a click on the space between them says nothing. The
+/// watching is done from around each button, so it happens before the
+/// button acts and what it starts counts as from here.
+fn learn_from(
+    ctx: &Rc<Ctx>,
+    parts: &[gtk::Widget],
+    once: (Rc<RefCell<HashSet<String>>>, String),
+    kind: &'static str,
+) {
     let used = {
-        let (c, done) = (ctx.clone(), done.clone());
+        let c = ctx.clone();
+        let (counted, key) = once;
+        let key = Rc::new(key);
         move || {
-            if !done.replace(true) {
+            if counted.borrow_mut().insert(key.to_string()) {
                 c.home_used(kind);
             }
         }
     };
-    let click = gtk::GestureClick::new();
-    click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let u = used.clone();
-    click.connect_released(move |_, _, _, _| u());
-    strip.add_controller(click);
-    let keys = gtk::EventControllerKey::new();
-    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-    keys.connect_key_pressed(move |_, key, _, _| {
-        use gtk::gdk::Key;
-        if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
-            used();
-        }
-        glib::Propagation::Proceed
-    });
-    strip.add_controller(keys);
+    for part in parts {
+        let click = gtk::GestureClick::new();
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let u = used.clone();
+        click.connect_released(move |_, _, _, _| u());
+        part.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let u = used.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            use gtk::gdk::Key;
+            if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
+                u();
+            }
+            glib::Propagation::Proceed
+        });
+        part.add_controller(keys);
+    }
 }
 
 /// Seconds each "Right Now" pick stays before the next slides in.
@@ -607,8 +967,10 @@ const BANNER_SECS: u32 = 8;
 
 /// "Right Now": the picks as a banner that slides to the next one every
 /// few seconds (not while the pointer or keyboard is on it, nor while Home
-/// is out of sight). Swipe, the dots or the arrows move it by hand.
-fn banner(ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Widget> {
+/// is out of sight, the window isn't active or motion is reduced). Swipe, the
+/// dots or the arrows move it by hand, and then it stays put for this visit.
+/// The pause button stops it for good, until you press it again.
+fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Widget> {
     let carousel = adw::Carousel::builder()
         .spacing(16)
         .allow_scroll_wheel(false)
@@ -618,13 +980,26 @@ fn banner(ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Widget> {
         .overflow(gtk::Overflow::Hidden)
         .css_classes(["hero-banner"])
         .build();
+    // (page, key, kind), to count the picks you actually see.
+    let mut pages: Vec<(glib::WeakRef<gtk::Widget>, String, &'static str)> = Vec::new();
     for hero in heroes {
-        let Some(w) = hero_card(ctx, hero) else {
+        let Some((w, title, buttons)) = hero_card(ctx, hero) else {
             continue;
         };
-        learn_from(ctx, &w, hero.kind);
+        learn_from(
+            ctx,
+            &buttons,
+            (home.used.clone(), hero.key.clone()),
+            hero.kind,
+        );
         let page = gtk::Overlay::builder().child(&w).hexpand(true).build();
-        let menu = less_menu(ctx, &page, hero.kind, "Right Now");
+        pages.push((
+            page.upcast_ref::<gtk::Widget>().downgrade(),
+            hero.key.clone(),
+            hero.kind,
+        ));
+        let target = Target::Pick(hero.key.clone(), hero.kind);
+        let menu = less_menu(home, ctx, &page, target, &title);
         menu.set_halign(gtk::Align::End);
         menu.set_valign(gtk::Align::Start);
         menu.set_margin_top(8);
@@ -653,6 +1028,10 @@ fn banner(ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Widget> {
     foot.append(&prev);
     foot.append(&dots);
     foot.append(&next);
+    // Nothing moves with motion reduced, so nothing to pause.
+    let pause = arrow("media-playback-pause-symbolic", "Pause Picks");
+    pause.set_visible(carousel.settings().is_gtk_enable_animations());
+    foot.append(&pause);
     foot.set_visible(carousel.n_pages() > 1);
     root.append(&foot);
     let step = |car: &adw::Carousel, by: i32| {
@@ -674,9 +1053,40 @@ fn banner(ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Widget> {
         }
     });
 
-    // Held still while you're on it; moved on by hand, the wait starts over.
+    // Held still while you're on it; once you've moved it, left where it is.
     let held = Rc::new(Cell::new(false));
     let since = Rc::new(Cell::new(0u32));
+    let paused = Rc::new(Cell::new(
+        ctx.db.setting("home.banner-paused").as_deref() == Some("yes"),
+    ));
+    let by_hand = Rc::new(Cell::new(false));
+    let paint = {
+        let (pause, paused, by_hand) = (pause.downgrade(), paused.clone(), by_hand.clone());
+        Rc::new(move || {
+            let Some(pause) = pause.upgrade() else { return };
+            let (icon_name, name) = if paused.get() || by_hand.get() {
+                ("media-playback-start-symbolic", "Play Picks")
+            } else {
+                ("media-playback-pause-symbolic", "Pause Picks")
+            };
+            pause.set_icon_name(icon_name);
+            pause.set_tooltip_text(Some(name));
+            pause.update_property(&[gtk::accessible::Property::Label(name)]);
+        })
+    };
+    paint();
+    {
+        let (c, paused, by_hand) = (ctx.clone(), paused.clone(), by_hand.clone());
+        let (since, paint) = (since.clone(), paint.clone());
+        pause.connect_clicked(move |_| {
+            let stop = !(paused.get() || by_hand.get());
+            paused.set(stop);
+            by_hand.set(false);
+            since.set(0);
+            c.db.set_setting("home.banner-paused", if stop { "yes" } else { "no" });
+            paint();
+        });
+    }
     let hover = gtk::EventControllerMotion::new();
     let (h1, h2) = (held.clone(), held.clone());
     hover.connect_enter(move |_, _, _| h1.set(true));
@@ -686,8 +1096,33 @@ fn banner(ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Widget> {
     let s = since.clone();
     focus.connect_enter(move |_| s.set(0));
     root.add_controller(focus);
+    // The page Raag itself asked for; arriving anywhere else was by hand.
+    let expected = Rc::new(Cell::new(None::<u32>));
     let s = since.clone();
-    carousel.connect_page_changed(move |_, _| s.set(0));
+    let (e, hand, paint2) = (expected.clone(), by_hand.clone(), paint.clone());
+    let (me, c) = (Rc::downgrade(home), ctx.clone());
+    // The first pick is seen with the banner; the others as they come.
+    if let Some((page, key, kind)) = pages.first().cloned() {
+        home.unseen.borrow_mut().push((page, key, kind));
+    }
+    carousel.connect_page_changed(move |car, page| {
+        s.set(0);
+        if e.take() != Some(page) {
+            hand.set(true);
+            paint2();
+        }
+        let Some(me) = me.upgrade() else { return };
+        if page < car.n_pages() {
+            let shown = car.nth_page(page);
+            if let Some((_, key, kind)) = pages
+                .iter()
+                .find(|(w, _, _)| w.upgrade().as_ref() == Some(&shown))
+                && car.is_mapped()
+            {
+                me.mark_seen(&c, key.clone(), kind);
+            }
+        }
+    });
     let car = carousel.downgrade();
     let r = root.downgrade();
     glib::timeout_add_seconds_local(1, move || {
@@ -698,14 +1133,22 @@ fn banner(ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Widget> {
             .root()
             .and_then(|w| w.focus())
             .is_some_and(|f| f.is_ancestor(&root));
-        if !car.is_mapped() || held.get() || focused {
+        let window = root.root().and_downcast::<gtk::Window>();
+        let away = !window.as_ref().is_some_and(|w| w.is_active());
+        let reduced = !root.settings().is_gtk_enable_animations();
+        let stopped = paused.get() || by_hand.get();
+        if stopped || !car.is_mapped() || held.get() || focused || away || reduced {
             since.set(0);
             return glib::ControlFlow::Continue;
         }
         since.set(since.get() + 1);
         if since.get() >= BANNER_SECS {
             since.set(0);
-            step(&car, 1);
+            let n = car.n_pages();
+            if n > 1 {
+                expected.set(Some((car.position().round() as u32 + 1) % n));
+                step(&car, 1);
+            }
         }
         glib::ControlFlow::Continue
     });
@@ -738,7 +1181,10 @@ fn length(ms: u64) -> String {
 /// "Right Now": a card like an album page's header — a colour band with
 /// the cover overlapping its edge, the title, facts, and Play / Shuffle /
 /// Radio below.
-fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<gtk::Widget> {
+/// (card, its title, the parts holding its buttons).
+type HeroCard = (gtk::Widget, String, [gtk::Widget; 2]);
+
+fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
     let size = 200;
     let lib = ctx.lib.borrow();
     let total = |ids: &[i64]| {
@@ -814,7 +1260,7 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<gtk::Widget> {
             drop(lib);
             let art = mosaic(ctx, &m.tracks, size, &[]);
             let (c, i) = (ctx.clone(), id.clone());
-            return Some(hero_layout(
+            let card = hero_layout(
                 ctx,
                 hero,
                 HeroInfo {
@@ -826,7 +1272,8 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<gtk::Widget> {
                     open: Rc::new(move || c.ui().show_mix(&c, &i)),
                     palette,
                 },
-            ));
+            );
+            return Some((card.0, m.name.clone(), card.1));
         }
         Card::Song(id) => {
             let t = lib.get(*id)?;
@@ -848,10 +1295,12 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<gtk::Widget> {
         }
     };
     drop(lib);
-    Some(hero_layout(ctx, hero, info))
+    let title = info.title.clone();
+    let card = hero_layout(ctx, hero, info);
+    Some((card.0, title, card.1))
 }
 
-fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> gtk::Widget {
+fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk::Widget; 2]) {
     let HeroInfo {
         art,
         title,
@@ -869,12 +1318,14 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> gtk::Widget {
         .valign(gtk::Align::Center)
         .halign(gtk::Align::Start)
         .build();
+    open_art.update_property(&[gtk::accessible::Property::Label(&format!("Open {title}"))]);
     let o = open.clone();
     open_art.connect_clicked(move |_| o());
 
-    // On the band: why, the title, who, and the facts. One line each, so
-    // every card in the banner is as tall at any width (the banner can't
-    // follow text that wraps); what doesn't fit ends in "…".
+    // On the band: why, the title, who, and the facts. The reason has room
+    // for two lines and the rest one each, so every card in the banner is as
+    // tall at any width (the banner can't follow text that wraps); what
+    // doesn't fit ends in "…".
     let top = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
@@ -886,10 +1337,14 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> gtk::Widget {
         l.set_tooltip_text(Some(text));
         l
     };
-    top.append(&one_line(
+    let why = one_line(
         &format!("Right Now · {}", hero.reason),
-        &["caption-heading"],
-    ));
+        &["caption-heading", "hero-why"],
+    );
+    why.set_wrap(true);
+    why.set_lines(2);
+    why.set_yalign(1.0);
+    top.append(&why);
     let t = one_line(&title, &["hero-title"]);
     t.set_accessible_role(gtk::AccessibleRole::Heading);
     top.append(&t);
@@ -920,7 +1375,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> gtk::Widget {
 
     // Below the band: what to do. On small windows Shuffle and Radio show
     // only their icons (their names move to tooltips).
-    let buttons = gtk::Box::builder().spacing(10).margin_top(44).build();
+    let buttons = gtk::Box::builder().spacing(10).margin_top(38).build();
     let mut squeeze: Vec<gtk::Button> = Vec::new();
     let ids = Rc::new(ids);
     let play = pill(Some("play"), "Play", true);
@@ -952,12 +1407,16 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> gtk::Widget {
 
     let body = gtk::Box::builder()
         .spacing(32)
-        .margin_top(28)
-        .margin_bottom(24)
+        .margin_top(20)
+        .margin_bottom(18)
         .margin_start(28)
         .margin_end(28)
         .build();
-    body.append(&open_art);
+    // A box of its own round the cover, for what Home learns.
+    let art_slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    art_slot.set_valign(gtk::Align::Center);
+    art_slot.append(&open_art);
+    body.append(&art_slot);
     body.append(&info);
     // Cover above the words on small windows.
     let art_btn = open_art.clone();
@@ -1005,7 +1464,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> gtk::Widget {
             return;
         };
         // Halfway between the facts and the buttons.
-        let cut = (bounds.y() + bounds.height()) as f64 + 22.0;
+        let cut = (bounds.y() + bounds.height()) as f64 + 19.0;
         let grad = gtk::cairo::LinearGradient::new(0.0, 0.0, w as f64, cut);
         // Always the card's own cover colour (a decision of the app's
         // owner, 2026-11-20), from its colour into its depths.
@@ -1056,7 +1515,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> gtk::Widget {
         .build();
     card.add_overlay(&body);
     card.set_measure_overlay(&body, true);
-    card.upcast()
+    (card.upcast(), [art_slot.upcast(), buttons.upcast()])
 }
 
 /// "A Line for Today": the line, the song, and a way to hear it from there.
@@ -1066,8 +1525,8 @@ fn fill_line(ctx: &Rc<Ctx>, slot: &gtk::Box, line: &crate::app::home::Line) -> O
     let body = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
-        .margin_top(18)
-        .margin_bottom(18)
+        .margin_top(14)
+        .margin_bottom(14)
         .margin_start(18)
         .margin_end(18)
         .build();

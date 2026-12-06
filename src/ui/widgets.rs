@@ -76,7 +76,9 @@ fn play_button(
         if let Some(img) = btn.child().and_downcast::<gtk::Image>() {
             set_icon(&img, if live && playing { "pause" } else { "play" });
         }
-        btn.set_tooltip_text(Some(if live && playing { "Pause" } else { "Play" }));
+        let name = if live && playing { "Pause" } else { "Play" };
+        btn.set_tooltip_text(Some(name));
+        btn.update_property(&[gtk::accessible::Property::Label(name)]);
         if live && playing {
             btn.add_css_class("live")
         } else {
@@ -543,12 +545,48 @@ pub fn track_list(ctx: &Rc<Ctx>, ids: Rc<Vec<i64>>, mode: RowMode, source: &str)
         list.append(&track_row(ctx, t, i, mode));
     }
     drop(lib);
+    play_on_activate(ctx, &list, ids, source);
+    list
+}
+
+/// `track_list` that also hands back its rows, in the songs' order, so their
+/// covers can be filled in when they arrive.
+pub fn track_list_with_rows(
+    ctx: &Rc<Ctx>,
+    ids: Rc<Vec<i64>>,
+    mode: RowMode,
+    source: &str,
+) -> (gtk::ListBox, Vec<SongRow>) {
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["track-list"])
+        .valign(gtk::Align::Start)
+        .build();
+    let mut rows = Vec::with_capacity(ids.len());
+    let lib = ctx.lib.borrow();
+    for (i, id) in ids.iter().enumerate() {
+        let Some(t) = lib.get(*id) else { continue };
+        let row = SongRow::new(ctx, mode);
+        row.fill(ctx, t, i);
+        list.append(
+            &gtk::ListBoxRow::builder()
+                .child(&row.line)
+                .activatable(true)
+                .build(),
+        );
+        rows.push(row);
+    }
+    drop(lib);
+    play_on_activate(ctx, &list, ids, source);
+    (list, rows)
+}
+
+fn play_on_activate(ctx: &Rc<Ctx>, list: &gtk::ListBox, ids: Rc<Vec<i64>>, source: &str) {
     let (c, src) = (ctx.clone(), source.to_string());
     list.connect_row_activated(move |_, row| {
         let i = row.index().max(0) as usize;
         c.play_or_toggle(&ids, i, &src);
     });
-    list
 }
 
 /// Songs found by their lyrics: each shows the line that matched where its
@@ -702,7 +740,7 @@ impl SongRow {
             let Some((id, title)) = sh.borrow().as_ref().map(|t| (t.id, t.title.clone())) else {
                 return;
             };
-            c.enqueue(&[id], &title);
+            c.add_to_queue(&[id], &format!("“{title}”"));
         });
         line.append(&q);
         let len = label("", &["dim-label", "numeric"]);
@@ -750,6 +788,24 @@ impl SongRow {
     }
 
     /// Show song `t`, the `i`th of its list.
+    pub fn shown_id(&self) -> Option<i64> {
+        self.shown.borrow().as_ref().map(|t| t.id)
+    }
+
+    /// Load the shown song's cover again, once it has one.
+    pub fn reload_cover(&self, ctx: &Rc<Ctx>) {
+        let Some(t) = self
+            .shown_id()
+            .and_then(|id| ctx.lib.borrow().get(id).cloned())
+        else {
+            return;
+        };
+        if let Some(cover) = &self.cover {
+            cover.load(ctx, &t);
+        }
+        *self.shown.borrow_mut() = Some(t);
+    }
+
     pub fn fill(&self, ctx: &Rc<Ctx>, t: &Track, i: usize) {
         *self.shown.borrow_mut() = Some(t.clone());
         let n = if self.mode == RowMode::Album {
@@ -1195,78 +1251,6 @@ pub fn attach_track_menu_with(
         widget,
         Rc::new(move || track().map(|t| super::menus::songs(&[t], super::menus::Place::default()))),
     );
-}
-
-/// Let a list row be dragged to a new place. `on_move(from, to)` gets the
-/// row's index and its final index; rows show where the drop would land.
-pub fn make_draggable(row: &gtk::ListBoxRow, index: usize, on_move: Rc<dyn Fn(usize, usize)>) {
-    let src = gtk::DragSource::builder()
-        .actions(gtk::gdk::DragAction::MOVE)
-        .build();
-    src.connect_prepare(move |_, _, _| {
-        Some(gtk::gdk::ContentProvider::for_value(
-            &(index as u32).to_value(),
-        ))
-    });
-    let r = row.downgrade();
-    src.connect_drag_begin(move |src, _| {
-        let Some(r) = r.upgrade() else { return };
-        // A still picture of the row follows the pointer.
-        let picture = gtk::WidgetPaintable::new(Some(&r)).current_image();
-        src.set_icon(Some(&picture), 24, r.height() / 2);
-        r.add_css_class("dragging");
-    });
-    let r = row.downgrade();
-    src.connect_drag_end(move |_, _, _| {
-        if let Some(r) = r.upgrade() {
-            r.remove_css_class("dragging");
-        }
-    });
-    row.add_controller(src);
-
-    let drop = gtk::DropTarget::new(u32::static_type(), gtk::gdk::DragAction::MOVE);
-    let mark = |r: &gtk::ListBoxRow, below: Option<bool>| {
-        r.remove_css_class("drop-above");
-        r.remove_css_class("drop-below");
-        match below {
-            Some(true) => r.add_css_class("drop-below"),
-            Some(false) => r.add_css_class("drop-above"),
-            None => {}
-        }
-    };
-    let r = row.downgrade();
-    drop.connect_motion(move |_, _, y| {
-        if let Some(r) = r.upgrade() {
-            mark(&r, Some(y > r.height() as f64 / 2.0));
-        }
-        gtk::gdk::DragAction::MOVE
-    });
-    let r = row.downgrade();
-    drop.connect_leave(move |_| {
-        if let Some(r) = r.upgrade() {
-            mark(&r, None);
-        }
-    });
-    let r = row.downgrade();
-    drop.connect_drop(move |_, value, _, y| {
-        let Some(r) = r.upgrade() else { return false };
-        mark(&r, None);
-        let Ok(from) = value.get::<u32>() else {
-            return false;
-        };
-        let from = from as usize;
-        let insert_at = index + usize::from(y > r.height() as f64 / 2.0);
-        let to = if from < insert_at {
-            insert_at - 1
-        } else {
-            insert_at
-        };
-        if to != from {
-            on_move(from, to);
-        }
-        true
-    });
-    row.add_controller(drop);
 }
 
 pub fn plural(n: usize, word: &str) -> String {

@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Between songs while listening, at least this long.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// What listening found, either way.
+enum Heard {
+    Sound(crate::library::Sound),
+    Tone(crate::library::tone::Tone),
+}
+
+/// Whether Listening Detail asks for the detailed way.
+pub(crate) fn detailed_listening(prefs: &crate::prefs::Prefs) -> bool {
+    prefs.string("sound-detail") == "Detailed"
+}
+
 impl Ctx {
     // ---------- library ----------
 
@@ -15,7 +29,17 @@ impl Ctx {
             self.rescan_queued.set(true);
             return;
         }
+        // Once: files first read before Raag knew to look for the YouTube
+        // link in downloads are read again (plays and playlists stay).
+        if self.db.setting("index.links").is_none() {
+            self.db.forget_index();
+            self.db.set_setting("index.links", "1");
+        }
         self.ui().set_scanning(self, Some(0.0));
+        // Nothing yet: let the pages say they're looking.
+        if self.lib.borrow().tracks.is_empty() {
+            self.refresh_library_views();
+        }
         let started = std::time::Instant::now();
         let rx = scanner::spawn(
             self.paths.db.clone(),
@@ -26,6 +50,7 @@ impl Ctx {
         glib::spawn_future_local(async move {
             let mut last_reload = 0;
             let mut manual_toast = false;
+            let mut reloading = false;
             while let Ok(ev) = rx.recv().await {
                 match ev {
                     ScanEvent::Progress { done, total } => {
@@ -61,6 +86,7 @@ impl Ctx {
                             manual_toast = true;
                         }
                         if changed || last_reload > 0 {
+                            reloading = true;
                             // New songs are announced once they're in.
                             ctx.reload_library_then(move |c| {
                                 if !added.is_empty() {
@@ -89,6 +115,10 @@ impl Ctx {
             }
             ctx.scanning.set(false);
             ctx.ui().set_scanning(&ctx, None);
+            // Found nothing: stop saying we're looking.
+            if !reloading && ctx.lib.borrow().tracks.is_empty() {
+                ctx.refresh_library_views();
+            }
             if manual_toast && ctx.rescan_requested.take() {
                 let n = ctx.lib.borrow().visible().count();
                 ctx.ui()
@@ -153,9 +183,9 @@ impl Ctx {
         self.ui().add_toast(toast);
     }
 
-    /// Hear the songs not heard yet, one at a time in the background, for
-    /// tempo, energy and brightness (Preferences → Library → Learn How
-    /// Songs Sound). Only reads the files.
+    /// Hear the songs not heard yet, one at a time in the background, to
+    /// find songs that sound alike (Preferences → Library → Learn How Songs
+    /// Sound), as closely as Listening Detail asks. Only reads the files.
     pub fn listen_to_songs(self: &Rc<Self>) {
         // Test runs only when asked (RAAG_SOUND_TEST), on their own copy.
         if crate::debug::active() && std::env::var_os("RAAG_SOUND_TEST").is_none() {
@@ -167,31 +197,56 @@ impl Ctx {
         use std::sync::atomic::{AtomicBool, Ordering};
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         self.listening.replace(Some(stop.clone()));
-        let (tx, rx) = async_channel::unbounded::<(i64, crate::library::Sound)>();
+        let detailed = detailed_listening(&self.prefs);
+        let (tx, rx) = async_channel::unbounded::<(i64, Heard)>();
         let db_path = self.paths.db.clone();
+        let halt = stop.clone();
         let spawned = std::thread::Builder::new()
             .name("raag-listen".into())
             .spawn(move || {
                 let Ok(db) = crate::library::db::Db::open(&db_path) else {
                     return;
                 };
-                for (id, path, mtime, duration) in db.unheard() {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
+                let stopped = || halt.load(Ordering::Relaxed);
+                if detailed {
+                    for (id, path, mtime) in db.unheard_tones() {
+                        if stopped() {
+                            break;
+                        }
+                        let began = std::time::Instant::now();
+                        let tone = crate::library::tone::analyze(std::path::Path::new(&path));
+                        if stopped() {
+                            break;
+                        }
+                        db.save_tone(&path, mtime, tone);
+                        if let Some(t) = tone
+                            && tx.send_blocking((id, Heard::Tone(t))).is_err()
+                        {
+                            break;
+                        }
+                        // Rest as long as that took, so the processor is
+                        // busy with this at most half the time.
+                        std::thread::sleep(began.elapsed().max(PAUSE));
                     }
-                    let sound =
-                        crate::library::sound::analyze(std::path::Path::new(&path), duration);
-                    if stop.load(Ordering::Relaxed) {
-                        break;
+                } else {
+                    for (id, path, mtime, duration) in db.unheard() {
+                        if stopped() {
+                            break;
+                        }
+                        let sound =
+                            crate::library::sound::analyze(std::path::Path::new(&path), duration);
+                        if stopped() {
+                            break;
+                        }
+                        db.save_sound(&path, mtime, sound);
+                        if let Some(s) = sound
+                            && tx.send_blocking((id, Heard::Sound(s))).is_err()
+                        {
+                            break;
+                        }
+                        // Gently: music may be playing.
+                        std::thread::sleep(PAUSE);
                     }
-                    db.save_sound(&path, mtime, sound);
-                    if let Some(s) = sound
-                        && tx.send_blocking((id, s)).is_err()
-                    {
-                        break;
-                    }
-                    // Gently: music may be playing.
-                    std::thread::sleep(std::time::Duration::from_millis(250));
                 }
             });
         if spawned.is_err() {
@@ -201,14 +256,29 @@ impl Ctx {
         let ctx = self.clone();
         glib::spawn_future_local(async move {
             let mut n = 0;
-            while let Ok(heard) = rx.recv().await {
-                ctx.lib.borrow_mut().apply_sounds(&[heard]);
+            while let Ok((id, heard)) = rx.recv().await {
+                // Switched off or over since: what's saved can wait.
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                match heard {
+                    Heard::Sound(s) => ctx.lib.borrow_mut().apply_sounds(&[(id, s)]),
+                    Heard::Tone(t) => ctx.lib.borrow_mut().apply_tones(&[(id, t)]),
+                }
                 n += 1;
             }
             if n > 0 {
-                crate::log::info(&format!("listened to {n} songs for tempo and energy"));
+                crate::log::info(&format!("listened to {n} songs"));
             }
-            ctx.listening.replace(None);
+            // Unless a newer round has taken over.
+            let ours = ctx
+                .listening
+                .borrow()
+                .as_ref()
+                .is_some_and(|s| std::sync::Arc::ptr_eq(s, &stop));
+            if ours {
+                ctx.listening.replace(None);
+            }
         });
     }
 
@@ -216,6 +286,13 @@ impl Ctx {
         if let Some(stop) = self.listening.take() {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// Listening Detail changed: read the library again with the other
+    /// measures and carry on listening that way.
+    pub fn change_listening(self: &Rc<Self>) {
+        self.stop_listening();
+        self.reload_library_then(|c| c.listen_to_songs());
     }
 
     pub fn reload_library(self: &Rc<Self>) {
@@ -229,12 +306,16 @@ impl Ctx {
         let generation = self.reload_gen.get() + 1;
         self.reload_gen.set(generation);
         let db_path = self.paths.db.clone();
+        let detailed = detailed_listening(&self.prefs);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
             let lib = crate::library::db::Db::open(&db_path).ok().map(|db| {
                 let t = std::time::Instant::now();
                 let mut lib = Library::build(db.load_tracks().unwrap_or_default());
                 lib.apply_sounds(&db.load_sounds());
+                if detailed {
+                    lib.apply_tones(&db.load_tones());
+                }
                 if crate::debug::profiling() {
                     eprintln!(
                         "profile: library read and built (worker) in {:.1} ms",
@@ -259,6 +340,11 @@ impl Ctx {
             }
             then(&ctx);
         });
+    }
+
+    /// A scan of the music folders is under way.
+    pub fn is_scanning(&self) -> bool {
+        self.scanning.get()
     }
 
     pub(crate) fn rebuild_mixes(&self) {
@@ -295,13 +381,18 @@ impl Ctx {
                 Err(e) => return crate::log::warn(&format!("cannot watch music folders: {e}")),
             };
             drop(c);
-            while events.recv().await.is_ok() {
-                // Let a burst of file events settle before rescanning.
-                glib::timeout_future(Duration::from_millis(2500)).await;
-                while events.try_recv().is_ok() {}
-                let Some(c) = weak.upgrade() else { break };
-                c.scan();
+            // The first change: rescan, then watch again from scratch, so
+            // folders that came with it are watched too (this task ends,
+            // and the old watcher with it).
+            if events.recv().await.is_err() {
+                return;
             }
+            // Let a burst of file events settle before rescanning.
+            glib::timeout_future(Duration::from_millis(2500)).await;
+            while events.try_recv().is_ok() {}
+            let Some(c) = weak.upgrade() else { return };
+            c.scan();
+            c.start_watching();
         });
     }
 

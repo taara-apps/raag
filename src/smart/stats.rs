@@ -81,7 +81,31 @@ impl Stats {
         s
     }
 
+    /// Move on to `now`: what was heard weighs less by now. (Without this
+    /// a window left open all week thinks it's still the day it opened.)
+    pub fn age_to(&mut self, now: i64) {
+        if now <= self.now {
+            return;
+        }
+        let days = (now - self.now) as f32 / 86_400.0;
+        let fade = 0.5f32.powf(days / HALF_LIFE_DAYS);
+        for t in self.tracks.values_mut() {
+            t.heat *= fade;
+            t.cold *= fade;
+            for h in &mut t.hours {
+                *h *= fade;
+            }
+        }
+        let fade = 0.5f32.powf(days / LINK_HALF_LIFE_DAYS);
+        for l in self.links.values_mut() {
+            *l *= fade;
+        }
+        self.recent.retain(|p| now - p.ts < RECENT_DAYS * 86_400);
+        self.now = now;
+    }
+
     pub fn add(&mut self, p: &PlayRow) {
+        self.age_to(p.ts);
         let age_days = (self.now - p.ts).max(0) as f32 / 86_400.0;
         let w = 0.5f32.powf(age_days / HALF_LIFE_DAYS);
         let e = self.tracks.entry(p.track_id).or_default();
@@ -220,6 +244,19 @@ mod tests {
             completed,
             skipped: !completed,
         }
+    }
+
+    #[test]
+    fn ageing_matches_starting_later() {
+        let t = NOW - 86_400;
+        let plays = [play(1, t, true), play(2, t + 200, true)];
+        let later = NOW + 20 * 86_400;
+        let mut aged = Stats::from_plays(&plays, NOW);
+        aged.age_to(later);
+        let fresh = Stats::from_plays(&plays, later);
+        let heat = |s: &Stats| s.get(1).unwrap().heat;
+        assert!((heat(&aged) - heat(&fresh)).abs() < 1e-5);
+        assert!((aged.link_between(1, 2) - fresh.link_between(1, 2)).abs() < 1e-5);
     }
 
     #[test]

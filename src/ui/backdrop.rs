@@ -250,7 +250,8 @@ impl Backdrop {
     /// fade, Now Playing's backdrop while music plays or settles.
     fn ensure_tick(&self) {
         let imp = self.imp();
-        if imp.tick.borrow().is_some() || !self.is_mapped() {
+        // The plain look draws nothing here, so there's nothing to animate.
+        if imp.tick.borrow().is_some() || !self.is_mapped() || !crate::ui::album_colours() {
             return;
         }
         // Sound and play/pause don't move the aura; only a colour fade does.
@@ -273,8 +274,8 @@ impl Backdrop {
             // would repaint the whole window, so it only moves on track change.
             let active = match imp.mode.get() {
                 Mode::Aura => vibe.palette_changing(),
-                _ => moved,
-            };
+                _ => moved && vibe.motion.get(),
+            } && crate::ui::album_colours();
             if active && vibe.frame_due(clock.frame_time()) {
                 w.queue_draw();
             }
@@ -497,7 +498,7 @@ mod ring_imp {
             let Some(vibe) = self.vibe.borrow().clone() else {
                 return;
             };
-            if !vibe.playing.get() || !crate::ui::album_colours() {
+            if !vibe.playing.get() || !vibe.motion.get() || !crate::ui::album_colours() {
                 return;
             }
             let obj = self.obj();
@@ -551,7 +552,9 @@ impl PulseRing {
 
     fn ensure_tick(&self) {
         let imp = self.imp();
-        if imp.tick.borrow().is_some() || !self.is_mapped() {
+        let moves = imp.vibe.borrow().as_ref().is_some_and(|v| v.motion.get());
+        if imp.tick.borrow().is_some() || !self.is_mapped() || !moves || !crate::ui::album_colours()
+        {
             return;
         }
         let id = self.add_tick_callback(|w, clock| {
@@ -562,7 +565,8 @@ impl PulseRing {
                 .as_ref()
                 .map(|v| {
                     v.tick(clock.frame_time());
-                    (v.playing.get(), v.frame_due(clock.frame_time()))
+                    let ripples = v.playing.get() && v.motion.get() && crate::ui::album_colours();
+                    (ripples, v.frame_due(clock.frame_time()))
                 })
                 .unwrap_or((false, true));
             if due || !playing {

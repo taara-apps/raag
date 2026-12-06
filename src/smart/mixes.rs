@@ -31,9 +31,14 @@ pub struct Brain<'a> {
     slot: usize,
     /// 0..1 per artist key: how much you finish their songs lately.
     artist_love: HashMap<String, f32>,
+    /// Paths of the songs in Favourites.
+    favs: Option<&'a HashSet<String>>,
 }
 
 const DAY: i64 = 86_400;
+
+/// A song just played counts for less, and is itself again after this long.
+const REST: i64 = 3 * DAY;
 
 impl<'a> Brain<'a> {
     pub fn new(lib: &'a Library, stats: &'a Stats, now: i64) -> Self {
@@ -56,7 +61,14 @@ impl<'a> Brain<'a> {
             now,
             slot: hour_slot(now),
             artist_love: love,
+            favs: None,
         }
+    }
+
+    /// Count the songs in Favourites as better liked.
+    pub fn with_favs(mut self, favs: &'a HashSet<String>) -> Self {
+        self.favs = Some(favs);
+        self
     }
 
     pub fn is_fresh(&self, t: &Track) -> bool {
@@ -73,93 +85,65 @@ impl<'a> Brain<'a> {
     /// How likely you are to enjoy this right now.
     pub fn affinity(&self, t: &Track) -> f32 {
         let mut a = 1.0;
+        let mut rested = 1.0;
         match self.stats.get(t.id) {
             Some(s) => {
                 a += 1.4 * s.heat.min(6.0) - 1.3 * s.cold.min(5.0)
                     + 0.3 * (1.0 + s.completes as f32).ln()
                     + 0.8 * s.hours[self.slot].min(3.0);
-                // Give heavy rotation a breather.
-                if self.now - s.last_played < 3600 {
-                    a *= 0.4;
-                }
+                // Give what was just played a breather.
+                let since = (self.now - s.last_played).max(0) as f32 / REST as f32;
+                rested = 0.4 + 0.6 * since.min(1.0);
             }
             None if self.is_fresh(t) => a += 1.0,
             None => {}
         }
         a += 1.2 * self.artist_score(t);
-        a.clamp(0.1, 12.0)
+        let fav = self
+            .favs
+            .is_some_and(|f| t.path.to_str().is_some_and(|p| f.contains(p)));
+        if fav {
+            a += 1.5;
+        }
+        (a * rested).clamp(0.1, 12.0)
     }
 
     /// Weighted shuffle that avoids back-to-back artists and versions of
-    /// the same song, and favors what you like.
+    /// the same song, and favors what you like. `after` is the song these
+    /// follow (spacing starts from it); it isn't part of the result.
     pub fn smart_shuffle(
         &self,
         ids: &[i64],
-        first: Option<i64>,
+        after: Option<i64>,
         rng: &mut fastrand::Rng,
     ) -> Vec<i64> {
-        let mut pool: Vec<(&Track, f32)> = ids
-            .iter()
-            .filter(|id| Some(**id) != first)
-            .filter_map(|id| self.lib.get(*id))
-            .map(|t| (t, self.affinity(t)))
-            .collect();
-        let mut out: Vec<i64> = Vec::with_capacity(ids.len());
-        let mut recent_artists: VecDeque<String> = VecDeque::new();
-        let mut recent_groups: VecDeque<usize> = VecDeque::new();
-        let remember = |t: &Track, ra: &mut VecDeque<String>, rg: &mut VecDeque<usize>| {
-            ra.push_back(t.primary_artist().to_string());
-            if ra.len() > 2 {
-                ra.pop_front();
+        let mut unknown = Vec::new();
+        let mut keyed: Vec<(&Track, f64)> = Vec::with_capacity(ids.len());
+        for &id in ids {
+            if Some(id) == after {
+                continue;
             }
-            rg.push_back(t.group);
-            if rg.len() > 8 {
-                rg.pop_front();
+            match self.lib.get(id) {
+                Some(t) => keyed.push((t, shuffle_key(self.affinity(t), rng))),
+                None => unknown.push(id),
             }
-        };
-        if let Some(t) = first.and_then(|f| self.lib.get(f)) {
-            out.push(t.id);
-            remember(t, &mut recent_artists, &mut recent_groups);
         }
-        while !pool.is_empty() {
-            let weights: Vec<f32> = pool
-                .iter()
-                .map(|(t, w)| {
-                    let mut w = *w;
-                    if recent_artists
-                        .back()
-                        .is_some_and(|a| a == t.primary_artist())
-                    {
-                        w *= 0.15;
-                    } else if recent_artists.contains(&t.primary_artist().to_string()) {
-                        w *= 0.5;
-                    }
-                    if recent_groups.contains(&t.group) {
-                        w *= 0.03;
-                    }
-                    w
-                })
-                .collect();
-            let total: f32 = weights.iter().sum();
-            let mut r = rng.f32() * total;
-            let mut pick = pool.len() - 1;
-            for (i, w) in weights.iter().enumerate() {
-                if r < *w {
-                    pick = i;
-                    break;
-                }
-                r -= w;
-            }
-            let (t, _) = pool.swap_remove(pick);
-            out.push(t.id);
-            remember(t, &mut recent_artists, &mut recent_groups);
-        }
+        keyed.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut out = spread(
+            keyed.into_iter().map(|(t, _)| t),
+            after.and_then(|a| self.lib.get(a)),
+            rng,
+        );
+        // Nothing known about these: keep them rather than lose them.
+        out.extend(unknown);
         out
     }
 
     /// Songs that belong after `seed`: ones you've played with it, the
     /// same artists and their collaborators, and ones alike in genre, mood
-    /// and sound, weighted by affinity.
+    /// and sound. How much you like a song counts, but less than how well
+    /// it fits (its square root).
+    /// Nothing in `exclude`, nor another version of it or of the seed.
     pub fn radio(
         &self,
         seed: i64,
@@ -177,10 +161,19 @@ impl<'a> Brain<'a> {
                 collaborators.extend(artist.collaborators.iter().take(8).map(|(c, _)| c.clone()));
             }
         }
-        let mut scored: Vec<(i64, f32)> = self
+        let heard: HashSet<usize> = exclude
+            .iter()
+            .chain(std::iter::once(&seed))
+            .filter_map(|id| self.lib.get(*id))
+            .map(|t| t.group)
+            .filter(|g| *g != usize::MAX)
+            .collect();
+        let typical = self.lib.typical_distance();
+        // (song, score, how well it fits whatever you think of it)
+        let mut scored: Vec<(&Track, f32, f32)> = self
             .lib
             .visible()
-            .filter(|t| t.id != seed && !exclude.contains(&t.id) && t.group != seed_t.group)
+            .filter(|t| t.id != seed && !exclude.contains(&t.id) && !heard.contains(&t.group))
             .map(|t| {
                 let shared = t
                     .artists
@@ -201,19 +194,70 @@ impl<'a> Brain<'a> {
                 // strongest sign two songs belong side by side.
                 let together = self.stats.link_between(seed, t.id).clamp(-1.0, 4.0);
                 // Alike by genre, mood, language and sound.
-                let alike = seed_t.traits.likeness(&t.traits);
+                let alike = seed_t.traits.likeness(&t.traits, typical);
                 let like = (1.0 + 3.0 * shared + 1.5 * near + 1.5 * together + alike).max(0.2);
+                let noise = 0.75 + rng.f32() * 0.5;
                 (
-                    t.id,
-                    self.affinity(t) * like * mood * (0.75 + rng.f32() * 0.5),
+                    t,
+                    self.affinity(t).sqrt() * like * mood * noise,
+                    like * mood * noise,
                 )
             })
             .collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let top: Vec<i64> = scored.into_iter().take(n * 2).map(|(id, _)| id).collect();
-        let mut mix = self.smart_shuffle(&top, None, rng);
+        // A shortlist of twice what's wanted. No artist fills more than a
+        // third of it while there are others to hear, so there is always
+        // someone to put between two songs of theirs.
+        let mut by_artist: HashMap<&str, usize> = HashMap::new();
+        let (mut shortlist, over): (Vec<_>, Vec<_>) = scored.iter().partition(|(t, ..)| {
+            let had = by_artist.entry(t.primary_artist()).or_default();
+            *had += 1;
+            *had <= (n * 2).div_ceil(3)
+        });
+        shortlist.truncate(n * 2);
+        let short = (n * 2).saturating_sub(shortlist.len());
+        shortlist.extend(over.into_iter().take(short));
+        // The better the score, the likelier and the earlier.
+        let mut keyed: Vec<(&Track, f64)> = shortlist
+            .into_iter()
+            .map(|(t, score, _)| (t, shuffle_key(score * score, rng)))
+            .collect();
+        keyed.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut mix = spread(keyed.into_iter().map(|(t, _)| t), Some(seed_t), rng);
         mix.truncate(n);
+        self.make_room_for_rare(&mut mix, scored);
         mix
+    }
+
+    fn is_rare(&self, id: i64) -> bool {
+        self.stats.get(id).is_none_or(|s| s.plays <= 1)
+    }
+
+    /// One in five of a radio is a song you've played once or never: the
+    /// best-fitting ones, swapped in for songs you know.
+    fn make_room_for_rare(&self, mix: &mut [i64], mut scored: Vec<(&Track, f32, f32)>) {
+        let have = mix.iter().filter(|id| self.is_rare(**id)).count();
+        let want = (mix.len() / 5).saturating_sub(have);
+        if want == 0 {
+            return;
+        }
+        scored.retain(|(t, ..)| self.is_rare(t.id) && !mix.contains(&t.id));
+        scored.sort_by(|a, b| b.2.total_cmp(&a.2));
+        // From the end, spread out: every fifth place, then wherever's left.
+        let places: Vec<usize> = (0..mix.len())
+            .rev()
+            .step_by(5)
+            .chain((0..mix.len()).rev())
+            .collect();
+        let mut rare = scored.into_iter().map(|(t, ..)| t.id).take(want);
+        for i in places {
+            if !self.is_rare(mix[i]) {
+                match rare.next() {
+                    Some(id) => mix[i] = id,
+                    None => return,
+                }
+            }
+        }
     }
 
     fn slot_mix_title(&self) -> &'static str {
@@ -281,8 +325,8 @@ impl<'a> Brain<'a> {
         }
 
         // Time-of-day mix
-        let night = matches!(self.slot, 0 | 1 | 7);
-        let morning = matches!(self.slot, 2 | 3);
+        let night = matches!(self.slot, 0 | 7);
+        let morning = matches!(self.slot, 1..=3);
         let mut scored: Vec<(i64, f32)> = visible
             .iter()
             .map(|t| {
@@ -416,6 +460,68 @@ impl<'a> Brain<'a> {
     }
 }
 
+/// A random key that is larger more often for a larger `weight`: sorting
+/// by these is a weighted shuffle (Efraimidis and Spirakis), in one pass
+/// and one sort however long the list.
+fn shuffle_key(weight: f32, rng: &mut fastrand::Rng) -> f64 {
+    (1.0 - rng.f64()).ln() / f64::from(weight.max(1e-3))
+}
+
+/// How far ahead `spread` looks for a song that doesn't clash.
+const REACH: usize = 32;
+
+/// Keep the order given, except that a song by one of the last two artists,
+/// or another version of a recent song, usually waits for a later turn.
+fn spread<'a>(
+    songs: impl Iterator<Item = &'a Track>,
+    after: Option<&'a Track>,
+    rng: &mut fastrand::Rng,
+) -> Vec<i64> {
+    // Online songs share one "no group" mark; it doesn't make them versions
+    // of each other.
+    let group = |t: &Track| (t.group != usize::MAX).then_some(t.group);
+    let mut artists: VecDeque<&str> = after.iter().map(|t| t.primary_artist()).collect();
+    let mut groups: VecDeque<usize> = after.iter().filter_map(|t| group(t)).collect();
+    let mut songs = songs.fuse();
+    let mut ahead: Vec<&Track> = Vec::with_capacity(REACH);
+    let mut out = Vec::new();
+    loop {
+        ahead.extend(songs.by_ref().take(REACH - ahead.len()));
+        if ahead.is_empty() {
+            return out;
+        }
+        let pick = ahead
+            .iter()
+            .position(|t| {
+                let artist = t.primary_artist();
+                let mut odds = if artists.back() == Some(&artist) {
+                    0.15
+                } else if artists.contains(&artist) {
+                    0.5
+                } else {
+                    1.0
+                };
+                if group(t).is_some_and(|g| groups.contains(&g)) {
+                    odds *= 0.03;
+                }
+                rng.f32() < odds
+            })
+            .unwrap_or(0);
+        let t = ahead.remove(pick);
+        out.push(t.id);
+        artists.push_back(t.primary_artist());
+        if artists.len() > 2 {
+            artists.pop_front();
+        }
+        if let Some(g) = group(t) {
+            groups.push_back(g);
+            if groups.len() > 8 {
+                groups.pop_front();
+            }
+        }
+    }
+}
+
 fn title_case(s: &str) -> String {
     s.split(' ')
         .map(|w| {
@@ -435,6 +541,204 @@ mod tests {
     use crate::library::db::{PlayRow, TrackRow};
 
     const NOW: i64 = 1_800_000_000;
+
+    /// `n` songs, `per_artist` to an artist, added long ago.
+    fn songs(n: i64, per_artist: i64) -> Library {
+        Library::build(
+            (1..=n)
+                .map(|i| TrackRow {
+                    id: i,
+                    path: format!("/m/{i}.flac"),
+                    title: Some(format!("Song {i}")),
+                    artist: Some(format!("Artist {}", (i - 1) / per_artist)),
+                    album: Some(format!("Album {}", (i - 1) / per_artist)),
+                    duration_ms: 180_000,
+                    added_at: NOW - 100 * DAY,
+                    ..Default::default()
+                })
+                .collect(),
+        )
+    }
+
+    fn shuffled(lib: &Library, ids: &[i64], after: Option<i64>, seed: u64) -> Vec<i64> {
+        let stats = Stats::from_plays(&[], NOW);
+        let mut rng = fastrand::Rng::with_seed(seed);
+        Brain::new(lib, &stats, NOW).smart_shuffle(ids, after, &mut rng)
+    }
+
+    #[test]
+    fn shuffle_keeps_every_song_and_spreads_artists() {
+        let lib = songs(60, 6);
+        let ids: Vec<i64> = (1..=60).collect();
+        let mut together = 0;
+        for seed in 0..50 {
+            let out = shuffled(&lib, &ids, None, seed);
+            assert_eq!(out, shuffled(&lib, &ids, None, seed), "same seed");
+            let mut all = out.clone();
+            all.sort();
+            assert_eq!(all, ids);
+            together += out
+                .windows(2)
+                .filter(|w| (w[0] - 1) / 6 == (w[1] - 1) / 6)
+                .count();
+        }
+        // Chance alone would put an artist back to back about 5 times a go.
+        assert!(together < 50 * 2, "{together}");
+    }
+
+    #[test]
+    fn shuffle_copes_with_one_artist_unknown_ids_and_the_song_before() {
+        let lib = songs(5, 5);
+        let mut out = shuffled(&lib, &[1, 2, 3, 4, 5, 99], Some(3), 1);
+        assert_eq!(out.pop(), Some(99));
+        out.sort();
+        assert_eq!(out, [1, 2, 4, 5]);
+    }
+
+    /// Songs 1–12 share an artist and a genre; the rest are something else.
+    fn folk_among_metal() -> Library {
+        Library::build(
+            (1..=200)
+                .map(|i| TrackRow {
+                    id: i,
+                    path: format!("/m/{i}.flac"),
+                    title: Some(format!("Song {i}")),
+                    artist: Some(if i <= 12 {
+                        "Seed Artist".into()
+                    } else {
+                        format!("Other {}", i % 30)
+                    }),
+                    album: Some(format!("Album {}", i / 10)),
+                    genre: Some(if i <= 12 { "Folk" } else { "Metal" }.into()),
+                    duration_ms: 180_000,
+                    added_at: NOW - 100 * DAY,
+                    ..Default::default()
+                })
+                .collect(),
+        )
+    }
+
+    /// Radio from song 1, fifty times: how many of its fifteen are folk.
+    fn folk_picks(lib: &Library, plays: &[PlayRow]) -> f32 {
+        let stats = Stats::from_plays(plays, NOW);
+        let brain = Brain::new(lib, &stats, NOW);
+        let mut folk = 0;
+        for seed in 0..50 {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            let mix = brain.radio(1, 15, &HashSet::new(), &mut rng);
+            assert_eq!(mix.len(), 15);
+            folk += mix.iter().filter(|id| **id <= 12).count();
+        }
+        folk as f32 / 50.0
+    }
+
+    #[test]
+    fn radio_stays_with_what_is_similar() {
+        let lib = folk_among_metal();
+        let fresh = folk_picks(&lib, &[]);
+        assert!(fresh >= 6.0, "{fresh}");
+        // Twenty unrelated songs played often don't take it over.
+        let mut plays: Vec<PlayRow> = (100..120)
+            .flat_map(|id| {
+                (1..=6).map(move |k| PlayRow {
+                    track_id: id,
+                    ts: NOW - k * DAY - id * 2000,
+                    listened_ms: 180_000,
+                    completed: true,
+                    skipped: false,
+                })
+            })
+            .collect();
+        plays.sort_by_key(|p| p.ts);
+        let loved = folk_picks(&lib, &plays);
+        assert!(loved >= 4.0, "{loved}");
+    }
+
+    #[test]
+    fn a_prolific_artist_leaves_room_for_others() {
+        // Forty songs by one artist, forty by others.
+        let lib = Library::build(
+            (1..=80)
+                .map(|i| TrackRow {
+                    id: i,
+                    path: format!("/m/{i}.flac"),
+                    title: Some(format!("Song {i}")),
+                    artist: Some(if i <= 40 {
+                        "Busy".into()
+                    } else {
+                        format!("Other {}", i % 10)
+                    }),
+                    album: Some(format!("Album {}", i / 10)),
+                    duration_ms: 180_000,
+                    added_at: NOW - 100 * DAY,
+                    ..Default::default()
+                })
+                .collect(),
+        );
+        let stats = Stats::from_plays(&[], NOW);
+        let brain = Brain::new(&lib, &stats, NOW);
+        for seed in 0..20 {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            let mix = brain.radio(1, 15, &HashSet::new(), &mut rng);
+            let busy = mix.iter().filter(|id| **id <= 40).count();
+            assert!((5..=10).contains(&busy), "{busy} of {mix:?}");
+        }
+    }
+
+    fn heard(id: i64, ago: i64) -> PlayRow {
+        PlayRow {
+            track_id: id,
+            ts: NOW - ago,
+            listened_ms: 180_000,
+            completed: true,
+            skipped: false,
+        }
+    }
+
+    #[test]
+    fn just_played_rests_and_favourites_count() {
+        let lib = songs(3, 1);
+        let plays = [heard(2, 10 * DAY), heard(1, 60)];
+        let stats = Stats::from_plays(&plays, NOW);
+        let favs: HashSet<String> = ["/m/3.flac".to_string()].into();
+        let brain = Brain::new(&lib, &stats, NOW).with_favs(&favs);
+        let a = |id| brain.affinity(lib.get(id).unwrap());
+        assert!(a(1) < a(2), "{} {}", a(1), a(2));
+        let plain = Brain::new(&lib, &stats, NOW);
+        assert!(a(3) > plain.affinity(lib.get(3).unwrap()) + 1.0);
+    }
+
+    #[test]
+    fn radio_keeps_room_for_rare_songs() {
+        let lib = folk_among_metal();
+        // Everything played often, but for twenty songs.
+        let mut plays: Vec<PlayRow> = (1..=180)
+            .flat_map(|id| (1..=3).map(move |k| heard(id, k * 5 * DAY + id)))
+            .collect();
+        plays.sort_by_key(|p| p.ts);
+        let stats = Stats::from_plays(&plays, NOW);
+        let brain = Brain::new(&lib, &stats, NOW);
+        for seed in 0..20 {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            let mix = brain.radio(1, 15, &HashSet::new(), &mut rng);
+            let rare = mix.iter().filter(|id| **id > 180).count();
+            assert!(rare >= 3, "{rare} of {mix:?}");
+            let mut once = mix.clone();
+            once.sort();
+            once.dedup();
+            assert_eq!(once.len(), 15);
+        }
+    }
+
+    #[test]
+    fn shuffle_is_quick_for_a_big_library() {
+        let lib = songs(50_000, 10);
+        let ids: Vec<i64> = (1..=50_000).collect();
+        let t = std::time::Instant::now();
+        assert_eq!(shuffled(&lib, &ids, None, 1).len(), 50_000);
+        // Generous: the old way took over a minute even optimised.
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    }
 
     #[test]
     fn recently_played_most_played_and_recently_added() {

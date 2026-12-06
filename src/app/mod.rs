@@ -35,6 +35,7 @@ mod playback;
 mod playlists;
 mod tags;
 mod tools;
+mod upgrade;
 mod watchers;
 mod youtube;
 
@@ -190,6 +191,10 @@ pub struct Ctx {
     dl_pending: RefCell<HashSet<String>>,
     /// A library tool (organize, fix lyrics) is running.
     pub tool_running: Cell<bool>,
+    /// Stop was pressed while songs were being upgraded.
+    pub upgrade_stop: Cell<bool>,
+    /// Songs are being upgraded right now.
+    pub upgrading: Cell<bool>,
     pub playlists: RefCell<Vec<Playlist>>,
     /// The Audio Output panel while it's open (for live levels).
     pub output_panel: RefCell<Option<Rc<crate::ui::output::Panel>>>,
@@ -212,6 +217,9 @@ impl Ctx {
         crate::debug::mark("activate");
         let mut lib = Library::build(db.load_tracks().unwrap_or_default());
         lib.apply_sounds(&db.load_sounds());
+        if library::detailed_listening(&prefs) {
+            lib.apply_tones(&db.load_tones());
+        }
         crate::debug::mark("library loaded");
         let stats = Stats::from_plays(&db.load_plays().unwrap_or_default(), now());
         let mut roots: Vec<PathBuf> = prefs
@@ -253,7 +261,17 @@ impl Ctx {
                         .unwrap_or_else(|| ids.to_vec())
                 }),
             )
-            .expect("GStreamer playbin is missing");
+            .unwrap_or_else(|e| {
+                // Not a bug to report: GStreamer's "good" plugins (spectrum,
+                // level, panorama) or its core aren't installed.
+                eprintln!(
+                    "Raag can't start: GStreamer is missing a part it needs ({e}).\n\
+                     Install the GStreamer \"good\" plugins: gstreamer1-plugins-good (Fedora), \n\
+                     gstreamer1.0-plugins-good (Debian, Ubuntu), gst-plugins-good (Arch), \n\
+                     gstreamer-plugins-good (openSUSE)."
+                );
+                std::process::exit(1);
+            });
             Ctx {
                 app: app.clone(),
                 library_was_empty: Cell::new(lib.tracks.is_empty()),
@@ -304,6 +322,8 @@ impl Ctx {
                 lyrics_building: Cell::new(false),
                 dl_pending: RefCell::default(),
                 tool_running: Cell::new(false),
+                upgrade_stop: Cell::new(false),
+                upgrading: Cell::new(false),
                 playlists: RefCell::new(playlists),
                 output_panel: RefCell::new(None),
                 last_output_check: Cell::new(0),
@@ -321,7 +341,9 @@ impl Ctx {
             ctx.vibe.motion.set(settings.is_gtk_enable_animations());
             let c = ctx.clone();
             settings.connect_gtk_enable_animations_notify(move |s| {
-                c.vibe.motion.set(s.is_gtk_enable_animations())
+                c.vibe.motion.set(s.is_gtk_enable_animations());
+                c.vibe.poke();
+                c.ui().show_album_colours(crate::ui::album_colours());
             });
         }
         let p = ctx.player.clone();
@@ -392,9 +414,10 @@ impl Ctx {
             let Some(c) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
+            c.stats.borrow_mut().age_to(now());
             c.rebuild_mixes();
             c.check_downloads();
-            c.refresh_library_views();
+            c.ui().refresh_on_timer(&c);
             glib::ControlFlow::Continue
         });
 
@@ -565,11 +588,7 @@ impl Ctx {
         let Some(conn) = self.app.dbus_connection() else {
             return;
         };
-        let opts = glib::VariantDict::new(None);
-        opts.insert("reason", "Keep playing music after the window is closed");
-        opts.insert("autostart", false);
-        opts.insert("dbus-activatable", false);
-        let args = ("", opts.end()).to_variant();
+        let args = background_request_args();
         let c2 = conn.clone();
         conn.call(
             Some("org.freedesktop.portal.Desktop"),
@@ -645,21 +664,21 @@ impl Ctx {
                     .map(|t| format!("Playing {} by {}", t.title, t.artist_line()))
             })
             .unwrap_or_else(|| "Playing music".into());
-        // The portal allows up to 96 characters.
-        let text: String = text.chars().take(96).collect();
-        let opts = glib::VariantDict::new(None);
-        opts.insert("message", text);
         conn.call(
             Some("org.freedesktop.portal.Desktop"),
             "/org/freedesktop/portal/desktop",
             "org.freedesktop.portal.Background",
             "SetStatus",
-            Some(&(opts.end(),).to_variant()),
+            Some(&background_status_args(&text)),
             None,
             gio::DBusCallFlags::NONE,
             -1,
             gio::Cancellable::NONE,
-            |_| {},
+            |res| {
+                if let Err(e) = res {
+                    crate::log::warn(&format!("background status: {e}"));
+                }
+            },
         );
     }
 
@@ -673,6 +692,24 @@ impl Ctx {
         self.save_session();
         self.player.shutdown();
     }
+}
+
+/// RequestBackground's arguments, (sa{sv}): the parent window (none) and
+/// the options. A tuple of Rust values would wrap the options in a variant
+/// (sv), which the portal refuses.
+fn background_request_args() -> glib::Variant {
+    let opts = glib::VariantDict::new(None);
+    opts.insert("reason", "Keep playing music after the window is closed");
+    opts.insert("autostart", false);
+    opts.insert("dbus-activatable", false);
+    glib::Variant::tuple_from_iter(["".to_variant(), opts.end()])
+}
+
+/// SetStatus's arguments, (a{sv}): the message, at most 96 characters.
+fn background_status_args(text: &str) -> glib::Variant {
+    let opts = glib::VariantDict::new(None);
+    opts.insert("message", text.chars().take(96).collect::<String>());
+    glib::Variant::tuple_from_iter([opts.end()])
 }
 
 fn lrc_query(t: &Track) -> lrclib::Query {
@@ -799,6 +836,19 @@ fn trim_stream_cache(dir: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn background_portal_calls_have_its_signatures() {
+        assert_eq!(
+            super::background_request_args().type_().as_str(),
+            "(sa{sv})"
+        );
+        let status = super::background_status_args(&"é".repeat(200));
+        assert_eq!(status.type_().as_str(), "(a{sv})");
+        let opts = gtk::glib::VariantDict::new(Some(&status.child_value(0)));
+        let msg: String = opts.lookup("message").unwrap().unwrap();
+        assert_eq!(msg.chars().count(), 96);
+    }
+
+    #[test]
     fn downloads_are_filed_and_never_replace_a_file() {
         let base = std::env::temp_dir().join(format!("raag-file-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -814,6 +864,8 @@ mod tests {
                 album_artist: "A & B".into(),
                 track: Some(3),
                 lyrics: None,
+                format: "141".into(),
+                signed_out: None,
             }
         };
         let root = base.join("Music");

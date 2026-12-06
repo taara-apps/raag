@@ -171,6 +171,7 @@ mod tests {
         let mut names: Vec<String> = [
             "youtube-account",
             "album-colours",
+            "system-icons",
             "audio.mono",
             "autoplay",
             "background",

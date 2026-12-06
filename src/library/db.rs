@@ -45,6 +45,19 @@ CREATE TABLE IF NOT EXISTS sound (
     energy REAL,
     brightness REAL
 );
+-- The detailed listen (library::tone), by file; NULL when it couldn't be
+-- heard. Kept apart from `sound`, so changing your mind loses nothing.
+CREATE TABLE IF NOT EXISTS tone (
+    path TEXT PRIMARY KEY,
+    mtime INTEGER NOT NULL,
+    features BLOB
+);
+-- Songs YouTube had nothing better for (library::upgrade), so they aren't
+-- asked about again for a while. Losing this only means asking again.
+CREATE TABLE IF NOT EXISTS upgrade_checks (
+    video_id TEXT PRIMARY KEY,
+    checked_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS favs (path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS playlists (
     id INTEGER PRIMARY KEY,
@@ -102,6 +115,7 @@ pub struct TrackRow {
     pub album_artist: Option<String>,
     pub track_no: Option<u32>,
     pub track_total: Option<u32>,
+    pub disc_no: Option<u32>,
     pub year: Option<i32>,
     pub duration_ms: u64,
     pub bitrate: u32,
@@ -118,10 +132,23 @@ pub struct TrackRow {
     pub language: Option<String>,
 }
 
+fn tone_from_blob(blob: &[u8]) -> Option<super::tone::Tone> {
+    let mut features = [0.0; super::tone::FEATURES];
+    if blob.len() != 4 * features.len() {
+        return None;
+    }
+    for (f, b) in features.iter_mut().zip(blob.as_chunks::<4>().0) {
+        *f = f32::from_le_bytes(*b);
+    }
+    Some(super::tone::Tone { features })
+}
+
 #[derive(Debug, Clone)]
 pub struct PlayRow {
     pub track_id: i64,
     pub ts: i64,
+    /// Part of the history, though nothing reads it back just now.
+    #[allow(dead_code)]
     pub listened_ms: u64,
     pub completed: bool,
     pub skipped: bool,
@@ -152,6 +179,13 @@ impl Db {
                  ALTER TABLE tracks ADD COLUMN language TEXT;
                  UPDATE tracks SET mtime = 0;",
             )?;
+        }
+        // The disc number (added later): likewise.
+        if conn
+            .execute("ALTER TABLE tracks ADD COLUMN disc_no INTEGER", [])
+            .is_ok()
+        {
+            conn.execute_batch("UPDATE tracks SET mtime = 0;")?;
         }
         // Lyrics looked up while YouTube Music's lookups always failed
         // (signed in, before 2026-11-20): forget what came back empty or
@@ -186,7 +220,7 @@ impl Db {
         let mut st = self.conn.prepare(
             "SELECT id, path, mtime, size, title, artist, album, album_artist, track_no, track_total,
                     year, duration_ms, bitrate, lyrics, source_id, cover_key, palette, added_at,
-                    genre, mood, bpm, language
+                    genre, mood, bpm, language, disc_no
              FROM tracks",
         )?;
         let rows = st.query_map([], |r| {
@@ -213,6 +247,7 @@ impl Db {
                 mood: r.get(19)?,
                 bpm: r.get(20)?,
                 language: r.get(21)?,
+                disc_no: r.get(22)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -233,9 +268,9 @@ impl Db {
         let id = self.conn.query_row(
             "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, track_no,
                  track_total, year, duration_ms, bitrate, lyrics, source_id, cover_key, palette, added_at,
-                 genre, mood, bpm, language)
+                 genre, mood, bpm, language, disc_no)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                 ?18, ?19, ?20, ?21)
+                 ?18, ?19, ?20, ?21, ?22)
              ON CONFLICT(path) DO UPDATE SET
                  mtime = excluded.mtime, size = excluded.size, title = excluded.title,
                  artist = excluded.artist, album = excluded.album, album_artist = excluded.album_artist,
@@ -243,7 +278,7 @@ impl Db {
                  duration_ms = excluded.duration_ms, bitrate = excluded.bitrate, lyrics = excluded.lyrics,
                  source_id = excluded.source_id, cover_key = excluded.cover_key, palette = excluded.palette,
                  genre = excluded.genre, mood = excluded.mood, bpm = excluded.bpm,
-                 language = excluded.language
+                 language = excluded.language, disc_no = excluded.disc_no
              RETURNING id",
             params![
                 t.path,
@@ -266,7 +301,8 @@ impl Db {
                 t.genre,
                 t.mood,
                 t.bpm,
-                t.language
+                t.language,
+                t.disc_no
             ],
             |r| r.get(0),
         )?;
@@ -575,6 +611,66 @@ impl Db {
         .unwrap_or_default()
     }
 
+    /// Every song's detailed listen: (track id, tone).
+    pub fn load_tones(&self) -> Vec<(i64, super::tone::Tone)> {
+        let Ok(mut st) = self.conn.prepare(
+            "SELECT t.id, s.features FROM tracks t
+             JOIN tone s ON s.path = t.path AND s.mtime = t.mtime
+             WHERE s.features IS NOT NULL",
+        ) else {
+            return vec![];
+        };
+        st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))
+            .map(|rows| {
+                rows.filter_map(Result::ok)
+                    .filter_map(|(id, blob)| Some((id, tone_from_blob(&blob)?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Songs without a detailed listen yet (or changed since):
+    /// (id, path, mtime).
+    pub fn unheard_tones(&self) -> Vec<(i64, String, i64)> {
+        let Ok(mut st) = self.conn.prepare(
+            "SELECT t.id, t.path, t.mtime FROM tracks t
+             LEFT JOIN tone s ON s.path = t.path
+             WHERE (s.path IS NULL OR s.mtime != t.mtime) AND t.mtime != 0
+             ORDER BY t.added_at DESC",
+        ) else {
+            return vec![];
+        };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn save_tone(&self, path: &str, mtime: i64, tone: Option<super::tone::Tone>) {
+        let blob = tone.map(|t| {
+            t.features
+                .iter()
+                .flat_map(|f| f.to_le_bytes())
+                .collect::<Vec<u8>>()
+        });
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO tone (path, mtime, features) VALUES (?1, ?2, ?3)",
+            rusqlite::params![path, mtime, blob],
+        );
+    }
+
+    /// How many songs have a detailed listen, of how many.
+    pub fn heard_tone_count(&self) -> (usize, usize) {
+        self.conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM tracks t JOIN tone s
+                           ON s.path = t.path AND s.mtime = t.mtime),
+                        (SELECT COUNT(*) FROM tracks)",
+                [],
+                |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
+            )
+            .unwrap_or((0, 0))
+    }
+
     /// How many songs have been heard, of how many.
     pub fn heard_count(&self) -> (usize, usize) {
         self.conn
@@ -599,6 +695,27 @@ impl Db {
                 sound.map(|s| s.energy as f64),
                 sound.map(|s| s.brightness as f64)
             ],
+        );
+    }
+
+    /// Videos with nothing better, asked about since `since` (unix seconds).
+    pub fn upgrade_checked(&self, since: i64) -> std::collections::HashSet<String> {
+        let Ok(mut st) = self
+            .conn
+            .prepare("SELECT video_id FROM upgrade_checks WHERE checked_at >= ?1")
+        else {
+            return Default::default();
+        };
+        st.query_map([since], |r| r.get(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn note_upgrade_check(&self, video_id: &str, at: i64) {
+        let _ = self.conn.execute(
+            "INSERT INTO upgrade_checks (video_id, checked_at) VALUES (?1, ?2)
+             ON CONFLICT(video_id) DO UPDATE SET checked_at = excluded.checked_at",
+            params![video_id, at],
         );
     }
 
@@ -643,6 +760,24 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembers_which_songs_had_nothing_better() {
+        let path = std::env::temp_dir().join(format!("raag-checks-test-{}.db", std::process::id()));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        let db = Db::open(&path).unwrap();
+        db.note_upgrade_check("aaaaaaaaaaa", 100);
+        db.note_upgrade_check("bbbbbbbbbbb", 500);
+        db.note_upgrade_check("aaaaaaaaaaa", 200);
+        assert_eq!(db.upgrade_checked(0).len(), 2);
+        assert_eq!(db.upgrade_checked(300).len(), 1);
+        assert!(db.upgrade_checked(300).contains("bbbbbbbbbbb"));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
 
     #[test]
     fn playlists_keep_order_and_follow_moved_files() {

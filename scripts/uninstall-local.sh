@@ -39,7 +39,9 @@ if [ "$purge" = 1 ] && [ "$yes" = 0 ]; then
   echo "playlists, lyrics cache and settings:"
   echo "  $data"
   echo "  $cache"
-  echo "Your music files are not touched."
+  echo "Your music files are not touched. Old song files kept by Upgrade Audio"
+  echo "Quality ($data/originals) are kept too, as they are your music;"
+  echo "delete that folder yourself if you want them gone."
   read -r -p "Delete them? [y/N] " answer
   case "$answer" in
     [yY] | [yY][eE][sS]) ;;
@@ -69,6 +71,9 @@ remove "$local_share/metainfo/$id.metainfo.xml"
 remove "$local_share/icons/hicolor/scalable/apps/$id.svg"
 remove "$local_share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 remove "$schemas/$id.gschema.xml"
+remove "$local_share/gnome-shell/search-providers/$id.search-provider.ini"
+remove "$local_share/dbus-1/services/$id.service"
+remove "$data/youtube-env"
 
 # Recompile the other apps' schemas. With none left, glib-compile-schemas
 # does nothing and would leave Raag in the compiled file, so delete that.
@@ -84,7 +89,15 @@ gtk-update-icon-cache -q -t "$local_share/icons/hicolor" 2>/dev/null || true
 update-desktop-database -q "$local_share/applications" 2>/dev/null || true
 
 if [ "$purge" = 1 ]; then
-  remove "$data"
+  # Everything of Raag's except the old song files Upgrade Audio Quality
+  # kept: those are audio, not data to throw away with a purge.
+  if [ -d "$data/originals" ]; then
+    find "$data" -mindepth 1 -maxdepth 1 ! -name originals -exec rm -rf -- {} +
+    echo "Kept $data/originals (your old song files)"
+    removed=$((removed + 1))
+  else
+    remove "$data"
+  fi
   remove "$cache"
 fi
 

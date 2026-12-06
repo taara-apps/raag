@@ -48,14 +48,16 @@ git archive --format=tar --prefix="raag-$version/" HEAD | gzip -n -9 > "$out/raa
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 # Neutral paths in panic messages instead of the builder's home folder.
-remap="--remap-path-prefix=$HOME/.cargo/registry/src=/cargo --remap-path-prefix=/root/.cargo/registry/src=/cargo --remap-path-prefix=$PWD=/raag --remap-path-prefix=/build=/raag"
+# Separated by 0x1f (CARGO_ENCODED_RUSTFLAGS), so a folder name with a space is fine.
+us=$(printf '\037')
+remap="--remap-path-prefix=$HOME/.cargo/registry/src=/cargo${us}--remap-path-prefix=/root/.cargo/registry/src=/cargo${us}--remap-path-prefix=$PWD=/raag${us}--remap-path-prefix=/build=/raag"
 image="${RAAG_BUILD_IMAGE:-registry.fedoraproject.org/fedora:43}"
 if command -v podman >/dev/null 2>&1; then
   echo "Building the app in $image (a few minutes)…"
   mkdir "$stage/build"
   podman run --rm --security-opt label=disable \
     -v "$out/raag-$version.tar.gz:/src.tar.gz:ro" -v "$stage/build:/out" \
-    -e RUSTFLAGS="$remap" "$image" bash -c '
+    -e CARGO_ENCODED_RUSTFLAGS="$remap" "$image" bash -c '
       set -e
       dnf install -y -q gcc rust cargo blueprint-compiler gtk4-devel libadwaita-devel gstreamer1-devel glib2 >/tmp/dnf.log 2>&1 \
         || { tail -20 /tmp/dnf.log; exit 1; }
@@ -66,7 +68,7 @@ if command -v podman >/dev/null 2>&1; then
 else
   echo "podman isn't installed: building here. This build only runs on systems with" >&2
   echo "glibc $(ldd --version | head -1 | grep -o '[0-9.]*$') or newer." >&2
-  RUSTFLAGS="$remap" cargo build --release --locked
+  CARGO_ENCODED_RUSTFLAGS="$remap" cargo build --release --locked
   app=target/release/raag
 fi
 
@@ -81,12 +83,23 @@ chmod 644 "$d/share/applications/$id.desktop" "$d/share/metainfo/$id.metainfo.xm
 install -Dm644 "data/icons/hicolor/scalable/apps/$id.svg" "$d/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 "data/icons/hicolor/symbolic/apps/$id-symbolic.svg" "$d/share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 install -Dm644 "data/$id.gschema.xml" "$d/share/glib-2.0/schemas/$id.gschema.xml"
+mkdir -p "$d/share/gnome-shell/search-providers" "$d/share/dbus-1/services"
+sed "s|@APP_ID@|$id|g" "data/$id.search-provider.ini.in" > "$d/share/gnome-shell/search-providers/$id.search-provider.ini"
+# @BINDIR@ is filled in by install.sh, where it knows the install folder.
+sed "s|@APP_ID@|$id|g" "data/$id.service.in" > "$d/share/dbus-1/services/$id.service"
+chmod 644 "$d/share/gnome-shell/search-providers/$id.search-provider.ini" "$d/share/dbus-1/services/$id.service"
 install -Dm755 scripts/release-install.sh "$d/install.sh"
 install -Dm755 scripts/uninstall-local.sh "$d/uninstall.sh"
 install -Dm644 README.md "$d/README.md"
 install -Dm644 COPYING "$d/COPYING"
 tarball "$stage" "$name" "$out/$name.tar.gz"
 
-(cd "$out" && sha256sum "raag-$version.tar.gz" "$name.tar.gz" > SHA256SUMS)
+# What the app's Check for Updates reads to tell people how much room the
+# new version takes: the program file, for the ready-built download and for
+# a source build (about the same). Add "flatpak": <bytes of the app's files>
+# by hand when publishing the Flatpak.
+printf '{"release": %s, "source": %s}\n' "$(stat -c %s "$d/raag")" "$(stat -c %s "$d/raag")" > "$out/raag-$version-sizes.json"
+
+(cd "$out" && sha256sum "raag-$version.tar.gz" "$name.tar.gz" "raag-$version-sizes.json" > SHA256SUMS)
 echo "Done: $out"
 ls -l "$out"

@@ -114,7 +114,7 @@ impl Ctx {
 
     /// The playing song's details changed (not the song): show them again
     /// without the rest of what a new song brings.
-    fn refresh_playing(self: &Rc<Self>) {
+    pub(crate) fn refresh_playing(self: &Rc<Self>) {
         let track = self
             .player
             .current()

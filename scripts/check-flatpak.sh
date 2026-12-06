@@ -9,6 +9,8 @@
 # app in a repo instead, check it out first:
 #   ostree checkout --user-mode --repo=<repo> app/<id>/x86_64/master <dir>
 set -euo pipefail
+# The build folder as given, before moving to the project folder.
+[ $# -eq 1 ] && set -- "$(realpath -m "$1")"
 cd "$(dirname "$0")/.."
 
 if [ $# -ne 1 ] || [ ! -d "$1/files" ]; then

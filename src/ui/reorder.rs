@@ -1,4 +1,4 @@
-//! Reordering a list by dragging (QueuePanel): the row you hold lifts off
+//! Reordering a list by dragging (QueuePanel; playlists use it too): the row you hold lifts off
 //! as a tilted card that follows the pointer, the rows around it slide
 //! aside to open a slot where it would land, and letting go glides it into
 //! that slot. Holding it near the top or bottom scrolls the list. Alt+Up
@@ -26,9 +26,11 @@ struct Drag {
     /// Position (in the list) of the row being moved, and where it would go.
     from: usize,
     to: Cell<usize>,
-    /// Row height, and the list's first row's top.
+    /// Row height, and the list's first row's top in the scrolled content.
     h: f64,
     top: f64,
+    /// How far down the scrolled content the list starts (below a header).
+    offset: f64,
     /// Where the pointer was, relative to the visible part of the list.
     view_y: Cell<f64>,
     /// Where in the row it was grabbed.
@@ -69,14 +71,7 @@ impl Reorder {
         scroller: &gtk::ScrolledWindow,
         on_move: Rc<dyn Fn(usize, usize)>,
     ) -> Rc<Self> {
-        let css = gtk::CssProvider::new();
-        if let Some(d) = gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(
-                &d,
-                &css,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-            );
-        }
+        let css = moves_css();
         let layer = gtk::Fixed::builder().can_target(false).build();
         let root = gtk::Overlay::builder().child(scroller).build();
         root.add_overlay(&layer);
@@ -93,6 +88,11 @@ impl Reorder {
             css,
             rebuilt_rows_settled: Rc::default(),
         })
+    }
+
+    /// A row is being held right now.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.borrow().is_some()
     }
 
     /// The list was rebuilt: forget the old rows.
@@ -186,12 +186,18 @@ impl Reorder {
         };
         let h = row.height().max(1) as f64;
         let row_top = top_of(row);
-        let view_y = row_top + y - self.scroller.vadjustment().value();
+        let scrolled = self.scroller.vadjustment().value();
+        let offset = self
+            .list
+            .compute_point(&self.scroller, &graphene::Point::new(0.0, 0.0))
+            .map_or(0.0, |p| p.y() as f64 + scrolled);
+        let view_y = offset + row_top + y - scrolled;
         self.drag.replace(Some(Drag {
             from: pos,
             to: Cell::new(pos),
             h,
-            top: top_of(first),
+            top: offset + top_of(first),
+            offset,
             view_y: Cell::new(view_y),
             grab: y,
             lifted: Cell::new(false),
@@ -226,7 +232,7 @@ impl Reorder {
             let row_top = self.rows.borrow()[d.from]
                 .compute_point(&self.list, &graphene::Point::new(0.0, 0.0))
                 .map_or(0.0, |p| p.y() as f64);
-            let y = row_top + start + dy - self.scroller.vadjustment().value();
+            let y = d.offset + row_top + start + dy - self.scroller.vadjustment().value();
             let old = d.view_y.replace(y);
             // Moving fast leans the card into the move a little more.
             d.speed.set(d.speed.get() * 0.5 + (y - old));
@@ -432,6 +438,7 @@ impl Reorder {
         let on_move = self.on_move.clone();
         let (list, layer) = (self.list.clone(), self.layer.clone());
         let rows: Vec<gtk::ListBoxRow> = self.rows.borrow().clone();
+        let css = self.css.clone();
         // After this drag's handlers return: the move rebuilds the list.
         glib::idle_add_local_once(move || {
             on_move(f, t);
@@ -444,6 +451,7 @@ impl Reorder {
             for r in rows.iter().filter(|r| r.parent().is_some()) {
                 clear_moves(r);
             }
+            css.load_from_string("");
         });
     }
 
@@ -456,6 +464,7 @@ impl Reorder {
         if let Some(c) = card {
             self.layer.remove(&c);
         }
+        self.css.load_from_string("");
     }
 
     /// Alt+Up / Alt+Down: the row and its neighbour trade places (an
@@ -519,6 +528,25 @@ impl Reorder {
             glib::idle_add_local_once(move || on_move(f, t));
         }
     }
+}
+
+/// The styles that move rows aside. One for every list (only one drag runs at
+/// a time), emptied after each so nothing carries over to the next list.
+fn moves_css() -> gtk::CssProvider {
+    thread_local! {
+        static CSS: gtk::CssProvider = {
+            let css = gtk::CssProvider::new();
+            if let Some(d) = gdk::Display::default() {
+                gtk::style_context_add_provider_for_display(
+                    &d,
+                    &css,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+                );
+            }
+            css
+        };
+    }
+    CSS.with(Clone::clone)
 }
 
 fn clear_moves(r: &gtk::ListBoxRow) {

@@ -9,6 +9,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
+use super::common::fmt_time;
 use super::vibe::{BARS, Vibe};
 use crate::app::ProgressStyle;
 
@@ -31,6 +32,10 @@ mod imp {
         pub variant: Cell<Variant>,
         pub style: Cell<ProgressStyle>,
         pub frac: Cell<f64>,
+        /// Where the knob was last drawn.
+        pub drawn: Cell<f64>,
+        /// The song's length (ms), for the keyboard and screen readers.
+        pub duration: Cell<u64>,
         pub drag: Cell<Option<f64>>,
         pub drag_start: Cell<f64>,
         /// 0 = flat line, 1 = full wave; eases with play state.
@@ -48,6 +53,8 @@ mod imp {
                 variant: Cell::new(Variant::Bar),
                 style: Cell::new(ProgressStyle::Squiggle),
                 frac: Cell::new(0.0),
+                drawn: Cell::new(0.0),
+                duration: Cell::new(0),
                 drag: Cell::new(None),
                 drag_start: Cell::new(0.0),
                 amp: Cell::new(0.0),
@@ -89,6 +96,7 @@ mod imp {
             let (w, h) = (obj.width() as f32, obj.height() as f32);
             let hero = self.variant.get() == Variant::Hero;
             let frac = self.drag.get().unwrap_or(self.frac.get()).clamp(0.0, 1.0) as f32;
+            self.drawn.set(self.frac.get());
             let x = w * frac;
             let cy = h / 2.0;
             let fg = obj.color();
@@ -108,7 +116,12 @@ mod imp {
                 s.pop();
             };
 
-            match self.style.get() {
+            // Live bars are all movement: reduced motion gets the line.
+            let style = match self.style.get() {
+                ProgressStyle::Live if !vibe.motion.get() => ProgressStyle::Line,
+                style => style,
+            };
+            match style {
                 ProgressStyle::Line => {
                     let th = if hero { 5.0 } else { 4.0 };
                     pill(s, graphene::Rect::new(0.0, cy - th / 2.0, w, th), &trough);
@@ -220,7 +233,7 @@ mod imp {
                         );
                         s.pop();
                     }
-                    let pulse = if vibe.playing.get() {
+                    let pulse = if vibe.playing.get() && vibe.motion.get() {
                         1.0 + 0.14 * (vibe.time.get() as f32 * 4.5).sin().abs()
                             + vibe.bass.get() * 0.2
                     } else {
@@ -282,6 +295,13 @@ impl Seek {
         obj.set_valign(gtk::Align::Center);
         obj.set_cursor_from_name(Some("pointer"));
         obj.set_tooltip_text(Some("Seek"));
+        obj.set_focusable(true);
+        obj.add_css_class("seek-bar");
+        obj.update_property(&[
+            gtk::accessible::Property::Label("Seek"),
+            gtk::accessible::Property::ValueMin(0.0),
+            gtk::accessible::Property::ValueMax(100.0),
+        ]);
         let imp = obj.imp();
         imp.vibe.replace(Some(vibe));
         imp.variant.set(variant);
@@ -327,6 +347,39 @@ impl Seek {
         });
         obj.add_controller(drag);
 
+        // Left and Right move 10 seconds (as in the full player), Home and
+        // End jump to the ends. With Ctrl they're still Previous and Next.
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(|keys, key, _, mods| {
+            use gdk::{Key, ModifierType};
+            let Some(w) = keys.widget().and_downcast::<Seek>() else {
+                return glib::Propagation::Proceed;
+            };
+            let duration = w.imp().duration.get() as f64;
+            let held =
+                ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SHIFT_MASK;
+            if duration <= 0.0 || mods.intersects(held) {
+                return glib::Propagation::Proceed;
+            }
+            let at = w.imp().frac.get();
+            let step = 10_000.0 / duration;
+            let to = match key {
+                Key::Left => at - step,
+                Key::Right => at + step,
+                Key::Home => 0.0,
+                // A second short of the end, not straight to the next song.
+                Key::End => 1.0 - 1_000.0 / duration,
+                _ => return glib::Propagation::Proceed,
+            }
+            .clamp(0.0, 1.0);
+            w.set_fraction(to);
+            if let Some(cb) = w.imp().on_seek.borrow().as_ref() {
+                cb(to);
+            }
+            glib::Propagation::Stop
+        });
+        obj.add_controller(keys);
+
         let weak = obj.downgrade();
         obj.imp()
             .vibe
@@ -361,17 +414,39 @@ impl Seek {
         self.imp().on_seek.replace(Some(Box::new(f)));
     }
 
-    /// Redraws only when the knob moves at least half a pixel (a song moves
-    /// it a couple of pixels a second) and tells screen readers each percent.
+    pub fn set_duration(&self, ms: u64) {
+        if self.imp().duration.replace(ms) != ms {
+            self.say_position();
+        }
+    }
+
+    /// Tell screen readers where the song is: "1:23 of 3:45".
+    fn say_position(&self) {
+        let imp = self.imp();
+        let (f, duration) = (imp.frac.get(), imp.duration.get());
+        let text = format!(
+            "{} of {}",
+            fmt_time((f * duration as f64) as u64),
+            fmt_time(duration)
+        );
+        self.update_property(&[
+            gtk::accessible::Property::ValueNow((f * 100.0).floor()),
+            gtk::accessible::Property::ValueText(&text),
+        ]);
+    }
+
+    /// Redraws once the knob is half a pixel from where it was last drawn
+    /// (one position update moves it less than that) and tells screen readers
+    /// each percent.
     pub fn set_fraction(&self, f: f64) {
         let imp = self.imp();
         let old = imp.frac.replace(f);
         let w = self.width().max(1) as f64;
-        if ((f - old) * w).abs() >= 0.5 {
+        if ((f - imp.drawn.get()) * w).abs() >= 0.5 {
             self.queue_draw();
         }
         if (f * 100.0).floor() != (old * 100.0).floor() {
-            self.update_property(&[gtk::accessible::Property::ValueNow((f * 100.0).floor())]);
+            self.say_position();
         }
     }
 
@@ -430,7 +505,7 @@ impl Seek {
                     .as_ref()
                     .is_some_and(|v| v.energy.get() > 0.002);
             let keep = imp.style.get() != ProgressStyle::Line
-                && (playing || (amp - new_amp).abs() > 0.001 || live_decay);
+                && ((playing && motion) || (amp - new_amp).abs() > 0.001 || (live_decay && motion));
             // In step with the other animations, 30 times a second.
             let due = imp.vibe.borrow().as_ref().is_none_or(|v| v.frame_due(now));
             if due || !keep {

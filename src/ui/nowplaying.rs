@@ -16,6 +16,9 @@ use crate::app::{Ctx, ProgressStyle};
 use crate::library::Track;
 use crate::player::Repeat;
 
+/// Up Next rows built at a time.
+const QUEUE_PAGE: usize = 100;
+
 pub struct NowPlaying {
     pub root: gtk::Overlay,
     pub tabs_widget: adw::ToggleGroup,
@@ -43,6 +46,11 @@ pub struct NowPlaying {
     queue: gtk::ListBox,
     queue_meta: gtk::Label,
     pub reorder: Rc<super::reorder::Reorder>,
+    queue_scroll: gtk::ScrolledWindow,
+    /// How many Up Next rows to build, and where in the queue they stop.
+    queue_limit: std::cell::Cell<usize>,
+    queue_end: std::cell::Cell<usize>,
+    queue_loading: std::cell::Cell<bool>,
     volume: gtk::Scale,
     volume_handler: gtk::glib::SignalHandlerId,
     queue_clear: gtk::Button,
@@ -402,6 +410,10 @@ impl NowPlaying {
             queue,
             queue_meta,
             reorder,
+            queue_scroll: qscroll.clone(),
+            queue_limit: std::cell::Cell::new(QUEUE_PAGE),
+            queue_end: std::cell::Cell::new(0),
+            queue_loading: std::cell::Cell::new(false),
             volume,
             volume_handler,
             queue_clear,
@@ -418,6 +430,28 @@ impl NowPlaying {
             playing: std::cell::Cell::new(false),
             last_pos: std::cell::Cell::new((0, 0)),
         });
+
+        // Near the bottom of Up Next (by wheel, keys or a swipe): more rows,
+        // added when idle so nothing changes mid-layout.
+        let (c, weak) = (ctx.clone(), Rc::downgrade(&np));
+        np.queue_scroll
+            .vadjustment()
+            .connect_value_changed(move |a| {
+                if a.value() + a.page_size() < a.upper() - 200.0 {
+                    return;
+                }
+                let Some(np) = weak.upgrade() else { return };
+                if np.queue_loading.replace(true) {
+                    return;
+                }
+                let (c, weak) = (c.clone(), weak.clone());
+                glib::idle_add_local_once(move || {
+                    if let Some(np) = weak.upgrade() {
+                        np.load_more_queue(&c);
+                        np.queue_loading.set(false);
+                    }
+                });
+            });
 
         let (c, weak) = (ctx.clone(), Rc::downgrade(&np));
         qtabs.connect_active_name_notify(move |g| {
@@ -649,7 +683,16 @@ impl NowPlaying {
             rows.push(("Album", t.album.clone()));
         }
         if let Some(a) = album {
-            rows.push(("Track", format!("{} of {}", t.track_no, a.tracks.len())));
+            let discs: Vec<u32> = a
+                .tracks
+                .iter()
+                .filter_map(|id| lib.get(*id).map(|t| t.disc_no))
+                .collect();
+            let on_disc = discs.iter().filter(|d| **d == t.disc_no).count();
+            rows.push(("Track", format!("{} of {on_disc}", t.track_no)));
+            if on_disc < discs.len() {
+                rows.push(("Disc", t.disc_no.to_string()));
+            }
         }
         if let Some(y) = t.year {
             rows.push(("Year", y.to_string()));
@@ -721,6 +764,7 @@ impl NowPlaying {
         if !self.open.get() {
             return;
         }
+        self.seek.set_duration(dur);
         self.seek.set_fraction(if dur > 0 {
             pos as f64 / dur as f64
         } else {
@@ -804,12 +848,48 @@ impl NowPlaying {
         }
         self.queue_meta.set_label(&meta);
         self.queue_clear.set_visible(remaining > 0);
-        // Show a little history and what's coming. Rows drag to reorder.
+        // Show a little history and what's coming, a screenful or several at
+        // a time: reaching the bottom brings the next lot.
         let start = cur.saturating_sub(3);
+        let end = queue.len().min(start + self.queue_limit.get());
         self.reorder.clear();
+        self.append_queue_rows(ctx, &queue, index, start..end);
+    }
+
+    /// The next lot of Up Next rows, when the list is scrolled to its end.
+    fn load_more_queue(&self, ctx: &Rc<Ctx>) {
+        // Not under a held row, and a stale list is about to be rebuilt.
+        if self.reorder.is_dragging() || self.stale_queue.get() {
+            return;
+        }
+        let (queue, index) = ctx.player.queue();
+        let from = self.queue_end.get();
+        if from >= queue.len() {
+            return;
+        }
+        self.queue_limit.set(self.queue_limit.get() + QUEUE_PAGE);
+        let end = queue.len().min(from + QUEUE_PAGE);
+        self.append_queue_rows(ctx, &queue, index, from..end);
+    }
+
+    /// A queue was started afresh: back to the first lot, at the top.
+    pub fn new_queue(&self) {
+        self.queue_limit.set(QUEUE_PAGE);
+        self.queue_scroll.vadjustment().set_value(0.0);
+    }
+
+    fn append_queue_rows(
+        &self,
+        ctx: &Rc<Ctx>,
+        queue: &[i64],
+        index: Option<usize>,
+        range: std::ops::Range<usize>,
+    ) {
+        let cur = index.unwrap_or(0);
+        self.queue_end.set(range.end);
         let lib = ctx.lib.borrow();
-        for (i, id) in queue.iter().enumerate().skip(start).take(40) {
-            let Some(t) = lib.get(*id) else { continue };
+        for i in range {
+            let Some(t) = lib.get(queue[i]) else { continue };
             let is_cur = Some(i) == index;
             let row_box = gtk::Box::builder()
                 .spacing(12)
@@ -1070,8 +1150,7 @@ impl Suggestions {
         };
         let (c, title, g) = (ctx.clone(), t.title.clone(), gone.clone());
         next.connect_clicked(move |_| {
-            c.player.enqueue_next(id);
-            c.ui().toast(&format!("“{title}” plays next"));
+            c.play_next(&[id], &format!("“{title}”"));
             g();
         });
         let (c, title, g) = (ctx.clone(), t.title.clone(), gone.clone());

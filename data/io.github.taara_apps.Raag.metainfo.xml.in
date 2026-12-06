@@ -41,27 +41,71 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/01-home.png</image>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/01-home.png</image>
       <caption>Home: picks for right now, a line from a song you love, and shelves that learn</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/02-lyrics.png</image>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/02-lyrics.png</image>
       <caption>Lyrics in time with the song</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/03-album.png</image>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/03-album.png</image>
       <caption>An album, with its songs</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/04-songs.png</image>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/04-songs.png</image>
       <caption>All your songs, sortable by title, artist, album or length</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.2.0/data/screenshots/05-artists.png</image>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/05-artists.png</image>
       <caption>Your artists</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/06-lyrics-punjabi.png</image>
+      <caption>Punjabi lyrics in Gurmukhi, or in Latin letters</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/07-lyrics-hindi.png</image>
+      <caption>Hindi lyrics in Devanagari, or as Hinglish</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/08-queue.png</image>
+      <caption>Up Next, which you can reorder by dragging</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/09-mixes.png</image>
+      <caption>Mixes that learn from what you play</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/10-lyrics-punjabi-latin.png</image>
+      <caption>Punjabi lyrics read as Latin letters</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/11-lyrics-hindi-latin.png</image>
+      <caption>Hindi lyrics read as Latin letters</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/taara-apps/raag/v0.3.0/data/screenshots/12-lyrics-hindi-both.png</image>
+      <caption>Hindi lyrics with both scripts</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.0" date="2026-12-06">
+      <description>
+        <p>A smarter Home, better YouTube Music downloads, and an easier install.</p>
+        <ul>
+          <li>A new Home that learns: Right Now picks with their reasons, A Line for Today, and shelves ordered by what you play</li>
+          <li>Upgrade Audio Quality: with YouTube Music Premium, swap lower-quality downloads for their 256 kbps version, from a list you pick, 25 at a time. Old files are kept until you remove them</li>
+          <li>Check for Updates in the main menu, when you ask: it tells you what is new and the download size, and never installs anything</li>
+          <li>The main menu and Search are now in the header of album, playlist and artist pages</li>
+          <li>YouTube Music search is quicker, and songs still load without a JavaScript engine</li>
+          <li>Raag now reads the YouTube link in its own downloads, so they show as downloaded</li>
+          <li>Shuffle and queue fixes: Play Next no longer loses songs, and disc two waits for disc one</li>
+          <li>Raag uses Adwaita icons whatever icon theme you wear. Preferences has Use System Icons if you want yours</li>
+          <li>The install scripts check everything first and tell you what to run, and offer to update an existing Raag instead of adding a second copy</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-11-22">
       <description>
         <p>Sign in to YouTube Music with a cookies file.</p>

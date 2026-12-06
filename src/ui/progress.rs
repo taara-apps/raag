@@ -4,15 +4,22 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gtk::glib;
 use gtk::prelude::*;
+
+/// What a Stop button does, set after the row exists.
+type StopHandler = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
 /// One row: its box, text and bar.
 struct Row {
     root: gtk::Box,
     text: gtk::Label,
     bar: gtk::ProgressBar,
+    /// Shown for work the person can stop.
+    stop: gtk::Button,
+    on_stop: StopHandler,
 }
 
 pub struct Progress {
@@ -27,6 +34,14 @@ impl Progress {
         Progress {
             root,
             rows: RefCell::default(),
+        }
+    }
+
+    /// Show or hide `kind`'s Stop button, and what it does. Call after `set`.
+    pub fn stoppable(&self, kind: &'static str, on_stop: Option<Rc<dyn Fn()>>) {
+        if let Some(row) = self.rows.borrow().get(kind) {
+            row.stop.set_visible(on_stop.is_some());
+            *row.on_stop.borrow_mut() = on_stop;
         }
     }
 
@@ -84,9 +99,30 @@ fn new_row() -> Row {
         .margin_bottom(6)
         .accessible_role(gtk::AccessibleRole::Status)
         .build();
+    let stop = gtk::Button::builder()
+        .label("Stop")
+        .valign(gtk::Align::Center)
+        .visible(false)
+        .build();
+    let on_stop = StopHandler::default();
+    let handler = on_stop.clone();
+    stop.connect_clicked(move |b| {
+        b.set_sensitive(false);
+        let f = handler.borrow().clone();
+        if let Some(f) = f {
+            f();
+        }
+    });
     root.append(&text);
     root.append(&bar);
-    Row { root, text, bar }
+    root.append(&stop);
+    Row {
+        root,
+        text,
+        bar,
+        stop,
+        on_stop,
+    }
 }
 
 /// Pulse until a fraction arrives (which drops the "pulsing" mark) or

@@ -63,8 +63,6 @@ pub struct Shelf {
 
 #[derive(Clone, Debug)]
 pub struct Plan {
-    /// (key, text): one thing about your listening.
-    pub insight: Option<(String, String)>,
     /// "Right Now": a few picks, the best first, shown one after another.
     pub heroes: Vec<Hero>,
     pub shelves: Vec<Shelf>,
@@ -84,7 +82,6 @@ impl Plan {
                 .filter(|s| s.note.is_some())
                 .map(|s| format!("note:{}", s.kind)),
         );
-        keys.extend(self.insight.iter().map(|(k, _)| k.clone()));
         keys.extend(self.heroes.iter().map(|h| h.key.clone()));
         keys
     }
@@ -95,7 +92,7 @@ pub struct Input<'a> {
     pub stats: &'a Stats,
     pub mixes: &'a [Mix],
     pub now: i64,
-    /// The local hour (0–23), for the greeting and "this evening".
+    /// The local hour (0–23), for "this evening".
     pub hour: u32,
     /// Different on every visit, so close calls go different ways.
     pub seed: u64,
@@ -103,10 +100,11 @@ pub struct Input<'a> {
     pub learned: &'a HashMap<String, Learned>,
     /// What the last visits showed, newest last (see `Plan::keys`).
     pub recent: &'a [String],
-    /// When Home was last opened before this visit.
-    pub last_visit: Option<i64>,
-    /// Seconds east of UTC, for telling days apart.
-    pub utc_offset: i64,
+    /// Paths of the songs in Favourites.
+    pub favs: &'a HashSet<String>,
+    /// Picks and sections you asked to have out of sight for now (see
+    /// `Memory::hidden_now`).
+    pub hidden: &'a HashSet<String>,
 }
 
 /// How many shelves Home shows.
@@ -118,24 +116,13 @@ const CARDS: usize = 12;
 const TOP_AFFINITY: usize = 3000;
 
 pub fn plan(input: &Input) -> Plan {
-    let brain = Brain::new(input.lib, input.stats, input.now);
+    let brain = Brain::new(input.lib, input.stats, input.now).with_favs(input.favs);
     let mut rng = fastrand::Rng::with_seed(input.seed);
     let ctx = Facts::new(input, &brain);
     Plan {
-        insight: pick_insight(&ctx, input, &mut rng),
         heroes: pick_heroes(&ctx, input, &mut rng),
         shelves: pick_shelves(&ctx, input, &mut rng),
     }
-}
-
-/// A count at the start of a sentence: "Six", "Twelve" from 11 on as digits.
-fn number_word(n: i64) -> String {
-    const WORDS: [&str; 11] = [
-        "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
-    ];
-    WORDS
-        .get(n as usize)
-        .map_or_else(|| n.to_string(), |w| w.to_string())
 }
 
 fn title_case(s: &str) -> String {
@@ -154,18 +141,21 @@ fn title_case(s: &str) -> String {
 struct Facts<'a> {
     lib: &'a Library,
     stats: &'a Stats,
-    brain: &'a Brain<'a>,
     now: i64,
     slot: usize,
     /// Song → its album's key.
     album_of: HashMap<i64, &'a str>,
     /// Songs, best for right now first.
     by_affinity: Vec<(&'a Track, f32)>,
-    utc_offset: i64,
+    /// Every local song's score for right now.
+    affinity: HashMap<i64, f32>,
+    /// Worked out once: Right Now asks about every album.
+    unfinished: Vec<(&'a crate::library::Album, usize, usize)>,
+    forgotten: Vec<(&'a crate::library::Album, i64)>,
 }
 
 impl<'a> Facts<'a> {
-    fn new(input: &'a Input, brain: &'a Brain<'a>) -> Self {
+    fn new(input: &'a Input, brain: &Brain) -> Self {
         let mut album_of = HashMap::new();
         for a in &input.lib.albums {
             for id in &a.tracks {
@@ -178,6 +168,7 @@ impl<'a> Facts<'a> {
             .filter(|t| !t.is_online())
             .map(|t| (t, brain.affinity(t)))
             .collect();
+        let affinity = by_affinity.iter().map(|(t, a)| (t.id, *a)).collect();
         // Home shows a handful: only the best few thousand need ordering
         // (sorting all of a 50,000-song library took most of the plan).
         if by_affinity.len() > TOP_AFFINITY {
@@ -185,16 +176,20 @@ impl<'a> Facts<'a> {
             by_affinity.truncate(TOP_AFFINITY);
         }
         by_affinity.sort_by(|a, b| b.1.total_cmp(&a.1));
-        Facts {
+        let mut facts = Facts {
             lib: input.lib,
             stats: input.stats,
-            brain,
             now: input.now,
             slot: (input.hour as usize / 3).min(7),
             album_of,
             by_affinity,
-            utc_offset: input.utc_offset,
-        }
+            affinity,
+            unfinished: Vec::new(),
+            forgotten: Vec::new(),
+        };
+        facts.unfinished = facts.unfinished_albums();
+        facts.forgotten = facts.forgotten_albums();
+        facts
     }
 
     fn stat(&self, id: i64) -> Option<&TrackStats> {
@@ -230,16 +225,6 @@ impl<'a> Facts<'a> {
             .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
     }
 
-    /// The local day a time falls on (days since 1970).
-    fn day(&self, ts: i64) -> i64 {
-        (ts + self.utc_offset).div_euclid(DAY)
-    }
-
-    fn is_weekend(&self, ts: i64) -> bool {
-        // 1 January 1970 was a Thursday: 0 is Thursday, 2 Saturday, 3 Sunday.
-        matches!(self.day(ts).rem_euclid(7), 2 | 3)
-    }
-
     /// Plays (song's main artist) since `since`.
     fn artist_plays(&self, since: i64) -> impl Iterator<Item = (&'a str, &'a PlayRow)> + '_ {
         let lib = self.lib;
@@ -247,23 +232,6 @@ impl<'a> Facts<'a> {
             let a = lib.get(p.track_id)?.primary_artist();
             (!a.is_empty()).then_some((a, p))
         })
-    }
-
-    /// The artist you've played on the most days in a row, up to today
-    /// (or yesterday): (artist, days).
-    fn streak(&self) -> Option<(String, i64)> {
-        let mut days: HashMap<&str, HashSet<i64>> = HashMap::new();
-        for (a, p) in self.artist_plays(self.now - 5 * WEEK) {
-            days.entry(a).or_default().insert(self.day(p.ts));
-        }
-        let today = self.day(self.now);
-        days.into_iter()
-            .filter_map(|(a, d)| {
-                let end = if d.contains(&today) { today } else { today - 1 };
-                let n = (0..).take_while(|i| d.contains(&(end - i))).count() as i64;
-                (n >= 3).then(|| (a.to_string(), n))
-            })
-            .max_by(|x, y| x.1.cmp(&y.1).then(y.0.cmp(&x.0)))
     }
 
     /// The artist whose share of your listening grew most: the last two
@@ -293,35 +261,9 @@ impl<'a> Facts<'a> {
             .map(|(a, _)| a.to_string())
     }
 
-    /// Who weekends (or weekdays, today being one) are for: an artist
-    /// whose share is at least twice as big on those days.
-    fn day_kind_artist(&self) -> Option<(String, bool)> {
-        let weekend = self.is_weekend(self.now);
-        let (mut on, mut off) = (HashMap::<&str, f32>::new(), HashMap::<&str, f32>::new());
-        for (a, p) in self.artist_plays(self.now - 5 * WEEK) {
-            *if self.is_weekend(p.ts) == weekend {
-                &mut on
-            } else {
-                &mut off
-            }
-            .entry(a)
-            .or_default() += 1.0;
-        }
-        let (n_on, n_off) = (on.values().sum::<f32>(), off.values().sum::<f32>());
-        if n_on < 10.0 || n_off < 10.0 {
-            return None;
-        }
-        on.iter()
-            .filter(|(_, n)| **n >= 5.0)
-            .map(|(a, n)| (*a, n / n_on, off.get(a).copied().unwrap_or(0.0) / n_off))
-            .filter(|(_, s_on, s_off)| *s_on >= 0.15 && *s_on >= 2.0 * s_off)
-            .max_by(|x, y| x.1.total_cmp(&y.1))
-            .map(|(a, _, _)| (a.to_string(), weekend))
-    }
-
     /// Albums you started in the last two weeks and didn't finish:
     /// (album, songs heard to the end, songs).
-    fn unfinished(&self) -> Vec<(&'a crate::library::Album, usize, usize)> {
+    fn unfinished_albums(&self) -> Vec<(&'a crate::library::Album, usize, usize)> {
         let mut heard: HashMap<&str, HashSet<i64>> = HashMap::new();
         let mut last: HashMap<&str, i64> = HashMap::new();
         for p in self.stats.plays_since(self.now - 2 * WEEK) {
@@ -383,213 +325,13 @@ impl<'a> Facts<'a> {
             .albums()
             .filter_map(|a| {
                 let (completes, last) = self.album_history(&a.tracks);
-                (completes >= 4 && last > 0 && self.now - last >= 3 * WEEK).then_some((a, last))
+                (completes >= 4 && last > 0 && self.now - last >= 3 * WEEK)
+                    .then_some((a, last, completes))
             })
             .collect();
-        out.sort_by_key(|(a, last)| (std::cmp::Reverse(self.album_history(&a.tracks).0), *last));
-        out
+        out.sort_by_key(|(_, last, completes)| (std::cmp::Reverse(*completes), *last));
+        out.into_iter().map(|(a, last, _)| (a, last)).collect()
     }
-}
-
-// ---------------------------------------------------------------- insight
-
-fn pick_insight(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Option<(String, String)> {
-    choose(insight_options(f, input), input.recent, rng)
-}
-
-/// Every true thing Home could say: (key, text, how interesting).
-fn insight_options(f: &Facts, input: &Input) -> Vec<(String, String, f32)> {
-    let mut options: Vec<(String, String, f32)> = Vec::new();
-    if f.stats.is_empty() {
-        options.push((
-            "insight:new-listener".into(),
-            "Play a few songs and Raag will start to learn what you like.".into(),
-            1.0,
-        ));
-        return options;
-    }
-    // New music since you were last here.
-    if let Some(last) = input.last_visit {
-        let n = f
-            .lib
-            .visible()
-            .filter(|t| t.added_at > last && !t.is_online())
-            .count();
-        if n > 0 {
-            let text = if n == 1 {
-                "A new song arrived since your last visit.".to_string()
-            } else {
-                format!("{n} new songs arrived since your last visit.")
-            };
-            options.push((format!("insight:new-since:{last}"), text, 0.9));
-        }
-    }
-    // This week's favourite.
-    if let Some((artist, n)) = f.top_artist_since(f.now - WEEK)
-        && n >= 5
-    {
-        options.push((
-            format!("insight:week-artist:{artist}"),
-            format!("You've played {artist} {n} times this week."),
-            0.8,
-        ));
-    }
-    // Time spent listening this week.
-    let ms: u64 = f
-        .stats
-        .plays_since(f.now - WEEK)
-        .map(|p| p.listened_ms)
-        .sum();
-    let minutes = ms / 60_000;
-    if minutes >= 20 {
-        let (h, m) = (minutes / 60, minutes % 60);
-        let text = match (h, m) {
-            (0, m) => format!("You've listened for {m} minutes this week."),
-            (1, 0) => "You've listened for an hour this week.".to_string(),
-            (h, 0) => format!("You've listened for {h} hours this week."),
-            (1, m) => format!("You've listened for an hour and {m} minutes this week."),
-            (h, m) => format!("You've listened for {h} hours and {m} minutes this week."),
-        };
-        options.push(("insight:week-time".into(), text, 0.5));
-    }
-    // Someone you never skip.
-    let mut per_artist: HashMap<String, (u32, u32)> = HashMap::new();
-    for (id, s) in f.stats.all() {
-        if let Some(t) = f.lib.get(*id) {
-            let e = per_artist
-                .entry(t.primary_artist().to_string())
-                .or_default();
-            e.0 += s.plays;
-            e.1 += s.skips;
-        }
-    }
-    if let Some((artist, (plays, _))) = per_artist
-        .iter()
-        .filter(|(a, (plays, skips))| {
-            !a.is_empty() && *plays >= 8 && (*skips as f32) < 0.05 * *plays as f32
-        })
-        .max_by_key(|(_, (plays, _))| *plays)
-    {
-        options.push((
-            format!("insight:finisher:{artist}"),
-            format!("You finish almost every {artist} song you start."),
-            0.6 + (*plays as f32 / 200.0).min(0.2),
-        ));
-    }
-    // An old favourite gone quiet.
-    if let Some((a, last)) = f.forgotten_albums().first() {
-        let weeks = (f.now - last) / WEEK;
-        options.push((
-            format!("insight:forgotten:{}", a.key),
-            format!("It's been {weeks} weeks since you played {}.", a.title),
-            0.6,
-        ));
-    }
-    // Who this time of day belongs to.
-    let mut slot_love: HashMap<String, f32> = HashMap::new();
-    for (id, s) in f.stats.all() {
-        if let Some(t) = f.lib.get(*id) {
-            *slot_love.entry(t.primary_artist().to_string()).or_default() += s.hours[f.slot];
-        }
-    }
-    if let Some((artist, w)) = slot_love
-        .iter()
-        .filter(|(a, _)| !a.is_empty())
-        .max_by(|a, b| a.1.total_cmp(b.1))
-        && *w >= 1.0
-    {
-        let part = part_of_day(f.slot);
-        options.push((
-            format!("insight:slot:{}:{artist}", f.slot),
-            format!("Your {part}s lean towards {artist}."),
-            0.55,
-        ));
-    }
-    // A streak.
-    if let Some((artist, n)) = f.streak() {
-        options.push((
-            format!("insight:streak:{artist}"),
-            format!("{} days in a row with {artist}.", number_word(n)),
-            0.7 + (n as f32 / 30.0).min(0.25),
-        ));
-    }
-    // Where your taste is going.
-    if let Some(artist) = f.rising() {
-        options.push((
-            format!("insight:rising:{artist}"),
-            format!("Lately you've been playing a lot more {artist}."),
-            0.7,
-        ));
-    }
-    // Weekends (or weekdays).
-    if let Some((artist, weekend)) = f.day_kind_artist() {
-        let days = if weekend { "Weekends" } else { "Weekdays" };
-        options.push((
-            format!("insight:days:{weekend}:{artist}"),
-            format!("{days} are for {artist}."),
-            0.6,
-        ));
-    }
-    // This time last year.
-    if let Some((artist, _)) = f.year_ago() {
-        options.push((
-            format!("insight:year-ago:{artist}"),
-            format!("This time last year, you were playing {artist} most."),
-            0.8,
-        ));
-    }
-    // An album left halfway.
-    if let Some((a, n, m)) = f.unfinished().first() {
-        options.push((
-            format!("insight:unfinished:{}", a.key),
-            format!("You're {n} songs into {}, with {} to go.", a.title, m - n),
-            0.5,
-        ));
-    }
-    // How much music there is.
-    let songs: Vec<&Track> = f.lib.visible().filter(|t| !t.is_online()).collect();
-    if songs.len() >= 20 {
-        let minutes = songs.iter().map(|t| t.duration_ms).sum::<u64>() / 60_000;
-        let length = match minutes / 60 {
-            0 => format!("{minutes} minutes"),
-            1 => "over an hour".to_string(),
-            h => format!("{h} hours"),
-        };
-        options.push((
-            "insight:library".into(),
-            format!(
-                "{} songs, {length} of music, all on this computer.",
-                songs.len()
-            ),
-            0.2,
-        ));
-    }
-    options
-}
-
-/// The most interesting option not shown lately (or, if all were, the
-/// one shown longest ago), with a little chance in it.
-fn choose(
-    options: Vec<(String, String, f32)>,
-    recent: &[String],
-    rng: &mut fastrand::Rng,
-) -> Option<(String, String)> {
-    let age = |key: &str| recent.iter().rev().position(|k| k == key);
-    options
-        .into_iter()
-        .map(|(k, t, interest)| {
-            // Shown on the last visit: hardly; a few visits ago: less.
-            let freshness = match age(&k) {
-                None => 1.0,
-                Some(n) if n < 8 => 0.1,
-                Some(n) if n < 20 => 0.6,
-                Some(_) => 0.9,
-            };
-            let score = interest * freshness * (0.75 + 0.5 * rng.f32());
-            (k, t, score)
-        })
-        .max_by(|a, b| a.2.total_cmp(&b.2))
-        .map(|(k, t, _)| (k, t))
 }
 
 // ---------------------------------------------------------------- right now
@@ -599,14 +341,14 @@ const HEROES: usize = 5;
 
 fn pick_heroes(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Hero> {
     let part = part_of_day(f.slot);
-    let mut options: Vec<(Card, String, f32)> = Vec::new();
+    // (card, reason, score): an album's reason is worked out if picked.
+    let mut options: Vec<(Card, Option<String>, f32)> = Vec::new();
     // Albums: how much you'd enjoy their best songs now.
     for a in f.albums() {
         let mut scores: Vec<f32> = a
             .tracks
             .iter()
-            .filter_map(|id| f.lib.get(*id))
-            .map(|t| f.brain.affinity(t))
+            .filter_map(|id| f.affinity.get(id).copied())
             .collect();
         scores.sort_by(|x, y| y.total_cmp(x));
         let n = scores.len().min(3);
@@ -614,7 +356,7 @@ fn pick_heroes(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Hero> {
             continue;
         }
         let score = scores[..n].iter().sum::<f32>() / n as f32;
-        options.push((Card::Album(a.key.clone()), album_reason(f, a, part), score));
+        options.push((Card::Album(a.key.clone()), None, score));
     }
     let best = f.by_affinity.first().map(|(_, s)| *s).unwrap_or(1.0);
     // The mix for this time of day, and the others.
@@ -626,13 +368,13 @@ fn pick_heroes(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Hero> {
                 best * 0.6,
             ),
         };
-        options.push((Card::Mix(m.id.clone()), reason, score));
+        options.push((Card::Mix(m.id.clone()), Some(reason), score));
     }
     // Someone you've been playing a lot more lately.
     if let Some(artist) = f.rising() {
         options.push((
             Card::Artist(artist),
-            "You've been playing them a lot more lately".into(),
+            Some("You've been playing them a lot more lately".into()),
             best * 0.8,
         ));
     }
@@ -643,7 +385,7 @@ fn pick_heroes(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Hero> {
         let score = f.by_affinity.first().map(|(_, s)| *s).unwrap_or(1.0) * 0.85;
         options.push((
             Card::Artist(artist.clone()),
-            format!("Your most-played artist this week, {n} plays"),
+            Some(format!("Your most-played artist this week, {n} plays")),
             score,
         ));
     }
@@ -664,6 +406,7 @@ fn pick_heroes(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Hero> {
         Card::Mix(m) => format!("hero:mix:{m}"),
         Card::Song(id) => format!("hero:song:{id}"),
     };
+    options.retain(|(c, _, _)| !input.hidden.contains(&key(c)));
     // The best dozen not shown on the last visits (all of them if that
     // leaves too few); then by chance, weighted, a few of each kind at most.
     let shown: HashSet<&String> = input.recent.iter().rev().take(30).collect();
@@ -697,6 +440,14 @@ fn pick_heroes(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Hero> {
             continue;
         }
         *n += 1;
+        let reason = reason.unwrap_or_else(|| match &card {
+            Card::Album(k) => f
+                .lib
+                .album(k)
+                .map(|a| album_reason(f, a, part))
+                .unwrap_or_default(),
+            _ => String::new(),
+        });
         heroes.push(Hero {
             key: key(&card),
             card,
@@ -709,7 +460,10 @@ fn pick_heroes(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Hero> {
 
 fn album_reason(f: &Facts, a: &crate::library::Album, part: &str) -> String {
     let (completes, last) = f.album_history(&a.tracks);
-    if completes == 0 {
+    if a.tracks
+        .iter()
+        .all(|id| f.stat(*id).is_none_or(|s| s.plays == 0))
+    {
         return if f.now - a.added_at < 2 * WEEK {
             "New in your library".into()
         } else {
@@ -719,7 +473,7 @@ fn album_reason(f: &Facts, a: &crate::library::Album, part: &str) -> String {
     if completes >= 4 && f.now - last >= 3 * WEEK {
         return format!("You haven't played this in {} weeks", (f.now - last) / WEEK);
     }
-    if let Some((_, n, m)) = f.unfinished().into_iter().find(|(x, _, _)| x.key == a.key) {
+    if let Some((_, n, m)) = f.unfinished.iter().find(|(x, _, _)| x.key == a.key) {
         return format!("You stopped {n} songs in; {} to go", m - n);
     }
     // Is this time of day its time?
@@ -735,27 +489,50 @@ fn album_reason(f: &Facts, a: &crate::library::Album, part: &str) -> String {
     if part_of_day(best) == part && hours[best] >= 0.8 {
         return format!("You play this most in the {part}");
     }
-    if f.now - last < WEEK {
+    let this_week = f
+        .stats
+        .plays_since(f.now - WEEK)
+        .filter(|p| p.completed && a.tracks.contains(&p.track_id))
+        .count();
+    if this_week >= 3 {
         return "On repeat this week".into();
     }
-    "One of your favourites".into()
+    if completes >= 4 {
+        return "One of your favourites".into();
+    }
+    "You've played this before".into()
 }
 
 // ---------------------------------------------------------------- shelves
 
 fn pick_shelves(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Shelf> {
+    // Two that are always there (when they have something to show), outside
+    // the competition: a way out of what you always play, and a way back to
+    // what you used to.
+    let shown = |kind: &str| !input.hidden.contains(&format!("shelf:{kind}"));
+    let different = shown("different")
+        .then(|| shelf_different(f, input, rng))
+        .flatten();
+    let forgotten = shown("forgotten").then(|| shelf_forgotten(f)).flatten();
+    let taken: HashSet<i64> = different
+        .iter()
+        .flat_map(|s| &s.cards)
+        .filter_map(|c| match c {
+            Card::Song(id) => Some(*id),
+            _ => None,
+        })
+        .collect();
     let candidates: Vec<(Shelf, f32)> = [
         shelf_mixes(input),
         shelf_repeat(f),
         shelf_new(f),
         shelf_recent(f),
-        shelf_forgotten(f),
         shelf_because(f),
         shelf_slot(f),
         shelf_deep(f),
         shelf_finished(f),
         shelf_artists(f),
-        shelf_unplayed(f),
+        shelf_unplayed(f, &taken),
         shelf_unfinished(f),
         shelf_year_ago(f),
         shelf_together(f),
@@ -763,7 +540,7 @@ fn pick_shelves(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Shelf>
     .into_iter()
     .flatten()
     .collect();
-    let last_visit: HashSet<&String> = input.recent.iter().rev().take(10).collect();
+    let last_visit = last_shelves(input.recent);
     let mut scored: Vec<(Shelf, f32)> = candidates
         .into_iter()
         .map(|(shelf, strength)| {
@@ -779,7 +556,7 @@ fn pick_shelves(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Shelf>
         .collect();
     scored.sort_by(|a, b| b.1.total_cmp(&a.1));
     let noted: HashSet<&String> = input.recent.iter().collect();
-    scored
+    let mut shelves: Vec<Shelf> = scored
         .into_iter()
         .take(SHELVES)
         .enumerate()
@@ -794,6 +571,25 @@ fn pick_shelves(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Vec<Shelf>
             }
             shelf
         })
+        .collect();
+    // After the third chosen shelf, then after the first.
+    for (at, fixed) in [(3, forgotten), (1, different)] {
+        if let Some(mut s) = fixed {
+            rotate(&mut s.cards, rng);
+            shelves.insert(at.min(shelves.len()), s);
+        }
+    }
+    shelves
+}
+
+/// The shelves of the last visit: the newest shelf keys, whatever else was
+/// remembered after them.
+fn last_shelves(recent: &[String]) -> HashSet<&String> {
+    recent
+        .iter()
+        .rev()
+        .filter(|k| k.starts_with("shelf:"))
+        .take(SHELVES)
         .collect()
 }
 
@@ -934,21 +730,178 @@ fn shelf_recent(f: &Facts) -> Option<(Shelf, f32)> {
     })
 }
 
-fn shelf_forgotten(f: &Facts) -> Option<(Shelf, f32)> {
-    let albums = f.forgotten_albums();
-    (albums.len() >= 3).then(|| {
+/// Music you used to play: songs finished again and again and then left
+/// alone, and the albums you loved as a whole.
+fn shelf_forgotten(f: &Facts) -> Option<Shelf> {
+    let long_ago = f.now - 3 * WEEK;
+    // Versions of a song count together: playing the remaster isn't
+    // forgetting the original.
+    let lately: HashSet<usize> = f
+        .stats
+        .all()
+        .filter(|(_, s)| s.last_played > long_ago)
+        .filter_map(|(id, _)| f.lib.get(*id))
+        .map(|t| t.group)
+        .filter(|g| *g != usize::MAX)
+        .collect();
+    let albums: Vec<&crate::library::Album> = f
+        .forgotten
+        .iter()
+        .map(|(a, _)| *a)
+        // Loved as a whole: at least half its songs heard to the end.
+        .filter(|a| {
+            let heard = a
+                .tracks
+                .iter()
+                .filter(|id| f.stat(**id).is_some_and(|s| s.completes > 0))
+                .count();
+            heard * 2 >= a.tracks.len()
+        })
+        .take(6)
+        .collect();
+    let in_albums: HashSet<i64> = albums.iter().flat_map(|a| a.tracks.clone()).collect();
+    let mut songs: Vec<(i64, u32, i64)> = f
+        .stats
+        .all()
+        .filter(|(id, s)| s.completes >= 3 && s.last_played <= long_ago && !in_albums.contains(id))
+        .filter(|(id, _)| {
+            f.lib.get(**id).is_some_and(|t| {
+                !t.is_online() && t.duplicate_of.is_none() && !lately.contains(&t.group)
+            })
+        })
+        .map(|(id, s)| (*id, s.completes, s.last_played))
+        .collect();
+    songs.sort_by_key(|(id, completes, last)| (std::cmp::Reverse(*completes), *last, *id));
+    let cards: Vec<Card> = albums
+        .iter()
+        .map(|a| Card::Album(a.key.clone()))
+        .chain(songs.into_iter().take(18).map(|(id, _, _)| Card::Song(id)))
+        .collect();
+    (cards.len() >= 4).then(|| {
         shelf(
             "forgotten",
             "Forgotten Favourites",
-            "Albums you loved and haven't played in a while",
-            albums
-                .into_iter()
-                .take(18)
-                .map(|(a, _)| Card::Album(a.key.clone()))
-                .collect(),
-            0.75,
+            "Music you used to play and haven't lately",
+            cards,
+            0.0,
         )
+        .0
     })
+}
+
+/// Finished listens before "a step away from your usual" means anything.
+const KNOWN_ENOUGH: u32 = 5;
+/// Unheard songs compared for it, at most (planning is on the main loop).
+const SAMPLE: usize = 3000;
+/// How alike (`Traits::likeness`) counts as something really in common: a
+/// part of a genre, a mood, or a fairly close sound; a shared language isn't enough.
+const IN_COMMON: f32 = 0.6;
+
+/// A step outside: songs never played, by artists you don't play, that
+/// still have something in common with what you love.
+fn shelf_different(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Option<Shelf> {
+    let finished: u32 = f.stats.all().map(|(_, s)| s.completes).sum();
+    if finished < KNOWN_ENOUGH {
+        return None;
+    }
+    let favourite = |t: &Track| t.path.to_str().is_some_and(|p| input.favs.contains(p));
+    // Artists you know: anyone you've played or favourited…
+    let mut known: HashSet<String> = HashSet::new();
+    let mut heard: HashSet<usize> = HashSet::new();
+    let mut love: HashMap<&str, f32> = HashMap::new();
+    let mut loved: Vec<(&Track, f32)> = Vec::new();
+    for t in f.lib.visible() {
+        let stat = f.stat(t.id);
+        let fav = favourite(t);
+        if stat.is_none() && !fav {
+            continue;
+        }
+        known.extend(t.artists.iter().map(|a| names::key(a)));
+        heard.insert(t.group);
+        let heat = stat.map_or(0.0, |s| s.heat) + if fav { 1.0 } else { 0.0 };
+        *love.entry(t.primary_artist()).or_default() += heat;
+        loved.push((t, heat));
+    }
+    heard.remove(&usize::MAX);
+    // …and the people closest to the ones you love most.
+    let mut love: Vec<(&str, f32)> = love.into_iter().collect();
+    love.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+    for (name, _) in love.iter().take(10) {
+        if let Some(a) = f.lib.artist(name) {
+            known.extend(a.collaborators.iter().take(8).map(|(c, _)| names::key(c)));
+        }
+    }
+    loved.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.id.cmp(&b.0.id)));
+    loved.truncate(16);
+
+    let mut unheard: Vec<&Track> = f
+        .lib
+        .visible()
+        .filter(|t| {
+            !t.is_online()
+                && f.stat(t.id).is_none()
+                && !heard.contains(&t.group)
+                && !t.primary_artist().is_empty()
+                && !t.artists.iter().any(|a| known.contains(&names::key(a)))
+        })
+        .collect();
+    // A different few thousand each visit in a very large library.
+    let take = unheard.len().min(SAMPLE);
+    for i in 0..take {
+        let j = rng.usize(i..unheard.len());
+        unheard.swap(i, j);
+    }
+    unheard.truncate(take);
+
+    let typical = f.lib.typical_distance();
+    // The best song of each artist: (song, score with a little chance).
+    let mut by_artist: HashMap<String, (i64, f32)> = HashMap::new();
+    for t in unheard {
+        let like = loved
+            .iter()
+            .map(|(l, _)| l.traits.likeness(&t.traits, typical))
+            .fold(0.0, f32::max);
+        if like < IN_COMMON {
+            continue;
+        }
+        let score = like * (0.5 + rng.f32());
+        let best = by_artist
+            .entry(names::key(t.primary_artist()))
+            .or_insert((t.id, score));
+        if score > best.1 {
+            *best = (t.id, score);
+        }
+    }
+    let mut best: Vec<(i64, f32)> = by_artist.into_values().collect();
+    best.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    // Guests count too: nobody turns up twice.
+    let mut there: HashSet<String> = HashSet::new();
+    let mut picks = Vec::new();
+    for (id, _) in best {
+        let Some(t) = f.lib.get(id) else { continue };
+        let who: Vec<String> = t.artists.iter().map(|a| names::key(a)).collect();
+        if who.iter().any(|a| there.contains(a)) {
+            continue;
+        }
+        there.extend(who);
+        picks.push(id);
+        if picks.len() == CARDS {
+            break;
+        }
+    }
+    if picks.len() < 6 {
+        return None;
+    }
+    Some(
+        shelf(
+            "different",
+            "Something Different",
+            "Songs you've never played, a step away from your usual",
+            picks.into_iter().map(Card::Song).collect(),
+            0.0,
+        )
+        .0,
+    )
 }
 
 fn shelf_because(f: &Facts) -> Option<(Shelf, f32)> {
@@ -987,10 +940,10 @@ fn shelf_because(f: &Facts) -> Option<(Shelf, f32)> {
     albums.sort_by_key(|a| !a.artist.contains(&found.name));
     Some(shelf(
         "because",
-        format!("Because You Played {}", found.name),
+        format!("More from {} and Friends", found.name),
         "Their albums, and the artists they work with",
         albums
-            .into_iter()
+            .iter()
             .take(18)
             .map(|a| Card::Album(a.key.clone()))
             .collect(),
@@ -1157,14 +1110,14 @@ fn shelf_together(f: &Facts) -> Option<(Shelf, f32)> {
 }
 
 fn shelf_unfinished(f: &Facts) -> Option<(Shelf, f32)> {
-    let albums = f.unfinished();
+    let albums = &f.unfinished;
     (albums.len() >= 2).then(|| {
         shelf(
             "unfinished",
             "Pick Up Where You Left Off",
             "Albums you started lately and didn't finish",
             albums
-                .into_iter()
+                .iter()
                 .map(|(a, _, _)| Card::Album(a.key.clone()))
                 .collect(),
             0.7,
@@ -1185,24 +1138,30 @@ fn shelf_year_ago(f: &Facts) -> Option<(Shelf, f32)> {
     })
 }
 
-fn shelf_unplayed(f: &Facts) -> Option<(Shelf, f32)> {
-    let mut songs: Vec<&Track> = f
-        .by_affinity
-        .iter()
-        .map(|(t, _)| *t)
+fn shelf_unplayed(f: &Facts, taken: &HashSet<i64>) -> Option<(Shelf, f32)> {
+    // From every song, not the best few thousand: in a big library those
+    // are mostly played already.
+    let mut songs: Vec<(i64, f32)> = f
+        .lib
+        .visible()
         .filter(|t| {
-            f.now - t.added_at > 30 * DAY && f.stat(t.id).is_none() && t.duplicate_of.is_none()
+            f.now - t.added_at > 30 * DAY
+                && f.stat(t.id).is_none()
+                && t.duplicate_of.is_none()
+                && !taken.contains(&t.id)
         })
+        .filter_map(|t| Some((t.id, *f.affinity.get(&t.id)?)))
         .collect();
     if songs.len() < 6 {
         return None;
     }
+    songs.sort_by(|a, b| b.1.total_cmp(&a.1));
     songs.truncate(18);
     Some(shelf(
         "unplayed",
         "Never Played",
         "In your library a while, waiting for a first listen",
-        songs.into_iter().map(|t| Card::Song(t.id)).collect(),
+        songs.into_iter().map(|(id, _)| Card::Song(id)).collect(),
         0.45,
     ))
 }
@@ -1253,7 +1212,13 @@ pub struct Memory {
     pub learned: HashMap<String, Learned>,
     /// What the last visits showed, newest last.
     pub recent: Vec<String>,
+    /// Picks and sections hidden for a while: key → until when.
+    pub hidden: HashMap<String, i64>,
 }
+
+/// How long "Hide This Pick", and "Show Less" on a section that is always
+/// there, keep it away.
+pub const HIDE_FOR: i64 = 30 * DAY;
 
 /// How many shown things Home remembers.
 const REMEMBER: usize = 80;
@@ -1283,7 +1248,49 @@ impl Memory {
             .filter(|l| !l.is_empty())
             .map(str::to_string)
             .collect();
-        Memory { learned, recent }
+        Memory {
+            learned,
+            recent,
+            hidden: HashMap::new(),
+        }
+    }
+
+    /// Add the setting `home.hidden` ("until key" lines).
+    pub fn with_hidden(mut self, hidden: &str) -> Self {
+        self.hidden = hidden
+            .lines()
+            .filter_map(|l| {
+                let (until, key) = l.split_once(' ')?;
+                Some((key.to_string(), until.parse().ok()?))
+            })
+            .collect();
+        self
+    }
+
+    /// `home.hidden`, without what has come back by `now`.
+    pub fn hidden_text(&self, now: i64) -> String {
+        let mut live: Vec<_> = self.hidden.iter().filter(|(_, u)| **u > now).collect();
+        live.sort();
+        live.into_iter()
+            .map(|(key, until)| format!("{until} {key}\n"))
+            .collect()
+    }
+
+    /// What's out of sight at `now`.
+    pub fn hidden_now(&self, now: i64) -> HashSet<String> {
+        self.hidden
+            .iter()
+            .filter(|(_, until)| **until > now)
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    pub fn hide(&mut self, key: &str, now: i64) {
+        self.hidden.insert(key.to_string(), now + HIDE_FOR);
+    }
+
+    pub fn unhide(&mut self, key: &str) {
+        self.hidden.remove(key);
     }
 
     pub fn learned_text(&self) -> String {
@@ -1308,22 +1315,19 @@ impl Memory {
         self.learned.entry(kind.to_string()).or_default()
     }
 
-    /// A plan was shown: count its shelves and Right Now, and remember
-    /// what it showed.
-    pub fn shown(&mut self, plan: &Plan) {
-        let kinds = plan
-            .shelves
-            .iter()
-            .map(|s| s.kind)
-            .chain(plan.heroes.iter().map(|h| h.kind));
-        for kind in kinds {
-            let e = self.entry(kind);
-            e.fade();
-            e.shown += 1;
-        }
+    /// A new plan: remember what it holds, so the next one differs.
+    pub fn remember(&mut self, plan: &Plan) {
         self.recent.extend(plan.keys());
         let extra = self.recent.len().saturating_sub(REMEMBER);
         self.recent.drain(..extra);
+    }
+
+    /// A shelf or pick of this kind came on screen. Only what you could
+    /// see counts as passed over.
+    pub fn seen(&mut self, kind: &str) {
+        let e = self.entry(kind);
+        e.fade();
+        e.shown += 1;
     }
 
     /// You played or opened something from a shelf.
@@ -1395,8 +1399,8 @@ pub fn hook(lines: &[String]) -> Option<String> {
 }
 
 /// Songs whose hook might be today's line: ones you love, best first.
-pub fn line_candidates(lib: &Library, stats: &Stats, now: i64) -> Vec<i64> {
-    let brain = Brain::new(lib, stats, now);
+pub fn line_candidates(lib: &Library, stats: &Stats, favs: &HashSet<String>, now: i64) -> Vec<i64> {
+    let brain = Brain::new(lib, stats, now).with_favs(favs);
     let mut songs: Vec<(i64, f32)> = lib
         .visible()
         .filter(|t| !t.is_online() && stats.get(t.id).is_some_and(|s| s.completes >= 1))
@@ -1505,18 +1509,16 @@ mod tests {
             seed,
             learned,
             recent,
-            last_visit: Some(NOW - 2 * DAY),
-            utc_offset: 0,
+            favs: &HashSet::new(),
+            hidden: &HashSet::new(),
         })
     }
 
     #[test]
-    fn a_new_listener_is_told_raag_will_learn() {
+    fn a_new_listener_has_something_to_play() {
         let lib = library();
         let stats = Stats::from_plays(&[], NOW);
         let p = plan_with(&lib, &stats, 1, &[], &HashMap::new());
-        assert!(p.insight.unwrap().1.contains("learn"));
-        // Still something to play right now.
         assert!(!p.heroes.is_empty());
     }
 
@@ -1528,15 +1530,6 @@ mod tests {
         let kinds: Vec<&str> = p.shelves.iter().map(|s| s.kind).collect();
         assert!(kinds.contains(&"repeat"), "{kinds:?}");
         assert!(kinds.contains(&"recent"), "{kinds:?}");
-        // The insight is one of the true things about this history.
-        let (_, text) = p.insight.unwrap();
-        assert!(
-            text.contains("Karan Aujla")
-                || text.contains("listened")
-                || text.contains("Bipolar")
-                || text.contains("new song"),
-            "{text}"
-        );
     }
 
     #[test]
@@ -1545,17 +1538,14 @@ mod tests {
         let stats = Stats::from_plays(&history(), NOW);
         let learned = HashMap::new();
         let mut recent: Vec<String> = Vec::new();
-        let mut insights = HashSet::new();
         let mut heroes = HashSet::new();
         for visit in 0..4 {
             let p = plan_with(&lib, &stats, visit, &recent, &learned);
-            insights.insert(p.insight.clone().unwrap().0);
             if let Some(h) = p.heroes.first() {
                 heroes.insert(h.key.clone());
             }
             recent.extend(p.keys());
         }
-        assert!(insights.len() >= 3, "{insights:?}");
         assert!(heroes.len() >= 3, "{heroes:?}");
     }
 
@@ -1600,8 +1590,9 @@ mod tests {
         let stats = Stats::from_plays(&history(), NOW);
         let p = plan_with(&lib, &stats, 3, &[], &HashMap::new());
         let mut m = Memory::default();
-        m.shown(&p);
         let kind = p.shelves[0].kind;
+        m.remember(&p);
+        m.seen(kind);
         m.used(kind);
         m.used(kind);
         // Can't have played from it more often than it was shown.
@@ -1612,31 +1603,9 @@ mod tests {
         let back = Memory::parse(&m.learned_text(), &m.recent_text());
         assert_eq!(back, m);
         for _ in 0..40 {
-            m.shown(&p);
+            m.remember(&p);
         }
         assert!(m.recent.len() <= REMEMBER);
-    }
-
-    fn options(lib: &Library, stats: &Stats) -> Vec<String> {
-        let learned = HashMap::new();
-        let input = Input {
-            lib,
-            stats,
-            mixes: &[],
-            now: NOW,
-            hour: 20,
-            seed: 0,
-            learned: &learned,
-            recent: &[],
-            last_visit: None,
-            utc_offset: 0,
-        };
-        let brain = Brain::new(lib, stats, NOW);
-        let f = Facts::new(&input, &brain);
-        insight_options(&f, &input)
-            .into_iter()
-            .map(|(_, t, _)| t)
-            .collect()
     }
 
     #[test]
@@ -1648,26 +1617,25 @@ mod tests {
             plays.push(play(1 + n % 4, 365 * DAY + n * 3600, true));
         }
         let stats = Stats::from_plays(&plays, NOW);
-        let said = options(&lib, &stats);
-        // Karan Aujla every day this week.
-        assert!(
-            said.iter()
-                .any(|t| t == "Six days in a row with Karan Aujla."),
-            "{said:?}"
-        );
-        assert!(
-            said.iter()
-                .any(|t| t == "This time last year, you were playing Navaan Sandhu most."),
-            "{said:?}"
-        );
+        let learned = HashMap::new();
+        let input = Input {
+            lib: &lib,
+            stats: &stats,
+            mixes: &[],
+            now: NOW,
+            hour: 20,
+            seed: 0,
+            learned: &learned,
+            recent: &[],
+            favs: &HashSet::new(),
+            hidden: &HashSet::new(),
+        };
+        let brain = Brain::new(&lib, &stats, NOW);
+        let f = Facts::new(&input, &brain);
+        assert_eq!(f.year_ago().unwrap().0, "Navaan Sandhu");
         // Inferno: three of its four songs, four days ago.
-        assert!(
-            said.iter()
-                .any(|t| t == "You're 3 songs into Inferno, with 1 to go."),
-            "{said:?}"
-        );
-        let p = plan_with(&lib, &stats, 1, &[], &HashMap::new());
-        assert!(p.keys().iter().any(|k| k.starts_with("insight:")));
+        let (a, n, m) = f.unfinished[0];
+        assert_eq!((a.title.as_str(), n, m), ("Inferno", 3, 4));
     }
 
     #[test]
@@ -1776,5 +1744,281 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         assert_ne!(hook(&filler).as_deref(), Some("हे रे रे रे रे"));
+    }
+}
+
+#[cfg(test)]
+mod outside_and_back {
+    use super::*;
+    use crate::library::db::{PlayRow, TrackRow};
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn row(id: i64, artist: &str, album: &str, title: &str, genre: &str) -> TrackRow {
+        TrackRow {
+            id,
+            path: format!("/music/{artist}/{album}/{id}.mp3"),
+            title: Some(title.into()),
+            artist: Some(artist.into()),
+            album: Some(album.into()),
+            album_artist: Some(artist.into()),
+            genre: Some(genre.into()),
+            duration_ms: 200_000,
+            added_at: NOW - 90 * DAY,
+            ..Default::default()
+        }
+    }
+
+    /// Alpha is who you play; "Alpha, Beta" makes Beta a collaborator;
+    /// seven strangers share the genre (two songs each) and one doesn't.
+    fn library() -> Library {
+        let mut rows = vec![
+            row(1, "Alpha", "First", "One", "Punjabi"),
+            row(2, "Alpha", "First", "Two", "Punjabi"),
+            row(3, "Alpha", "First", "Three", "Punjabi"),
+            row(4, "Alpha", "First", "Four", "Punjabi"),
+            row(5, "Alpha, Beta", "Duets", "Together", "Punjabi"),
+            row(6, "Beta", "Alone", "By Myself", "Punjabi"),
+            row(7, "Jazzer", "Smoke", "Blue", "Jazz"),
+        ];
+        for n in 0..7 {
+            for song in 0..2 {
+                let id = 10 + n * 2 + song;
+                rows.push(row(
+                    id,
+                    &format!("Stranger {n}"),
+                    &format!("Record {n}"),
+                    &format!("Tune {id}"),
+                    "Punjabi",
+                ));
+            }
+        }
+        // Stranger 0 also guests on a newcomer's song.
+        rows.push(row(
+            40,
+            "Newcomer, Stranger 0",
+            "Guests",
+            "Visit",
+            "Punjabi",
+        ));
+        Library::build(rows)
+    }
+
+    fn finished(id: i64, ago: i64) -> PlayRow {
+        PlayRow {
+            track_id: id,
+            ts: NOW - ago,
+            listened_ms: 200_000,
+            completed: true,
+            skipped: false,
+        }
+    }
+
+    fn plan_of(lib: &Library, plays: &[PlayRow], hidden: &[&str]) -> Plan {
+        let stats = Stats::from_plays(plays, NOW);
+        let hidden: HashSet<String> = hidden.iter().map(|s| s.to_string()).collect();
+        plan(&Input {
+            lib,
+            stats: &stats,
+            mixes: &[],
+            now: NOW,
+            hour: 20,
+            seed: 4,
+            learned: &HashMap::new(),
+            recent: &[],
+            favs: &HashSet::new(),
+            hidden: &hidden,
+        })
+    }
+
+    fn songs(p: &Plan, kind: &str) -> Option<Vec<i64>> {
+        p.shelves.iter().find(|s| s.kind == kind).map(|s| {
+            s.cards
+                .iter()
+                .filter_map(|c| match c {
+                    Card::Song(id) => Some(*id),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn something_different_steps_outside() {
+        let lib = library();
+        // Not enough listening yet to know what "usual" is.
+        let few: Vec<PlayRow> = (1..=4).map(|id| finished(id, DAY)).collect();
+        assert!(songs(&plan_of(&lib, &few, &[]), "different").is_none());
+
+        let plays: Vec<PlayRow> = (0..8).map(|n| finished(1 + n % 4, DAY + n)).collect();
+        let p = plan_of(&lib, &plays, &[]);
+        let picks = songs(&p, "different").unwrap();
+        // One per stranger: not you, not your artist's friend, not a genre
+        // with nothing in common.
+        assert!((7..=8).contains(&picks.len()), "{picks:?}");
+        let artists: Vec<&str> = picks
+            .iter()
+            .flat_map(|id| &lib.get(*id).unwrap().artists)
+            .map(String::as_str)
+            .collect();
+        let once: HashSet<&&str> = artists.iter().collect();
+        assert_eq!(once.len(), artists.len(), "{artists:?}");
+        assert!(
+            artists
+                .iter()
+                .all(|a| a.starts_with("Stranger") || *a == "Newcomer"),
+            "{artists:?}"
+        );
+        // Not twice on one page.
+        let unplayed = songs(&p, "unplayed").unwrap_or_default();
+        assert!(picks.iter().all(|id| !unplayed.contains(id)));
+        // Near the top, and gone while hidden.
+        assert_eq!(p.shelves[1].kind, "different");
+        let p = plan_of(&lib, &plays, &["shelf:different"]);
+        assert!(songs(&p, "different").is_none());
+    }
+
+    #[test]
+    fn forgotten_favourites_are_songs_you_left_alone() {
+        let lib = library();
+        let mut plays = Vec::new();
+        for id in [10, 12, 14, 16, 18] {
+            for n in 0..3 {
+                plays.push(finished(id, 5 * WEEK + n * DAY));
+            }
+        }
+        // One of them you went back to.
+        plays.push(finished(18, DAY));
+        let p = plan_of(&lib, &plays, &[]);
+        let mut old = songs(&p, "forgotten").unwrap();
+        old.sort();
+        assert_eq!(old, [10, 12, 14, 16]);
+        assert!(songs(&plan_of(&lib, &plays, &["shelf:forgotten"]), "forgotten").is_none());
+        // Three isn't a shelf.
+        plays.push(finished(16, DAY));
+        assert!(songs(&plan_of(&lib, &plays, &[]), "forgotten").is_none());
+    }
+
+    #[test]
+    fn playing_another_version_is_not_forgetting() {
+        let mut rows: Vec<TrackRow> = (1..=5)
+            .map(|n| row(n, "Solo", &format!("LP {n}"), &format!("Tune {n}"), "Pop"))
+            .collect();
+        // The same song again, on a compilation.
+        rows.push(row(9, "Solo", "Hits", "Tune 5", "Pop"));
+        let lib = Library::build(rows);
+        let mut plays = Vec::new();
+        for id in 1..=5 {
+            for n in 0..3 {
+                plays.push(finished(id, 5 * WEEK + n * DAY));
+            }
+        }
+        plays.push(finished(9, DAY));
+        let old = songs(&plan_of(&lib, &plays, &[]), "forgotten").unwrap();
+        assert!(!old.contains(&5), "{old:?}");
+        assert_eq!(old.len(), 4);
+    }
+
+    #[test]
+    fn a_whole_loved_album_is_one_card() {
+        let lib = library();
+        let mut plays = Vec::new();
+        for id in 1..=4 {
+            plays.push(finished(id, 6 * WEEK));
+        }
+        for id in [10, 12, 14] {
+            for n in 0..3 {
+                plays.push(finished(id, 5 * WEEK + n * DAY));
+            }
+        }
+        let p = plan_of(&lib, &plays, &[]);
+        let shelf = p.shelves.iter().find(|s| s.kind == "forgotten").unwrap();
+        let albums = shelf
+            .cards
+            .iter()
+            .filter(|c| matches!(c, Card::Album(_)))
+            .count();
+        assert_eq!((albums, shelf.cards.len()), (1, 4), "{:?}", shelf.cards);
+    }
+
+    #[test]
+    fn reasons_do_not_overclaim() {
+        let lib = library();
+        let album = lib
+            .albums
+            .iter()
+            .find(|a| a.title == "First")
+            .unwrap()
+            .clone();
+        let reason = |plays: &[PlayRow]| {
+            let stats = Stats::from_plays(plays, NOW);
+            let learned = HashMap::new();
+            let input = Input {
+                lib: &lib,
+                stats: &stats,
+                mixes: &[],
+                now: NOW,
+                hour: 20,
+                seed: 0,
+                learned: &learned,
+                recent: &[],
+                favs: &HashSet::new(),
+                hidden: &HashSet::new(),
+            };
+            let brain = Brain::new(&lib, &stats, NOW);
+            // "this morning" never matches plays stamped in the evening.
+            album_reason(&Facts::new(&input, &brain), &album, "nowhere")
+        };
+        assert_eq!(reason(&[]), "In your library, waiting for a first listen");
+        let skip = PlayRow {
+            completed: false,
+            skipped: true,
+            ..finished(1, DAY)
+        };
+        assert_ne!(
+            reason(std::slice::from_ref(&skip)),
+            "In your library, waiting for a first listen"
+        );
+        assert_ne!(reason(&[skip]), "On repeat this week");
+        assert_eq!(
+            reason(&[finished(1, 2 * WEEK)]),
+            "You've played this before"
+        );
+        let week: Vec<PlayRow> = (1..=4).map(|id| finished(id, DAY)).collect();
+        assert_eq!(reason(&week), "On repeat this week");
+        let old: Vec<PlayRow> = (1..=4).map(|id| finished(id, 2 * WEEK)).collect();
+        assert_eq!(reason(&old), "One of your favourites");
+    }
+
+    #[test]
+    fn hidden_things_come_back_after_a_while() {
+        let lib = library();
+        let mut m = Memory::default();
+        m.hide("hero:album:x y", NOW);
+        m.hide("shelf:different", NOW - 2 * HIDE_FOR);
+        let back = Memory::default().with_hidden(&m.hidden_text(NOW));
+        assert_eq!(
+            back.hidden_now(NOW),
+            HashSet::from(["hero:album:x y".to_string()])
+        );
+        assert!(back.hidden_now(NOW + HIDE_FOR + 1).is_empty());
+        // A hidden pick stays out of Right Now.
+        let first = plan_of(&lib, &[], &[]).heroes[0].key.clone();
+        let p = plan_of(&lib, &[], &[&first]);
+        assert!(p.heroes.iter().all(|h| h.key != first));
+    }
+
+    #[test]
+    fn only_what_was_seen_counts_and_the_last_page_is_remembered() {
+        let mut m = Memory::default();
+        m.used("repeat");
+        m.seen("repeat");
+        m.seen("repeat");
+        assert_eq!(m.learned["repeat"].shown, 2);
+        // Right Now's keys and the day's line don't push shelves out.
+        let mut recent: Vec<String> = (0..SHELVES).map(|n| format!("shelf:k{n}")).collect();
+        recent.extend((0..HEROES).map(|n| format!("hero:album:{n}")));
+        recent.push("line:7".into());
+        assert_eq!(last_shelves(&recent).len(), SHELVES);
     }
 }

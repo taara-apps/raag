@@ -61,7 +61,7 @@ fn resources(out: &Path) {
             .arg(&ui_out)
             .arg(UI)
             .args(&blueprints),
-        "blueprint-compiler (is it installed?)",
+        "blueprint-compiler",
     );
 
     // The metainfo, with this build's app ID filled in (as Meson does).
@@ -98,7 +98,34 @@ fn resources(out: &Path) {
     );
 }
 
+/// Run a build tool. When it isn't installed, or fails, say which one and
+/// what installs it: this is the first thing someone building from source
+/// meets, and "failed to run custom build command" says nothing.
 fn run(cmd: &mut Command, what: &str) {
-    let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
-    assert!(ok, "{what} failed");
+    let tool = cmd.get_program().to_string_lossy().into_owned();
+    match cmd.status() {
+        Ok(s) if s.success() => {}
+        Ok(s) => panic!("{what}: `{tool}` failed ({s}). Its message is above, under \"stderr\"."),
+        Err(e) => panic!(
+            "{what}: can't run `{tool}` ({e}). It is probably not installed: {}.\n\
+             To check everything Raag needs at once, run scripts/install-local.sh --check",
+            hint(&tool)
+        ),
+    }
+}
+
+/// Which package has a build tool, by distribution.
+fn hint(tool: &str) -> &'static str {
+    match tool {
+        "blueprint-compiler" => {
+            "install `blueprint-compiler` (Fedora, Arch, Manjaro, Debian, Ubuntu, openSUSE)"
+        }
+        "glib-compile-resources" => {
+            "it comes with GLib's development tools: `glib2-devel` (Fedora, openSUSE), `glib2` or `glib2-devel` (Arch, Manjaro), `libglib2.0-dev-bin` (Debian, Ubuntu)"
+        }
+        "glib-compile-schemas" => {
+            "install `glib2` (Fedora, Arch, Manjaro), `glib2-tools` (openSUSE), `libglib2.0-bin` (Debian, Ubuntu)"
+        }
+        _ => "install it with your package manager",
+    }
 }

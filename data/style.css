@@ -38,30 +38,14 @@ window.raag.tiled-right .cad-root {
   transition: background-color 1.4s ease;
 }
 .cad-sidebar headerbar { background: none; box-shadow: none; }
-.brand { font-weight: 700; font-size: 15px; }
 .sidebar-heading {
   font-size: 13px;
   font-weight: 700;
   margin: 20px 12px 6px 22px;
 }
-.sidebar-heading-row { margin-right: 14px; }
-.sidebar-heading-row .sidebar-heading { margin-right: 0; }
-.sidebar-add { min-width: 26px; min-height: 26px; padding: 0; margin-top: 14px; }
-.playlist-tile {
-  border-radius: 6px;
-  background-color: alpha(currentColor, 0.12);
-}
-.playlist-tile.hero-cover { border-radius: 12px; }
 .navigation-sidebar > row { min-height: 40px; border-radius: 8px; }
 .navigation-sidebar > row:selected { background-color: color-mix(in srgb, var(--accent-bg-color) 28%, transparent); }
 .navigation-sidebar > row:selected image { color: var(--accent-color); }
-.sidebar-footer {
-  padding: 12px 14px 14px;
-  border-top: 1px solid alpha(currentColor, 0.09);
-}
-/* "Playing on" (opens Audio Output) */
-.playing-on-btn { padding: 4px 6px; border-radius: 10px; }
-.playing-on { font-size: 11px; font-weight: 800; letter-spacing: 0.6px; color: var(--accent-color); }
 
 /* Audio Output panel */
 popover.output-popover > contents { padding: 20px; border-radius: 18px; }
@@ -94,9 +78,6 @@ levelbar.meter block.filled { border-radius: 4px; background-color: var(--accent
 levelbar.meter block.empty { background: none; }
 .mosaic { border-radius: 10px; }
 .mosaic.tiny { border-radius: 6px; }
-
-.thin-progress trough, .thin-progress progress { min-height: 4px; border-radius: 2px; }
-.thin-progress progress { background-color: var(--accent-color); }
 
 /* ------------------------------------------------------------ buttons */
 
@@ -137,6 +118,7 @@ levelbar.meter block.empty { background: none; }
 .kicker { font-size: 13px; font-weight: 600; }
 .caption-13 { font-size: 13px; }
 .caption-12 { font-size: 12px; }
+.seek-bar:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; border-radius: 8px; }
 .body-17 { font-size: 17px; }
 .card-title { font-weight: 700; font-size: 14px; }
 .row-title { font-weight: 500; }
@@ -170,13 +152,6 @@ levelbar.meter block.empty { background: none; }
   transform: translateY(-6px);
   box-shadow: 0 16px 30px -12px rgba(0,0,0,.5);
 }
-.now-chip {
-  font-size: 12px;
-  font-weight: 700;
-  border-radius: 12px;
-  padding: 3px 10px;
-}
-.now-chip { background-color: rgba(0,0,0,.6); color: white; }
 
 .hp {
   min-width: 44px;
@@ -201,18 +176,8 @@ flowbox.card-grid > flowboxchild { padding: 0; border-radius: 12px; }
 }
 
 .banner { padding: 16px 18px; }
-.banner-icon {
-  min-width: 48px;
-  min-height: 48px;
-  border-radius: 12px;
-  background-color: var(--accent-bg-color);
-  color: var(--accent-fg-color);
-}
 
 /* ------------------------------------------------------------ home */
-
-.home-greet { font-size: 30px; font-weight: 800; letter-spacing: -0.8px; margin-bottom: -16px; }
-.narrow .home-greet { font-size: 24px; }
 
 .chip {
   min-height: 32px;
@@ -226,65 +191,10 @@ flowbox.card-grid > flowboxchild { padding: 0; border-radius: 12px; }
 }
 .chip:hover { background-color: alpha(currentColor, 0.15); }
 .chip:checked, .chip:checked:hover { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
-.chip-action { background: none; }
-
-/* Quick picks: compact tiles, art flush to the left edge. */
-flowbox.quick-grid > flowboxchild { padding: 0; border-radius: 8px; }
-.quick-tile { border-radius: 8px; }
-.quick-body {
-  padding: 0;
-  border-radius: 8px;
-  background-color: alpha(currentColor, 0.08);
-  box-shadow: none;
-  transition: background-color 180ms ease;
-}
-.quick-body:hover { background-color: alpha(currentColor, 0.15); }
-.quick-art, .quick-art.cover, .quick-art.mosaic {
-  border-radius: 8px 0 0 8px;
-  box-shadow: 3px 0 10px -4px rgba(0,0,0,.45);
-}
-.fav-art {
-  background-color: var(--accent-bg-color);
-  color: var(--accent-fg-color);
-}
-/* The play button floats over the end of the title on hover. */
-.quick-title { font-weight: 700; font-size: 14px; margin-right: 10px; }
-.quick-play { min-width: 36px; min-height: 36px; }
-.quick-tile:hover .hp { opacity: 1; transform: none; }
-
-/* Shelves */
-.shelf-title { font-size: 22px; font-weight: 800; letter-spacing: -0.4px; }
-.show-all { font-size: 13px; font-weight: 700; padding: 0 8px; min-height: 28px; color: alpha(currentColor, 0.7); }
-.show-all:hover { color: currentColor; background: none; text-decoration: underline; }
-.shelf-arrow { min-width: 30px; min-height: 30px; padding: 0; background-color: alpha(currentColor, 0.07); }
-.shelf-arrow:disabled { opacity: 0.35; }
 /* Cards pad their art by 12px; pull the row out so art lines up with the
    title. The min-width keeps the size GTK sees from going below zero. */
 scrolledwindow.shelf { margin-left: -12px; margin-right: -12px; min-width: 24px; }
 scrolledwindow.shelf undershoot.left, scrolledwindow.shelf undershoot.right { background: none; }
-
-.home-card-body {
-  padding: 12px;
-  border-radius: 10px;
-  background: none;
-  box-shadow: none;
-  transition: background-color 200ms ease;
-}
-.home-card:hover .home-card-body, .home-card-body:focus-visible { background-color: alpha(currentColor, 0.08); }
-.home-card-body.current .card-title { color: var(--accent-color); }
-.home-card:hover .hp { opacity: 1; transform: none; }
-/* Always two lines tall: shelves measure cards before the text wraps. */
-.card-sub { min-height: 34px; }
-.home-cover, .cover.home-cover { border-radius: 8px; box-shadow: 0 8px 24px -10px rgba(0,0,0,.55); }
-.mix-shade { background-image: linear-gradient(to bottom, transparent 35%, rgba(0,0,0,.62)); }
-.mix-art-name {
-  color: white;
-  font-size: 21px;
-  font-weight: 800;
-  letter-spacing: -0.5px;
-  text-shadow: 0 1px 8px rgba(0,0,0,.45);
-}
-
 
 /* ------------------------------------------------------------ track lists */
 
@@ -490,11 +400,6 @@ gridview.card-gridview .artist-card { background: none; box-shadow: none; }
 gridview.card-gridview .artist-card:hover { background-color: alpha(currentColor, 0.06); }
 
 /* Drag to reorder (Up Next, playlists): a line shows where it will land. */
-row.dragging { opacity: 0.35; }
-row.drop-above { box-shadow: inset 0 2px 0 0 var(--accent-color); }
-row.drop-below { box-shadow: inset 0 -2px 0 0 var(--accent-color); }
-.queue-list > row.drop-above { box-shadow: inset 0 2px 0 0 currentColor; }
-.queue-list > row.drop-below { box-shadow: inset 0 -2px 0 0 currentColor; }
 .drag-handle { opacity: 0.35; }
 .playlist-list > row:hover .drag-handle, .queue-list > row:hover .drag-handle { opacity: 0.8; }
 /* A playlist with no songs yet shows a record. */
@@ -506,10 +411,8 @@ row.drop-below { box-shadow: inset 0 -2px 0 0 var(--accent-color); }
    Now Playing sits on a drawn backdrop (blurred cover and colour), so its
    text is white. */
 
-window.album-colours .playlist-tile { background-image: linear-gradient(135deg, alpha(currentColor, 0.18), alpha(currentColor, 0.06)); }
 window.album-colours .bar-play { box-shadow: 0 4px 14px -4px var(--accent-bg-color); }
 window.album-colours .heart.on { color: #ff7b7b; }
-window.album-colours .fav-art { background-image: linear-gradient(135deg, var(--accent-bg-color), shade(var(--accent-bg-color), 0.45)); }
 window.album-colours .fav-hero {
   background-image: linear-gradient(150deg, #f66151, #c01c28 55%, #7a1023);
   box-shadow: 0 2px 6px rgba(0,0,0,.2), 0 24px 48px -18px rgba(192,28,40,.7);
@@ -530,10 +433,12 @@ window.small-window gridview.card-gridview { padding-left: 12px; padding-right: 
 window.small-window listview.song-page { padding-left: 24px; padding-right: 24px; }
 
 /* Home's Right Now cards: an album page's header in a card. */
-.hero-title { font-size: 34px; font-weight: 800; letter-spacing: -0.5px; }
+.hero-title { font-size: 2.3em; font-weight: 800; letter-spacing: -0.5px; }
+/* Room for a two-line reason, so every pick's card is as tall. */
+.hero-why { min-height: 2.6em; }
 .hero-facts { background-color: alpha(currentColor, 0.1); border-radius: 16px; padding: 6px 14px; }
 .hero-facts separator { background-color: alpha(currentColor, 0.25); margin: 2px 0; }
-.small-window .hero-title { font-size: 26px; }
+.small-window .hero-title { font-size: 1.75em; }
 /* The band's card: rounded, clear below the band; the banner clips its
    sliding pages to the same corners. */
 .hero, .hero-banner { border-radius: 12px; }

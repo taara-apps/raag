@@ -50,6 +50,17 @@ pub enum PlayerEvent {
     /// Left and right levels, 0–1 (only while the output panel listens).
     Level(f32, f32),
     Error(String),
+    /// A song couldn't play and was skipped; `missing` when its file is gone
+    /// (moved or deleted since the last scan).
+    CantPlay {
+        id: i64,
+        missing: bool,
+    },
+}
+
+/// Whether `uri` is a local file that isn't there any more.
+fn file_gone(uri: &str) -> bool {
+    gst::glib::filename_from_uri(uri).is_ok_and(|(path, _)| !path.exists())
 }
 
 /// Where a song's audio is: ready, still being looked up (streams), or gone.
@@ -351,17 +362,13 @@ impl Player {
         if ids.is_empty() {
             return;
         }
-        self.finish_current(false);
+        self.finish_current(Leave::Other);
         let start = start.min(ids.len() - 1);
         if self.0.shuffle.get() {
             let first = ids[start];
             let rest: Vec<i64> = ids.iter().copied().filter(|i| *i != first).collect();
             let mut q = vec![first];
-            q.extend(
-                (self.0.shuffler)(&rest, None)
-                    .into_iter()
-                    .filter(|i| *i != first),
-            );
+            q.extend((self.0.shuffler)(&rest, Some(first)));
             self.0.unshuffled.replace(Some(ids));
             self.0.queue.replace(q);
             self.load(0, true);
@@ -430,7 +437,7 @@ impl Player {
     }
 
     pub fn next(&self) {
-        self.finish_current(false);
+        self.finish_current(Leave::Next);
         match self.next_index(false) {
             Some(i) => self.load(i, true),
             None => self.stop(),
@@ -444,7 +451,7 @@ impl Player {
         }
         match self.0.index.get() {
             Some(i) if i > 0 => {
-                self.finish_current(false);
+                self.finish_current(Leave::Other);
                 self.load(i - 1, true);
             }
             _ => self.seek_ms(0),
@@ -453,7 +460,7 @@ impl Player {
 
     pub fn jump(&self, index: usize) {
         if index < self.0.queue.borrow().len() {
-            self.finish_current(false);
+            self.finish_current(Leave::Other);
             self.load(index, true);
         }
     }
@@ -496,6 +503,21 @@ impl Player {
         self.prepare_gapless();
     }
 
+    /// Play `queue`, already shuffled from `original`: it isn't shuffled
+    /// again, and with shuffle on, turning it off brings `original` back.
+    pub fn play_shuffled(&self, queue: Vec<i64>, original: Vec<i64>) {
+        if queue.is_empty() {
+            return;
+        }
+        self.finish_current(Leave::Other);
+        self.0
+            .unshuffled
+            .replace(self.0.shuffle.get().then_some(original));
+        self.0.queue.replace(queue);
+        self.load(0, true);
+        self.emit(PlayerEvent::QueueChanged);
+    }
+
     pub fn set_shuffle(&self, on: bool) {
         if on == self.0.shuffle.get() {
             return;
@@ -507,7 +529,7 @@ impl Player {
             let q = self.0.queue.borrow().clone();
             let split = idx.map(|i| i + 1).unwrap_or(0).min(q.len());
             let mut new_q = q[..split].to_vec();
-            new_q.extend((self.0.shuffler)(&q[split..], None));
+            new_q.extend((self.0.shuffler)(&q[split..], cur));
             self.0.unshuffled.replace(Some(q));
             self.0.queue.replace(new_q);
         } else if let Some(orig) = self.0.unshuffled.take() {
@@ -522,14 +544,35 @@ impl Player {
     }
 
     pub fn enqueue_next(&self, id: i64) {
+        self.enqueue_next_many(&[id]);
+    }
+
+    /// Put `ids`, in order, right after the playing song. Returns where in
+    /// the queue they went, for Undo.
+    pub fn enqueue_next_many(&self, ids: &[i64]) -> usize {
+        let current = self.current();
         let at = self.0.index.get().map(|i| i + 1).unwrap_or(0);
-        {
-            let mut q = self.0.queue.borrow_mut();
-            let at = at.min(q.len());
-            q.insert(at, id);
-        }
+        let at = at.min(self.0.queue.borrow().len());
+        self.0
+            .queue
+            .borrow_mut()
+            .splice(at..at, ids.iter().copied());
+        // With shuffle on, they must still be there when it's turned off.
+        self.remember_unshuffled(current, ids);
         self.prepare_gapless();
         self.emit(PlayerEvent::QueueChanged);
+        at
+    }
+
+    /// Mirror songs added mid-queue into the order shuffle will restore:
+    /// after `prev`, or at the start when there is none.
+    fn remember_unshuffled(&self, prev: Option<i64>, ids: &[i64]) {
+        if let Some(orig) = self.0.unshuffled.borrow_mut().as_mut() {
+            let at = prev
+                .and_then(|p| orig.iter().position(|x| *x == p))
+                .map_or(0, |i| i + 1);
+            orig.splice(at..at, ids.iter().copied());
+        }
     }
 
     /// Remove an upcoming or past item (never the one playing).
@@ -580,6 +623,11 @@ impl Player {
     }
 
     pub fn insert(&self, index: usize, id: i64) {
+        let prev = {
+            let q = self.0.queue.borrow();
+            index.min(q.len()).checked_sub(1).map(|i| q[i])
+        };
+        self.remember_unshuffled(prev, &[id]);
         {
             let mut q = self.0.queue.borrow_mut();
             let at = index.min(q.len());
@@ -745,6 +793,11 @@ impl Player {
                 return;
             }
         };
+        if file_gone(&uri) {
+            self.emit(PlayerEvent::CantPlay { id, missing: true });
+            self.skip_broken();
+            return;
+        }
         self.0.buffering.set(false);
         *self.0.gapless_fired.lock().unwrap() = None;
         let pb = &self.0.playbin;
@@ -758,7 +811,7 @@ impl Player {
             gst::State::Paused
         };
         if pb.set_state(target).is_err() {
-            self.emit(PlayerEvent::Error("Could not play this file".into()));
+            self.emit(PlayerEvent::CantPlay { id, missing: false });
             self.skip_broken();
             return;
         }
@@ -801,6 +854,9 @@ impl Player {
         }
         let more = (self.0.extend)(&self.0.queue.borrow());
         if !more.is_empty() {
+            if let Some(orig) = self.0.unshuffled.borrow_mut().as_mut() {
+                orig.extend_from_slice(&more);
+            }
             self.0.queue.borrow_mut().extend(more);
             self.emit(PlayerEvent::QueueChanged);
         }
@@ -836,18 +892,17 @@ impl Player {
         *self.0.gapless_next.lock().unwrap() = next;
     }
 
-    fn finish_current(&self, natural: bool) {
+    fn finish_current(&self, how: Leave) {
         let Some(id) = self.current() else { return };
-        if self.state() == PlayState::Stopped && !natural {
+        let ended = how == Leave::Ended;
+        if self.state() == PlayState::Stopped && !ended {
             return;
         }
         let dur = self.0.last_dur.get();
-        let pos = if natural { dur } else { self.0.last_pos.get() };
-        if !natural && pos < 1000 {
+        let pos = if ended { dur } else { self.0.last_pos.get() };
+        let Some((completed, skipped)) = outcome(how, pos, dur) else {
             return;
-        }
-        let completed = natural || (dur > 0 && pos * 100 >= dur * 85);
-        let skipped = !completed && (dur == 0 || pos * 2 < dur);
+        };
         self.emit(PlayerEvent::Finished {
             id,
             listened_ms: pos,
@@ -860,7 +915,7 @@ impl Player {
         use gst::MessageView;
         match msg.view() {
             MessageView::Eos(..) => {
-                self.finish_current(true);
+                self.finish_current(Leave::Ended);
                 match self.next_index(true) {
                     Some(i) => self.load(i, true),
                     None => {
@@ -872,14 +927,31 @@ impl Player {
             MessageView::Error(e) => {
                 let text = e.error().to_string();
                 crate::log::error(&format!("playback error: {text} {:?}", e.debug()));
-                self.emit(PlayerEvent::Error(text));
+                // The song that failed: the next one when the switch to it
+                // (gapless) was under way, else the current one.
+                let fired = *self.0.gapless_fired.lock().unwrap();
+                let id = fired
+                    .and_then(|i| self.0.queue.borrow().get(i).copied())
+                    .or_else(|| self.current());
+                let uri = self
+                    .0
+                    .playbin
+                    .property::<Option<String>>("current-uri")
+                    .unwrap_or_default();
+                match id {
+                    Some(id) => self.emit(PlayerEvent::CantPlay {
+                        id,
+                        missing: file_gone(&uri),
+                    }),
+                    None => self.emit(PlayerEvent::Error(text)),
+                }
                 self.skip_broken();
             }
             MessageView::StreamStart(..) => {
                 self.0.errors_in_row.set(0);
                 let fired = self.0.gapless_fired.lock().unwrap().take();
                 if let Some(idx) = fired {
-                    self.finish_current(true);
+                    self.finish_current(Leave::Ended);
                     self.0.index.set(Some(idx));
                     self.0.last_pos.set(0);
                     self.after_track_change();
@@ -967,6 +1039,23 @@ fn moved_index(cur: usize, from: usize, to: usize) -> usize {
         c += 1;
     }
     c
+}
+
+#[cfg(test)]
+mod gone_tests {
+    #[test]
+    fn missing_local_files_are_told_apart() {
+        let dir = std::env::temp_dir().join(format!("raag-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let here = dir.join("Song & Co.flac");
+        std::fs::write(&here, b"").unwrap();
+        let uri = |p: &std::path::Path| gst::glib::filename_to_uri(p, None).unwrap().to_string();
+        assert!(!super::file_gone(&uri(&here)));
+        assert!(super::file_gone(&uri(&dir.join("gone.flac"))));
+        // Streams aren't files: never "gone".
+        assert!(!super::file_gone("https://example.com/a.m4a"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -1127,6 +1216,28 @@ impl ReplayGain {
     }
 }
 
+/// How a song was left.
+#[derive(Clone, Copy, PartialEq)]
+enum Leave {
+    /// It played to its end.
+    Ended,
+    /// Next: the one way of saying "not this one".
+    Next,
+    /// Something else was picked: says nothing about this song.
+    Other,
+}
+
+/// Whether leaving `pos` into a song of `dur` (both ms) counts as heard to
+/// the end, and as skipped. `None`: left too soon to count at all.
+fn outcome(how: Leave, pos: u64, dur: u64) -> Option<(bool, bool)> {
+    if how != Leave::Ended && pos < 1000 {
+        return None;
+    }
+    let completed = how == Leave::Ended || (dur > 0 && pos * 100 >= dur * 85);
+    let skipped = how == Leave::Next && !completed && (dur == 0 || pos * 2 < dur);
+    Some((completed, skipped))
+}
+
 #[cfg(test)]
 mod queue_tests {
     use super::*;
@@ -1146,9 +1257,53 @@ mod queue_tests {
     /// One test, so one player: its timers use GLib's global main loop,
     /// which only one test thread can own at a time.
     #[test]
+    fn only_next_skips() {
+        assert_eq!(outcome(Leave::Next, 20_000, 200_000), Some((false, true)));
+        assert_eq!(outcome(Leave::Other, 20_000, 200_000), Some((false, false)));
+        // Past halfway is neither; near the end counts as heard.
+        assert_eq!(outcome(Leave::Next, 120_000, 200_000), Some((false, false)));
+        assert_eq!(outcome(Leave::Other, 180_000, 200_000), Some((true, false)));
+        assert_eq!(outcome(Leave::Ended, 0, 0), Some((true, false)));
+        assert_eq!(outcome(Leave::Next, 500, 200_000), None);
+    }
+
+    #[test]
     fn the_queue() {
         play_next_clear_and_undo();
         removing_and_moving_keep_the_playing_song();
+        shuffle_off_keeps_added_songs();
+        a_shuffled_list_is_not_shuffled_again();
+    }
+
+    fn a_shuffled_list_is_not_shuffled_again() {
+        let p = player();
+        p.set_shuffle(true);
+        p.play_shuffled(vec![3, 1, 2], vec![1, 2, 3]);
+        assert_eq!(p.queue(), (vec![3, 1, 2], Some(0)));
+        // Shuffle off: back to the list's own order, same song playing.
+        p.set_shuffle(false);
+        assert_eq!(p.queue(), (vec![1, 2, 3], Some(2)));
+        // Played with shuffle off, there's nothing to go back to.
+        p.play_shuffled(vec![2, 3, 1], vec![1, 2, 3]);
+        p.set_shuffle(true);
+        p.set_shuffle(false);
+        assert_eq!(p.queue().0, [2, 3, 1]);
+    }
+
+    fn shuffle_off_keeps_added_songs() {
+        let p = player();
+        p.restore(vec![1, 2, 3], 0, 0);
+        p.set_shuffle(true);
+        assert_eq!(p.enqueue_next_many(&[8, 9]), 1);
+        assert_eq!(p.queue().0, [1, 8, 9, 2, 3]);
+        p.set_shuffle(false);
+        assert_eq!(p.queue(), (vec![1, 8, 9, 2, 3], Some(0)));
+        // The same for a removal that was undone.
+        p.set_shuffle(true);
+        assert_eq!(p.remove(2), Some(9));
+        p.insert(2, 9);
+        p.set_shuffle(false);
+        assert_eq!(p.queue().0, [1, 8, 9, 2, 3]);
     }
 
     fn play_next_clear_and_undo() {

@@ -8,16 +8,78 @@ is read from the browser's cookie store on demand and kept only in memory,
 or (RAAG_BROWSER "file") from the cookies file RAAG_BROWSER_PROFILE names.
 """
 
+import hashlib
+import importlib.metadata
+import io
 import json
 import os
 import re
+import shutil
 import signal
+import subprocess
 import sys
+import tempfile
 import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
-import yt_dlp
-from yt_dlp.cookies import extract_cookies_from_browser
-from ytmusicapi import YTMusic
+# Where a yt-dlp the user downloaded is kept: one folder per version, and a
+# "current" file naming the one to use.
+TOOLS = os.environ.get("RAAG_TOOLS_DIR")
+VERSION = re.compile(r"[0-9]+(\.[0-9]+)*")
+
+
+def version_key(version):
+    return tuple(int(n) for n in re.findall(r"[0-9]+", version))
+
+
+def downloaded_tools():
+    """The folder of the downloaded yt-dlp, if there is one and it's newer
+    than the one that came with the app (an app update can overtake it)."""
+    if not TOOLS:
+        return None
+    try:
+        with open(os.path.join(TOOLS, "current")) as f:
+            version = f.read().strip()
+    except OSError:
+        return None
+    folder = os.path.join(TOOLS, version)
+    if not VERSION.fullmatch(version) or not os.path.isdir(os.path.join(folder, "yt_dlp")):
+        return None
+    try:
+        bundled = importlib.metadata.version("yt-dlp")
+    except importlib.metadata.PackageNotFoundError:
+        return folder
+    return folder if version_key(version) > version_key(bundled) else None
+
+
+def import_yt_dlp():
+    """yt-dlp and the downloaded folder it came from (None: the app's own).
+    A download that won't import is passed over, never fatal."""
+    folder = downloaded_tools()
+    if folder:
+        sys.path.insert(0, folder)
+        try:
+            import yt_dlp
+            import yt_dlp.cookies
+            import yt_dlp_ejs  # noqa: F401
+
+            return yt_dlp, folder
+        except Exception as e:  # noqa: BLE001
+            print(f"the downloaded yt-dlp won't load, using the app's: {e}", file=sys.stderr)
+            sys.path.remove(folder)
+            for name in [m for m in sys.modules if m.split(".")[0] in ("yt_dlp", "yt_dlp_ejs")]:
+                del sys.modules[name]
+    import yt_dlp
+    import yt_dlp.cookies
+
+    return yt_dlp, None
+
+
+yt_dlp, TOOLS_IN_USE = import_yt_dlp()
+
+from yt_dlp.cookies import extract_cookies_from_browser  # noqa: E402
+from ytmusicapi import YTMusic  # noqa: E402
 
 ACCOUNT = os.environ.get("RAAG_ACCOUNT") == "1"
 # Inside the Flatpak: the JavaScript engine for YouTube's challenges
@@ -26,7 +88,6 @@ JS_RUNTIME = os.environ.get("RAAG_JS_RUNTIME")
 JS_PATH = os.environ.get("RAAG_JS_PATH")
 BROWSER = os.environ.get("RAAG_BROWSER", "brave")
 PROFILE = os.environ.get("RAAG_BROWSER_PROFILE") or None
-QUALITY = "141/251/140/bestaudio[ext=m4a]/bestaudio"
 
 
 def _keyring_via_libsecret(browser_keyring_name, logger):
@@ -64,6 +125,19 @@ def _use_libsecret_if_needed():
         cookies._get_gnome_keyring_password = _keyring_via_libsecret
 
 
+# Which of YouTube's player scripts yt-dlp solves the JavaScript puzzle with.
+# Its own pick, "main", can't be solved today; the TV one can.
+PLAYER_SCRIPT = "tv"
+
+
+def youtube_args(**more):
+    """yt-dlp's YouTube settings. The player script is chosen only for the
+    app's own copy: a downloaded one is newer, and may have a better pick."""
+    if TOOLS_IN_USE is None:
+        more = dict({"player_js_variant": [PLAYER_SCRIPT]}, **more)
+    return {"youtube": more}
+
+
 def with_runtime(options):
     """yt-dlp options with the JavaScript engine this Raag provides."""
     if JS_RUNTIME:
@@ -83,7 +157,6 @@ class Quiet:
 
 _jar = None
 _ytm = None
-_ydl = None
 
 
 def need_account():
@@ -151,21 +224,6 @@ def public():
     return _public
 
 
-def ydl():
-    global _ydl
-    if _ydl is None:
-        options = {
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "format": QUALITY,
-            "logger": Quiet(),
-        }
-        with_login(options)
-        _ydl = yt_dlp.YoutubeDL(with_runtime(options))
-    return _ydl
-
-
 def big(thumbs):
     """Largest thumbnail, asking Google's image server for 544px."""
     if not thumbs:
@@ -202,11 +260,18 @@ def album_item(a):
 
 def cmd_search(q):
     m = ytm()
-    songs = [song(s) for s in m.search(q, filter="songs", limit=20) if s.get("videoId")]
-    albums = [album_item(a) for a in m.search(q, filter="albums", limit=10) if a.get("browseId")]
+    # Three requests at once: one after another they take three times as long.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        found = [
+            pool.submit(m.search, q, filter=kind, limit=limit)
+            for kind, limit in (("songs", 20), ("albums", 10), ("artists", 6))
+        ]
+        songs, albums, artists = (f.result() for f in found)
+    songs = [song(s) for s in songs if s.get("videoId")]
+    albums = [album_item(a) for a in albums if a.get("browseId")]
     artists = [
         {"browseId": a.get("browseId"), "name": a.get("artist") or a.get("title") or "", "thumb": big(a.get("thumbnails"))}
-        for a in m.search(q, filter="artists", limit=6)
+        for a in artists
         if a.get("browseId")
     ]
     return {"songs": songs, "albums": albums, "artists": artists}
@@ -257,18 +322,65 @@ def cmd_playlist(pid):
     }
 
 
-def cmd_stream(video_id):
-    info = ydl().extract_info(f"https://music.youtube.com/watch?v={video_id}", download=False)
-    return {
-        "url": info["url"],
-        "format": info.get("format_id"),
-        "abr": info.get("abr"),
-        "duration": info.get("duration"),
-        "headers": info.get("http_headers") or {},
-    }
-
-
 STREAM_QUALITY = "251/140/bestaudio"
+
+# The one source that gives audio without YouTube's JavaScript puzzle, which
+# takes seconds to try.
+FAST_CLIENT = "visionos"
+
+
+def song_url(vid):
+    return f"https://music.youtube.com/watch?v={vid}"
+
+
+def grab(options, vid):
+    """One try at downloading vid: (the file's path, YouTube's format id)."""
+    with yt_dlp.YoutubeDL(with_runtime(options)) as y:
+        info = y.extract_info(song_url(vid), download=True)
+        return y.prepare_filename(info), info.get("format_id")
+
+
+def quick(options, vid):
+    """Signed out, from FAST_CLIENT: no JavaScript puzzle to solve."""
+    return grab(dict(options, extractor_args={"youtube": {"player_client": [FAST_CLIENT]}}), vid)
+
+
+def signed_out(options, vid, fast):
+    """Without the login. With "fast", FAST_CLIENT is asked first, and the
+    usual way only if that fails. The usual way leaves FAST_CLIENT out, so
+    it doesn't break along with the shortcut."""
+    if fast:
+        try:
+            return quick(options, vid)
+        except yt_dlp.utils.DownloadError as e:
+            print(f"fast loading failed, trying the usual way: {e}", file=sys.stderr)
+            clear_partial(options, vid)
+    try:
+        return grab(dict(options, extractor_args=youtube_args(player_client=["default", "-" + FAST_CLIENT])), vid)
+    except yt_dlp.utils.DownloadError as e:
+        if fast:
+            raise
+        # Without a JavaScript engine the usual sources give nothing ("No
+        # player clients" or "Requested format is not available"): the
+        # shortcut needs none, so it is the last resort.
+        print(f"the usual way failed, trying the shortcut: {e}", file=sys.stderr)
+        clear_partial(options, vid)
+        return quick(options, vid)
+
+
+def signed_in(options, vid):
+    """With the login, from the sources yt-dlp picks for it: that is what
+    gets Premium quality, and songs only your account can hear."""
+    return grab(with_login(dict(options, extractor_args=youtube_args())), vid)
+
+
+def clear_partial(options, vid):
+    """Forget a half-finished try, so the next one can't carry on from
+    another format's bytes."""
+    out = os.path.dirname(options["outtmpl"])
+    for name in os.listdir(out):
+        if name.startswith(vid + ".") and name.endswith((".part", ".ytdl")):
+            os.remove(os.path.join(out, name))
 
 
 def cmd_fetch(arg):
@@ -289,18 +401,68 @@ def cmd_fetch(arg):
         "outtmpl": os.path.join(out, "%(id)s.%(ext)s"),
         "logger": Quiet(),
     }
-    with_login(options)
-    with yt_dlp.YoutubeDL(with_runtime(options)) as y:
-        info = y.extract_info(f"https://music.youtube.com/watch?v={vid}", download=True)
-        return {"path": y.prepare_filename(info)}
+    return {"path": play_audio(options, vid, arg.get("fast"))}
+
+
+def play_audio(options, vid, fast):
+    """A song to play. The login gets nothing better here (the formats are
+    the same), and its route is slower: so signed in, the quick way goes
+    first, and the login is for what that can't reach."""
+    if not ACCOUNT:
+        return signed_out(options, vid, fast)[0]
+    if fast:
+        try:
+            return quick(options, vid)[0]
+        except yt_dlp.utils.DownloadError as e:
+            print(f"fast loading failed, using the login: {e}", file=sys.stderr)
+            clear_partial(options, vid)
+        return signed_in(options, vid)[0]
+    try:
+        return signed_in(options, vid)[0]
+    except Exception as e:  # noqa: BLE001
+        print(f"loading with the login failed, trying without: {e}", file=sys.stderr)
+        clear_partial(options, vid)
+        return signed_out(options, vid, False)[0]
+
+
+def download_audio(options, vid, fast):
+    """A song to keep: (path, format id, why the login wasn't used). Signed
+    in, the login goes first (Premium quality); if that fails, the song is
+    still fetched without it, and the reason comes back."""
+    if not ACCOUNT:
+        return (*signed_out(options, vid, fast), None)
+    try:
+        return (*signed_in(options, vid), None)
+    except Exception as e:  # noqa: BLE001
+        why = f"{type(e).__name__}: {e}"
+        clear_partial(options, vid)
+        # Signed out there's no 141, only 128 kbps.
+        options = dict(options, format="140/bestaudio[ext=m4a]")
+        try:
+            return (*signed_out(options, vid, fast), why)
+        except Exception:
+            # Neither way: what went wrong with the account says more.
+            raise e from None
+
+
+def about(ask):
+    """Ask YouTube Music something about a song; if the login can't, ask
+    again without it."""
+    try:
+        return ask(ytm())
+    except Exception as e:  # noqa: BLE001
+        if not ACCOUNT:
+            raise
+        print(f"asking with the login failed, asking without: {e}", file=sys.stderr)
+        return ask(public())
 
 
 _albums = {}
 
 
-def album_of(browse_id):
+def album_of(browse_id, api=None):
     if browse_id not in _albums:
-        _albums[browse_id] = ytm().get_album(browse_id)
+        _albums[browse_id] = (api or ytm()).get_album(browse_id)
     return _albums[browse_id]
 
 
@@ -339,16 +501,16 @@ def seconds(length):
     return total or None
 
 
-def album_track(vid):
+def album_track(vid, api):
     """What to download for vid: the song itself, or for a music video the
     album version of the same song when YouTube Music has one (videos can
     have intros, skits and a widescreen thumbnail for a cover)."""
-    t = ytm().get_watch_playlist(videoId=vid, limit=1)["tracks"][0]
+    t = api.get_watch_playlist(videoId=vid, limit=1)["tracks"][0]
     if t.get("videoType") in (None, "MUSIC_VIDEO_TYPE_ATV"):
         return t
     other = t.get("counterpart") or {}
     if other.get("videoType") == "MUSIC_VIDEO_TYPE_ATV" and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", other.get("videoId") or ""):
-        return ytm().get_watch_playlist(videoId=other["videoId"], limit=1)["tracks"][0]
+        return api.get_watch_playlist(videoId=other["videoId"], limit=1)["tracks"][0]
     title = plain_title(t.get("title"))
     artists = [a.get("name") for a in t.get("artists") or [] if a.get("name")]
     if not title or not artists:
@@ -358,7 +520,7 @@ def album_track(vid):
     # The same title by one of the same artists; the closest length wins.
     matches = [
         s
-        for s in ytm().search(f"{title} {artists[0]}", filter="songs", limit=10)
+        for s in api.search(f"{title} {artists[0]}", filter="songs", limit=10)
         if s.get("videoId")
         and plain_title(s.get("title")) == title
         and wanted & {(a.get("name") or "").lower() for a in s.get("artists") or []}
@@ -366,14 +528,19 @@ def album_track(vid):
     if not matches:
         return t
     best = min(matches, key=lambda s: abs((s.get("duration_seconds") or 0) - (length or 0)))
-    return ytm().get_watch_playlist(videoId=best["videoId"], limit=1)["tracks"][0]
+    return api.get_watch_playlist(videoId=best["videoId"], limit=1)["tracks"][0]
 
 
 def lyrics_of(vid):
     """YouTube Music's lyrics for a song: {"lrc", "synced"} or None. Timed
     lyrics become LRC ("♪" marks an instrumental break)."""
-    lid = public().get_watch_playlist(videoId=vid, limit=1).get("lyrics")
-    found = public().get_lyrics(lid, timestamps=True) if lid else None
+    try:
+        lid = public().get_watch_playlist(videoId=vid, limit=1).get("lyrics")
+        found = public().get_lyrics(lid, timestamps=True) if lid else None
+    except (KeyError, IndexError, TypeError):
+        # ytmusicapi trips over some songs' data (a track without its
+        # "videoId"): for us that's a song without lyrics, not an error.
+        return None
     if not found or not found.get("lyrics"):
         return None
     lines = found["lyrics"]
@@ -471,6 +638,211 @@ def cmd_check():
     return missing
 
 
+# Updating yt-dlp, when the user asks: from PyPI only, each file checked
+# against the checksum PyPI lists, and tried out before it's used.
+INDEX = "https://pypi.org/pypi/"
+FILES = "https://files.pythonhosted.org/"
+LARGEST = 40 * 1024 * 1024
+TRY_OUT = """
+import sys
+folder = sys.argv[1]
+sys.path.insert(0, folder)
+import yt_dlp, yt_dlp.cookies, yt_dlp_ejs
+assert yt_dlp.__file__.startswith(folder) and yt_dlp_ejs.__file__.startswith(folder)
+yt_dlp.YoutubeDL({"quiet": True}).close()
+"""
+
+
+def get(url, host):
+    if not url.startswith(host):
+        raise ValueError(f"not from {host}")
+    with urllib.request.urlopen(url, timeout=30) as r:
+        if not r.geturl().startswith(host):
+            raise ValueError(f"sent elsewhere than {host}")
+        data = r.read(LARGEST + 1)
+    if len(data) > LARGEST:
+        raise ValueError("the download is far too big")
+    return data
+
+
+def release(name, version=None):
+    path = f"{name}/{version}/json" if version else f"{name}/json"
+    return json.loads(get(INDEX + path, INDEX))
+
+
+def wheel(meta):
+    """The release's pure-Python package, checked."""
+    found = [u for u in meta["urls"] if u["filename"].endswith("-py3-none-any.whl") and not u.get("yanked")]
+    if not found:
+        raise ValueError("this release has no package Raag can use")
+    data = get(found[0]["url"], FILES)
+    if hashlib.sha256(data).hexdigest() != found[0]["digests"]["sha256"]:
+        raise ValueError("the download doesn't match its checksum")
+    return data
+
+
+def unpack(data, folder):
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for name in z.namelist():
+            if name.startswith(("/", "\\")) or ".." in name.replace("\\", "/").split("/"):
+                raise ValueError("an unsafe file name in the download")
+        z.extractall(folder)
+
+
+def needs_newer_python(spec):
+    least = re.search(r">=\s*([0-9]+)\.([0-9]+)", spec or "")
+    return bool(least) and sys.version_info[:2] < (int(least[1]), int(least[2]))
+
+
+def cmd_update():
+    """Download the newest yt-dlp, with the solver it asks for."""
+    if not TOOLS:
+        raise ValueError("nowhere to keep the download")
+    using = yt_dlp.version.__version__
+    latest = release("yt-dlp")
+    version = latest["info"]["version"]
+    if not VERSION.fullmatch(version):
+        raise ValueError("an odd version number")
+    if version_key(version) <= version_key(using):
+        return {"version": using, "updated": False}
+    if needs_newer_python(latest["info"].get("requires_python")):
+        raise ValueError(f"yt-dlp {version} needs a newer Python than this app has")
+    pins = [re.match(r"yt-dlp-ejs==([0-9.]+)", r) for r in latest["info"].get("requires_dist") or []]
+    pin = next((m[1] for m in pins if m), None)
+    if not pin or not VERSION.fullmatch(pin):
+        raise ValueError(f"yt-dlp {version} doesn't say which solver it needs")
+    packages = [wheel(latest), wheel(release("yt-dlp-ejs", pin))]
+    os.makedirs(TOOLS, exist_ok=True)
+    staging = tempfile.mkdtemp(dir=TOOLS, prefix="new-")
+    try:
+        for data in packages:
+            unpack(data, staging)
+        tried = subprocess.run([sys.executable, "-I", "-B", "-c", TRY_OUT, staging], capture_output=True, timeout=60)
+        if tried.returncode:
+            raise ValueError(f"yt-dlp {version} doesn't run here, so Raag keeps {using}")
+        folder = os.path.join(TOOLS, version)
+        shutil.rmtree(folder, ignore_errors=True)
+        os.rename(staging, folder)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    pointer = os.path.join(TOOLS, "current")
+    with open(pointer + ".part", "w") as f:
+        f.write(version)
+    os.replace(pointer + ".part", pointer)
+    # The one in use stays: running helpers still load parts of it.
+    keep = {version, os.path.basename(TOOLS_IN_USE or "")}
+    for name in os.listdir(TOOLS):
+        path = os.path.join(TOOLS, name)
+        if os.path.isdir(path) and name not in keep:
+            shutil.rmtree(path, ignore_errors=True)
+    return {"version": version, "updated": True}
+
+
+def cmd_version():
+    return {"version": yt_dlp.version.__version__, "downloaded": TOOLS_IN_USE is not None}
+
+
+_upgrade_ydl = None
+_watching = None
+
+# Answers that mean "this song has nothing for us", not "something is wrong".
+GONE = ("Video unavailable", "Private video", "has been removed", "not available in your country")
+
+
+def watch_for_cancel(path):
+    """Quit at once when the file at path appears: the way Raag stops an
+    upgrade in the middle of a download. (Raag asks again, sees the file,
+    and is told "cancelled".)"""
+    global _watching
+    if _watching == path:
+        return
+    _watching = path
+    import threading
+    import time
+
+    def watch():
+        while True:
+            if os.path.exists(path):
+                os._exit(0)
+            time.sleep(0.2)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def upgrade_info(y, vid):
+    """What YouTube offers for vid, without choosing yet: (info, why not).
+    The one request for this song."""
+    try:
+        return y.extract_info(song_url(vid), download=False, process=False), None
+    except yt_dlp.utils.DownloadError as e:
+        if any(g in str(e) for g in GONE):
+            return None, "nobetter"
+        raise
+
+
+def upgrade_fits(info, seconds):
+    """"ok", "nobetter" (no 141) or "other" (another length) for info."""
+    if not any(f.get("format_id") == "141" for f in info.get("formats") or []):
+        return "nobetter"
+    if info.get("duration") and abs(info["duration"] - seconds) > 2:
+        return "other"
+    return "ok"
+
+
+def cmd_upgrade(arg):
+    """Download the 256 kbps version (itag 141) of a song Raag has at a lower
+    quality, only if there is one of the same length. Signed in only, 141
+    only: never the 128 kbps that downloads fall back to, which would spend
+    data for nothing. One YoutubeDL for the whole run, so the browser's login
+    is read once."""
+    global _upgrade_ydl
+    vid, out = arg["videoId"], arg["dir"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", vid):
+        raise ValueError("not a YouTube Music song")
+    need_account()
+    watch_for_cancel(arg["cancel"])
+    if os.path.exists(arg["cancel"]):
+        return {"status": "cancelled"}
+    if _upgrade_ydl is None:
+        options = with_login(
+            {
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "format": "141",
+                "outtmpl": os.path.join(out, "%(id)s.%(ext)s"),
+                "logger": Quiet(),
+                "extractor_args": youtube_args(),
+            }
+        )
+        _upgrade_ydl = yt_dlp.YoutubeDL(with_runtime(options))
+    y = _upgrade_ydl
+    seconds = arg["seconds"]
+    info, fits = upgrade_info(y, vid)
+    if info is not None:
+        fits = upgrade_fits(info, seconds)
+    if fits != "ok":
+        # A music video may have an album version with its own address
+        # (the one a download would have used): look once.
+        other = None
+        if fits != "nobetter" or info is not None:
+            try:
+                other = about(lambda api: album_track(vid, api)).get("videoId")
+            except Exception:  # noqa: BLE001
+                other = None
+        if not other or other == vid:
+            return {"status": fits}
+        vid = other
+        info, fits = upgrade_info(y, vid)
+        fits = fits or upgrade_fits(info, seconds)
+        if fits != "ok":
+            return {"status": fits}
+    clear_partial({"outtmpl": os.path.join(out, "x")}, vid)
+    done = y.process_ie_result(info, download=True)
+    path = y.prepare_filename(done)
+    return {"status": "upgraded", "path": path, "format": done.get("format_id"), "videoId": vid}
+
+
 def cmd_download(arg):
     """Download one song, tagged and with its cover, into arg["dir"]; Raag
     moves it into the library afterwards. AAC: 256 kbps (itag 141) when
@@ -479,7 +851,7 @@ def cmd_download(arg):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", vid):
         raise ValueError("not a YouTube Music song")
     asked = vid
-    t = album_track(vid)
+    t = about(lambda api: album_track(vid, api))
     vid = t.get("videoId") or vid
     artists = [a.get("name") for a in t.get("artists") or [] if a.get("name")]
     album = t.get("album") or {}
@@ -490,7 +862,7 @@ def cmd_download(arg):
     meta = {"title": title, "artists": artists, "album": album.get("name"), "albumArtist": names(artists[:1]), "track": None, "tracks": None, "year": None}
     thumb = big(t.get("thumbnail"))
     if album.get("id"):
-        a = album_of(album["id"])
+        a = about(lambda api: album_of(album["id"], api))
         meta["albumArtist"] = names([x.get("name") for x in a.get("artists") or []]) or meta["albumArtist"]
         meta["year"] = a.get("year")
         meta["tracks"] = len(a.get("tracks") or []) or None
@@ -507,10 +879,7 @@ def cmd_download(arg):
         "outtmpl": os.path.join(out, "%(id)s.%(ext)s"),
         "logger": Quiet(),
     }
-    with_login(options)
-    with yt_dlp.YoutubeDL(with_runtime(options)) as y:
-        info = y.extract_info(f"https://music.youtube.com/watch?v={vid}", download=True)
-        path = y.prepare_filename(info)
+    path, itag, why = download_audio(options, vid, arg.get("fast"))
     from mutagen.mp4 import MP4, MP4Cover
 
     tags = MP4(path)
@@ -540,7 +909,7 @@ def cmd_download(arg):
             lyrics = lyrics_of(vid)
         except Exception:
             pass  # the song matters more than its lyrics
-    return dict(meta, path=path, lyrics=lyrics)
+    return dict(meta, path=path, lyrics=lyrics, format=itag, signedOut=why)
 
 
 COMMANDS = {
@@ -550,11 +919,13 @@ COMMANDS = {
     "liked": lambda r: cmd_liked(),
     "playlists": lambda r: cmd_playlists(),
     "playlist": lambda r: cmd_playlist(r["arg"]),
-    "stream": lambda r: cmd_stream(r["arg"]),
     "download": lambda r: cmd_download(r["arg"]),
+    "upgrade": lambda r: cmd_upgrade(r["arg"]),
     "fetch": lambda r: cmd_fetch(r["arg"]),
     "lyrics": lambda r: cmd_lyrics(r["arg"]),
     "check": lambda r: cmd_check(),
+    "update": lambda r: cmd_update(),
+    "version": lambda r: cmd_version(),
 }
 
 

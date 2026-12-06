@@ -118,6 +118,13 @@ impl Vibe {
         self.wakers.borrow_mut().push(Box::new(f));
     }
 
+    /// Something about how things move changed: let stopped animations look
+    /// again.
+    pub fn poke(&self) {
+        self.animating.set(true);
+        self.wake();
+    }
+
     fn wake(&self) {
         let wakers = std::mem::take(&mut *self.wakers.borrow_mut());
         let mut alive: Vec<Waker> = wakers.into_iter().filter(|f| f()).collect();
@@ -320,13 +327,15 @@ impl Vibe {
             }
         }
         self.energy.set(energy / BARS as f32);
-        let bass_target = if playing && n > 2 {
+        let bass_target = if playing && motion && n > 2 {
             ((norm(raw[0].max(raw[1])) - 0.35) / 0.65).max(0.0)
         } else {
             0.0
         };
         let bass = self.bass.get();
-        let bass = if bass_target > bass {
+        let bass = if !motion {
+            0.0
+        } else if bass_target > bass {
             bass + (bass_target - bass) * (dt * 30.0).min(1.0)
         } else {
             (bass - dt * 2.2).max(bass_target)

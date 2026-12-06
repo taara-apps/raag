@@ -35,8 +35,9 @@ configure_file(
 )
 
 icons = 'icons' / 'hicolor'
+# Development builds wear construction stripes, to tell them from a release.
 install_data(
-  icons / 'scalable' / 'apps' / (base_id + '.svg'),
+  icons / 'scalable' / 'apps' / (app_id + '.svg'),
   install_dir: datadir / icons / 'scalable' / 'apps',
   rename: app_id + '.svg',
 )

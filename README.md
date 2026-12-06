@@ -53,10 +53,18 @@ free and open source under the GNU General Public License, version 3 or later
 
 **Listening**
 
-- Learns from the songs you finish and skip, by time of day, and fades old
-  habits out over two weeks. That builds the Mixes, a smart shuffle
-  that avoids back-to-back artists, and "Keep the Music Going" radio when the
-  queue ends.
+- Learns from the songs you finish and skip with Next, by time of day, and
+  fades old habits out over two weeks. Favourites count for a little more, and
+  a song just played takes a few days' rest. That builds the Mixes, a smart
+  shuffle that avoids back-to-back artists, and "Keep the Music Going" radio
+  when the queue ends, with room in it for songs you rarely play.
+- Prefer your shuffle without opinions? Preferences → Playback → Plain Random
+  Shuffle.
+- Finds songs that sound alike by listening to them in the background.
+  Preferences → Library → Listening Detail chooses how closely: **Quick** (the
+  default) hears a minute of each for tempo and energy; **Detailed** hears the
+  whole song with the [bliss](https://github.com/Polochon-street/bliss-rs)
+  library, for about three times the work, and can also spot calm songs.
 - Gapless playback, media keys and GNOME's media controls (MPRIS).
 - Audio Output panel: choose the output (PipeWire, including Bluetooth devices
   with their battery level), stereo or mono, balance and live level meters.
@@ -135,7 +143,7 @@ sudo dnf install git gcc rust cargo blueprint-compiler gtk4-devel libadwaita-dev
 ```sh
 sudo apt install git curl build-essential pkg-config blueprint-compiler libgtk-4-dev libadwaita-1-dev \
     libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-    gstreamer1.0-libav libglib2.0-bin pipewire-bin
+    gstreamer1.0-libav gstreamer1.0-pulseaudio gstreamer1.0-tools libglib2.0-bin pipewire-bin
 ```
 
 Then install Rust with rustup (above): Ubuntu's packaged Rust is too old.
@@ -144,7 +152,7 @@ On Debian testing, `sudo apt install cargo` is new enough.
 **Arch Linux, Manjaro and EndeavourOS**
 
 ```sh
-sudo pacman -S --needed git base-devel rust blueprint-compiler gtk4 libadwaita gstreamer \
+sudo pacman -S --needed git base-devel rust blueprint-compiler glib2-devel gtk4 libadwaita gstreamer \
     gst-plugins-base gst-plugins-good gst-libav pipewire
 ```
 
@@ -165,8 +173,9 @@ libav plugins, `glib-compile-schemas` and `pw-dump`, plus Rust from rustup.
 ```sh
 git clone https://github.com/taara-apps/raag.git
 cd raag
-cargo run --release          # try it without installing
-./scripts/install-local.sh   # install for your user
+./scripts/install-local.sh --check   # can this computer build it? (changes nothing)
+cargo run --release                  # try it without installing
+./scripts/install-local.sh           # install for your user
 ```
 
 Raag builds with Meson, which runs Cargo and installs the launcher, icon,
@@ -190,17 +199,33 @@ GNOME's media controls. Nothing is installed system-wide and it needs no
 
 Before building, it looks at what's already there and tells you:
 
-- an earlier install in `~/.local` is updated in place;
+- an earlier install in `~/.local` is updated in place, after asking;
 - the app's old install from when it was called Cadence is removed, and an
   old Cadence library is pointed out (never deleted);
-- other copies of Raag (a Flatpak, a system package or `cargo install`) are
-  reported, since they could start instead of this one;
-- missing or too-old libraries are listed before a long build fails.
+- if Raag is already there some other way (a Flatpak, a system package or
+  `cargo install`), it stops and says so rather than adding a second copy;
+  you can still say yes to a second copy. `--yes` takes the safe answers
+  (update; never add a copy);
+- missing or too-old libraries (and Rust, a C compiler, the GStreamer plugins
+  Raag needs) are listed together before a long build fails;
+- afterwards it checks that the installed program finds its libraries.
 
 The launcher starts Raag by its full path, so it works even if `~/.local/bin`
 isn't on your `PATH`.
 
+If the build fails, its whole output is kept in `~/.cache/raag-install.log`;
+send the last forty lines (`tail -n 40 ~/.cache/raag-install.log`) when you
+ask for help. `./scripts/install-local.sh --check` lists everything this
+computer is missing, with the install command for your distro. The script
+never uses `sudo`: it prints the command and you run it.
+
 To update, pull the latest code and run `./scripts/install-local.sh` again.
+
+Raag can also tell you when a newer version is out: main menu → Check for
+Updates…. It says it is about to connect to GitHub and waits for your yes,
+then shows what's new, how big the download is and how the disk space
+changes, and how to update the way you installed it. It never downloads or
+installs anything itself.
 Your library and settings carry over.
 
 ### Uninstall
@@ -317,6 +342,8 @@ That keeps the window responsive without locks around shared state.
   versions. `watcher.rs` notices new files, `organize.rs` and `import.rs` move
   them, and `lyrics.rs` and `lrclib.rs` find lyrics (YouTube Music's come
   through the helper).
+- `sound.rs` measures how songs sound the quick way, `tone.rs` with
+  `bliss-audio`.
 - `lyrics_index.rs` keeps every song's lyrics in memory for search, in their
   own script and in Latin letters.
 
@@ -363,7 +390,9 @@ That keeps the window responsive without locks around shared state.
 
 - Raag runs a small Python helper with `ytmusicapi` and `yt-dlp`. In the
   Flatpak they're bundled, with QuickJS for YouTube's JavaScript challenges;
-  elsewhere the helper uses the Python of your own gytmdl install, and Deno.
+  elsewhere the helper uses the private Python environment the install scripts
+  make in `~/.local/share/raag/youtube-env` (with Deno), or else the Python of
+  your own gytmdl install.
   The helper starts with `-I`, so it ignores your environment and current
   folder.
 - Raag and the helper talk in JSON lines over stdin and stdout, one request at
@@ -394,6 +423,11 @@ network connections until you turn it off. After that:
   to YouTube Music when that's on. You can turn this off on its own.
 - **YouTube Music**: only when **Use YouTube Music** is on. Without an
   account, no browser data is read.
+- **Updating YouTube tools**: only when you press **Update** under
+  Preferences → Online → YouTube Tools. Raag then downloads the newest
+  `yt-dlp` and its solver from pypi.org, checks them against PyPI's
+  checksums and runs them. **Use Bundled** goes back to the versions that
+  came with Raag.
 - **Signing in**: your login is read from your browser's cookie store when
   needed and kept in memory only. It is never written to a file.
 
@@ -402,10 +436,12 @@ There is no telemetry, no account with Raag, and no server of its own.
 ## YouTube Music
 
 Search all of YouTube Music, stream it and download what you want to keep.
-The Flatpak has everything this needs. Running Raag outside a Flatpak, it
-needs [gytmdl](https://github.com/glomatico/gytmdl) installed with pipx (Raag
-uses its Python, which comes with `ytmusicapi` and `yt-dlp`), and Deno for
-YouTube's JavaScript challenges.
+The Flatpak has everything this needs. The install scripts (`install.sh` in a
+release, `scripts/install-local.sh` from source) set it all up for you in
+`~/.local/share/raag/youtube-env`: `ytmusicapi`, `yt-dlp` and Deno for
+YouTube's JavaScript challenges, about 140 MB, nothing outside that folder.
+Add `--no-youtube` to skip it. If you'd rather, a
+[gytmdl](https://github.com/glomatico/gytmdl) installed with pipx works too.
 
 - Downloads are tagged with title, artists, album, track number, year and
   cover, and filed as `Album Artist/Album/NN Title.m4a`. Existing files are
@@ -417,8 +453,8 @@ YouTube's JavaScript challenges.
   you're signed in to music.youtube.com with: Firefox or a browser built on it
   (LibreWolf, Zen, Floorp, Waterfox), or Brave, Chrome, Chromium, Edge, Opera,
   Vivaldi or Whale, installed natively, as a Flatpak or as a Snap.
-  Outside the Flatpak, Chromium-based browsers also need
-  `pipx inject gytmdl secretstorage`.
+  Outside the Flatpak, Chromium-based browsers also need `secretstorage`; the
+  install scripts include it (with gytmdl: `pipx inject gytmdl secretstorage`).
 - Downloads go to `~/Music/Music Download/YouTube Music/`.
 - This is unofficial, and using it goes against YouTube's Terms of Service.
 
@@ -484,5 +520,9 @@ copy of Raag, or a program changed from it or built on its code, you have to
 share its source code too, under the same licence, so the people you give it
 to get the same freedoms you had. Changes you keep to yourself and never share
 don't have to be published.
+
+One library Raag is built with, `bliss-audio`, is under version 3 of that
+licence only. Raag's own code stays "3 or later", but a built copy of Raag, as
+a whole, is shared under version 3.
 
 Raag comes with no warranty. See [`COPYING`](COPYING) for the full terms.

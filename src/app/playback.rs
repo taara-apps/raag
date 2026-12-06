@@ -38,12 +38,18 @@ impl Ctx {
     pub fn with_brain<R>(&self, f: impl FnOnce(&Brain) -> R) -> R {
         let lib = self.lib.borrow();
         let stats = self.stats.borrow();
-        f(&Brain::new(&lib, &stats, now()))
+        let favs = self.favs.borrow();
+        f(&Brain::new(&lib, &stats, now()).with_favs(&favs))
     }
 
-    pub(crate) fn smart_shuffle(&self, ids: &[i64], first: Option<i64>) -> Vec<i64> {
+    pub(crate) fn smart_shuffle(&self, ids: &[i64], after: Option<i64>) -> Vec<i64> {
         let mut rng = self.rng.borrow_mut();
-        self.with_brain(|b| b.smart_shuffle(ids, first, &mut rng))
+        if self.pref_bool("plain-shuffle") {
+            let mut mix: Vec<i64> = ids.iter().copied().filter(|i| Some(*i) != after).collect();
+            rng.shuffle(&mut mix);
+            return mix;
+        }
+        self.with_brain(|b| b.smart_shuffle(ids, after, &mut rng))
     }
 
     pub(crate) fn more_like(&self, queue: &[i64]) -> Vec<i64> {
@@ -61,9 +67,15 @@ impl Ctx {
         if ids.is_empty() {
             return;
         }
-        self.home_started(&ids);
-        *self.source.borrow_mut() = source.to_string();
+        self.start_queue(&ids, source);
         self.player.play_queue(ids, start);
+    }
+
+    /// What goes with starting any new queue.
+    fn start_queue(&self, ids: &[i64], source: &str) {
+        self.home_started(ids);
+        *self.source.borrow_mut() = source.to_string();
+        self.ui().np.new_queue();
     }
 
     /// Play from a list, or toggle pause if that song is already playing.
@@ -87,8 +99,12 @@ impl Ctx {
     }
 
     pub fn shuffle_ids(&self, ids: &[i64], source: &str) {
+        if ids.is_empty() {
+            return;
+        }
         let mixed = self.smart_shuffle(ids, None);
-        self.play_ids(mixed, 0, source);
+        self.start_queue(&mixed, source);
+        self.player.play_shuffled(mixed, ids.to_vec());
     }
 
     pub fn shuffle_all(&self) {
@@ -108,8 +124,7 @@ impl Ctx {
             .map(|t| format!("{} Radio", t.title))
             .unwrap_or_default();
         self.play_ids(ids, 0, &name);
-        self.ui()
-            .toast("Started a radio of similar artists and collaborators");
+        self.ui().toast("Started a radio of similar songs");
     }
 
     /// Up Next → Related: songs that go with the one playing, not queued.
@@ -163,6 +178,25 @@ impl Ctx {
             .button_label("Undo")
             .timeout(4)
             .build();
+        self.undo_adding(toast, at, ids);
+    }
+
+    /// Put songs right after the playing one, with Undo.
+    pub fn play_next(&self, ids: &[i64], label: &str) {
+        if ids.is_empty() {
+            return;
+        }
+        let at = self.player.enqueue_next_many(ids);
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&format!("{label} will play next")))
+            .button_label("Undo")
+            .timeout(4)
+            .build();
+        self.undo_adding(toast, at, ids);
+    }
+
+    /// Show `toast`; its button takes the songs added at `at` out again.
+    fn undo_adding(&self, toast: adw::Toast, at: usize, ids: &[i64]) {
         let (player, ids) = (self.player.clone(), ids.to_vec());
         toast.connect_button_clicked(move |_| {
             // Only if they're still where they were put.
@@ -192,11 +226,6 @@ impl Ctx {
         let player = self.player.clone();
         toast.connect_button_clicked(move |_| player.enqueue(&gone));
         self.ui().add_toast(toast);
-    }
-
-    pub fn enqueue(&self, ids: &[i64], label: &str) {
-        self.player.enqueue(ids);
-        self.ui().toast(&format!("“{label}” added to queue"));
     }
 
     pub fn set_shuffle(&self, on: bool) {
@@ -262,7 +291,9 @@ impl Ctx {
                 if self.ui().window.is_visible() {
                     self.ui().set_position(*pos_ms, *dur_ms);
                     self.ui().home.position(self, *pos_ms);
-                    crate::ui::eq::step();
+                    if self.vibe.motion.get() {
+                        crate::ui::eq::step();
+                    }
                 }
                 if let Some(m) = self.mpris.borrow().as_ref() {
                     m.set_position(mpris_server::Time::from_millis(*pos_ms as i64));
@@ -308,6 +339,23 @@ impl Ctx {
                 });
             }
             PlayerEvent::Error(e) => self.ui().toast(e),
+            PlayerEvent::CantPlay { id, missing } => {
+                let title = self
+                    .lib
+                    .borrow()
+                    .get(*id)
+                    .map(|t| t.title.clone())
+                    .unwrap_or_else(|| "this song".into());
+                if *missing {
+                    self.ui().toast(&format!(
+                        "Couldn’t find “{title}”: its file was moved or deleted"
+                    ));
+                    // Take it out of the library (and find it if it moved).
+                    self.scan();
+                } else {
+                    self.ui().toast(&format!("Couldn’t play “{title}”"));
+                }
+            }
         }
     }
 

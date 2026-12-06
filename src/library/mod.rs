@@ -11,6 +11,8 @@ pub mod organize;
 pub mod scanner;
 pub mod sound;
 pub mod tags;
+pub mod tone;
+pub mod upgrade;
 pub mod watcher;
 
 use std::collections::HashMap;
@@ -33,6 +35,8 @@ pub struct Track {
     pub album: String,
     pub album_artist: Option<String>,
     pub track_no: u32,
+    /// 1 unless the file says otherwise.
+    pub disc_no: u32,
     pub year: Option<i32>,
     pub duration_ms: u64,
     pub bitrate: u32,
@@ -63,6 +67,8 @@ pub struct Traits {
     pub bpm: Option<u32>,
     pub language: Option<String>,
     pub sound: Option<Sound>,
+    /// The detailed listen, when that's the one chosen.
+    pub tone: Option<tone::Tone>,
 }
 
 /// How a song sounds, measured from the audio (see `library::sound`).
@@ -101,6 +107,7 @@ impl Traits {
             bpm,
             language: low(language),
             sound: None,
+            tone: None,
         }
     }
 
@@ -113,8 +120,9 @@ impl Traits {
     }
 
     /// How alike two songs are, from 0 (nothing in common, or nothing
-    /// known) to about 4.
-    pub fn likeness(&self, other: &Traits) -> f32 {
+    /// known) to about 5. `typical` is how far apart two songs of this
+    /// library usually are in tone (`Library::typical_distance`).
+    pub fn likeness(&self, other: &Traits, typical: f32) -> f32 {
         let mut like = 0.0;
         if !self.genres.is_empty() && !other.genres.is_empty() {
             let shared = self
@@ -130,6 +138,12 @@ impl Traits {
         }
         if self.language.is_some() && self.language == other.language {
             like += 0.4;
+        }
+        // Both heard in detail: closer than usual counts, the closer the
+        // more. Otherwise the quick measures and tagged tempo.
+        if let (Some(a), Some(b)) = (self.tone, other.tone) {
+            like += 2.5 * (1.0 - a.distance(&b) / typical.max(1e-3)).clamp(0.0, 1.0);
+            return like;
         }
         if let (Some(a), Some(b)) = (self.tempo(), other.tempo()) {
             like += 0.8 * tempo_closeness(a, b);
@@ -200,6 +214,7 @@ impl Track {
             album,
             album_artist: None,
             track_no: 1,
+            disc_no: 1,
             year: None,
             duration_ms,
             bitrate: 0,
@@ -245,12 +260,13 @@ impl Track {
     }
 
     pub fn is_chill(&self) -> bool {
-        self.versions.iter().any(|v| {
+        let said = self.versions.iter().any(|v| {
             matches!(
                 v.as_str(),
                 "Lofi" | "Slowed" | "Reverb" | "Acoustic" | "Unplugged"
             )
-        })
+        });
+        said || self.traits.tone.is_some_and(|t| t.is_calm())
     }
 
     pub fn is_remix(&self) -> bool {
@@ -323,19 +339,45 @@ pub struct Library {
     by_path: HashMap<std::path::PathBuf, i64>,
     /// Songs being streamed from YouTube Music (negative ids).
     pub online: HashMap<i64, Track>,
+    typical: std::cell::OnceCell<f32>,
 }
 
 impl Library {
+    /// The detailed listens (from the database) onto their songs.
+    pub fn apply_tones(&mut self, tones: &[(i64, tone::Tone)]) {
+        self.typical.take();
+        for (id, t) in tones {
+            if let Some(i) = self.index.get(id) {
+                self.tracks[*i].traits.tone = Some(*t);
+            }
+        }
+    }
+
+    /// The middle distance between the tones of two songs here, from a few
+    /// thousand pairs. Worked out when first asked.
+    pub fn typical_distance(&self) -> f32 {
+        *self.typical.get_or_init(|| {
+            let heard: Vec<tone::Tone> = self.tracks.iter().filter_map(|t| t.traits.tone).collect();
+            if heard.len() < 2 {
+                return 1.0;
+            }
+            let mut rng = fastrand::Rng::with_seed(1);
+            let mut apart: Vec<f32> = (0..2000)
+                .map(|_| {
+                    let a = heard[rng.usize(..heard.len())];
+                    a.distance(&heard[rng.usize(..heard.len())])
+                })
+                .filter(|d| *d > 0.0)
+                .collect();
+            apart.sort_by(f32::total_cmp);
+            apart.get(apart.len() / 2).copied().unwrap_or(1.0)
+        })
+    }
+
     /// Measured sounds (from the database) onto their songs.
     pub fn apply_sounds(&mut self, sounds: &[(i64, Sound)]) {
-        let at: HashMap<i64, usize> = self
-            .tracks
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (t.id, i))
-            .collect();
         for (id, s) in sounds {
-            if let Some(i) = at.get(id) {
+            if let Some(i) = self.index.get(id) {
                 self.tracks[*i].traits.sound = Some(*s);
             }
         }
@@ -483,6 +525,7 @@ impl Library {
                 album,
                 album_artist: row.album_artist.clone(),
                 track_no: row.track_no.unwrap_or(1),
+                disc_no: row.disc_no.filter(|d| *d > 0).unwrap_or(1),
                 year: row.year,
                 duration_ms: row.duration_ms,
                 bitrate: row.bitrate,
@@ -563,8 +606,11 @@ impl Library {
         let mut albums: Vec<Album> = map
             .into_values()
             .map(|mut a| {
-                a.tracks
-                    .sort_by_key(|id| self.get(*id).map(|t| t.track_no).unwrap_or(0));
+                a.tracks.sort_by_key(|id| {
+                    self.get(*id)
+                        .map(|t| (t.disc_no, t.track_no))
+                        .unwrap_or_default()
+                });
                 a.is_single = a.tracks.len() == 1;
                 a
             })
@@ -740,6 +786,22 @@ mod tests {
     }
 
     #[test]
+    fn albums_play_disc_by_disc() {
+        let song = |id: i64, disc: Option<u32>, track: u32| TrackRow {
+            album: Some("Two Discs".into()),
+            disc_no: disc,
+            track_no: Some(track),
+            ..row(id, "Band")
+        };
+        let lib = Library::build(vec![
+            song(1, Some(2), 1),
+            song(2, None, 2),
+            song(3, Some(1), 1),
+        ]);
+        assert_eq!(lib.albums[0].tracks, [3, 2, 1]);
+    }
+
+    #[test]
     fn misspelt_artists_merge_and_others_dont() {
         let lib = Library::build(vec![
             row(1, "Gurlez Akhtar"),
@@ -784,10 +846,14 @@ mod tests {
         let ballad = Traits::from_tags(Some("Romantic"), Some("Calm"), Some(70), None);
         assert_eq!(rap.genres, ["punjabi", "hip hop"]);
         // Same genre, same mood, double time.
-        assert!(rap.likeness(&rap2) > 2.5, "{}", rap.likeness(&rap2));
-        assert_eq!(rap.likeness(&ballad), 0.0);
+        assert!(
+            rap.likeness(&rap2, 1.0) > 2.5,
+            "{}",
+            rap.likeness(&rap2, 1.0)
+        );
+        assert_eq!(rap.likeness(&ballad, 1.0), 0.0);
         // Nothing known, nothing in common.
-        assert_eq!(Traits::default().likeness(&rap), 0.0);
+        assert_eq!(Traits::default().likeness(&rap, 1.0), 0.0);
         // The measured sound counts too, and its tempo wins over the tag.
         let loud = |e| Traits {
             sound: Some(Sound {
@@ -799,6 +865,26 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(loud(0.8).tempo(), Some(128.0));
-        assert!(loud(0.8).likeness(&loud(0.75)) > loud(0.8).likeness(&loud(0.2)));
+        assert!(loud(0.8).likeness(&loud(0.75), 1.0) > loud(0.8).likeness(&loud(0.2), 1.0));
+    }
+
+    #[test]
+    fn a_detailed_listen_takes_over_when_both_have_one() {
+        let heard = |v: f32| Traits {
+            bpm: Some(120),
+            tone: Some(tone::Tone {
+                features: [v; tone::FEATURES],
+            }),
+            ..Default::default()
+        };
+        let near = heard(0.0).likeness(&heard(0.05), 2.0);
+        let far = heard(0.0).likeness(&heard(0.6), 2.0);
+        assert!(near > far + 1.0, "{near} {far}");
+        // Only one heard in detail: the tagged tempo still counts.
+        let tagged = Traits {
+            bpm: Some(120),
+            ..Default::default()
+        };
+        assert!((heard(0.0).likeness(&tagged, 2.0) - 0.8).abs() < 1e-6);
     }
 }

@@ -90,6 +90,15 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.1" date="2026-12-06">
+      <description>
+        <p>YouTube Music works again with the installer's tools, and online features wait for your yes.</p>
+        <ul>
+          <li>Fixed streaming, downloads and Upgrade Audio Quality failing with the newest yt-dlp (the installer's YouTube Music tools)</li>
+          <li>Download Synced Lyrics and Use YouTube Music now start off, so turning off Work Offline no longer switches both on at once. Settings you already have are kept</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-06">
       <description>
         <p>A smarter Home, better YouTube Music downloads, and an easier install.</p>

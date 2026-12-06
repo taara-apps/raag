@@ -133,7 +133,11 @@ PLAYER_SCRIPT = "tv"
 def youtube_args(**more):
     """yt-dlp's YouTube settings. The player script is chosen only for the
     app's own copy: a downloaded one is newer, and may have a better pick."""
-    if TOOLS_IN_USE is None:
+    # Only the yt-dlp that came in the Flatpak (the one that runs with its
+    # bundled JavaScript engine) is told which player script to use. Any
+    # other yt-dlp (the install script's, gytmdl's) is newer or unknown, and
+    # some versions don't have this choice at all: they pick for themselves.
+    if TOOLS_IN_USE is None and JS_RUNTIME == "quickjs":
         more = dict({"player_js_variant": [PLAYER_SCRIPT]}, **more)
     return {"youtube": more}
 

@@ -3576,7 +3576,7 @@ fn check_updates(ctx: &Rc<Ctx>) {
     }
     let ask = adw::AlertDialog::builder()
         .heading("Check for Updates?")
-        .body("Raag will connect to GitHub for a moment to look for a newer version. GitHub sees your internet address and that you asked; nothing about you or your music is sent. Nothing is downloaded or installed.")
+        .body("Raag will connect to GitHub for a moment to look for a newer version. GitHub sees your internet address and that you asked; nothing about you or your music is sent. Nothing is downloaded or installed unless you then choose to.")
         .build();
     ask.add_responses(&[("cancel", "Cancel"), ("check", "Check")]);
     ask.set_response_appearance("check", adw::ResponseAppearance::Suggested);
@@ -3644,11 +3644,16 @@ fn update_dialog(
         None => "Download: this release has no file for your kind of install".to_string(),
     };
     let disk = update::disk_change(now, u.installed, size);
+    let can_install = u.file.is_some();
+    let how = if can_install {
+        "Download and Install fetches it from this project’s GitHub release, checks it against the release’s checksums, and updates this copy. Your library and settings are kept. Then reopen Raag to use it.".to_string()
+    } else {
+        update::how_to(kind, u)
+    };
     let mut body = format!(
-        "You have {}; {} is out.\n\n{download}\n{disk}\n\n{}",
+        "You have {}; {} is out.\n\n{download}\n{disk}\n\n{how}",
         env!("CARGO_PKG_VERSION"),
         u.version,
-        update::how_to(kind, u)
     );
     if kind == update::Kind::Source {
         body.push_str("\n\nBuilding needs a few GB of free space while it works.");
@@ -3657,8 +3662,15 @@ fn update_dialog(
         .heading(format!("Raag {} Is Available", u.version))
         .body(body)
         .build();
-    alert.add_responses(&[("close", "Close"), ("page", "Open Release Page")]);
-    alert.set_response_appearance("page", adw::ResponseAppearance::Suggested);
+    alert.add_response("close", "Close");
+    alert.add_response("page", "Open Release Page");
+    if can_install {
+        alert.add_response("install", "Download and Install");
+        alert.set_response_appearance("install", adw::ResponseAppearance::Suggested);
+        alert.set_default_response(Some("install"));
+    } else {
+        alert.set_response_appearance("page", adw::ResponseAppearance::Suggested);
+    }
     alert.set_close_response("close");
     let notes = gtk::Label::builder()
         .label(&u.notes)
@@ -3677,12 +3689,86 @@ fn update_dialog(
         alert.set_extra_child(Some(&sw));
     }
     let page = u.page.clone();
-    alert.connect_response(None, move |_, response| {
-        if response == "page" {
+    let files = u.file.clone();
+    let version = u.version.clone();
+    let c = ctx.clone();
+    alert.connect_response(None, move |_, response| match response {
+        "page" => {
             gtk::UriLauncher::new(&page).launch(gtk::Window::NONE, gio::Cancellable::NONE, |_| {});
         }
+        "install" => {
+            if let Some(files) = files.clone() {
+                install_update(&c, files, version.clone(), page.clone());
+            }
+        }
+        _ => {}
     });
     alert.present(Some(&ctx.ui().window));
+}
+
+/// Download and Install: fetch, check and install the new ready-built Raag
+/// off the main loop, then say how it went.
+fn install_update(
+    ctx: &Rc<Ctx>,
+    files: crate::update::InstallFiles,
+    version: String,
+    page: String,
+) {
+    let c = ctx.clone();
+    glib::spawn_future_local(async move {
+        c.ui()
+            .set_busy(Some(format!("Updating to Raag {version}…")));
+        let work = glib::user_cache_dir().join("raag").join("update");
+        let (f, v) = (files.clone(), version.clone());
+        let done = gio::spawn_blocking(move || crate::update::install(&f, &v, &work)).await;
+        c.ui().set_busy(None);
+        let window = c.ui().window.clone();
+        match done {
+            Ok(Ok(())) => {
+                let alert = adw::AlertDialog::builder()
+                    .heading("Raag Is Updated")
+                    .body(format!(
+                        "Raag {version} is installed. Quit and open Raag again to use it; your library and settings are as you left them."
+                    ))
+                    .build();
+                alert.add_responses(&[("later", "Later"), ("quit", "Quit Raag")]);
+                alert.set_response_appearance("quit", adw::ResponseAppearance::Suggested);
+                alert.set_close_response("later");
+                let c2 = c.clone();
+                alert.connect_response(None, move |_, r| {
+                    if r == "quit" {
+                        c2.app.quit();
+                    }
+                });
+                alert.present(Some(&window));
+            }
+            other => {
+                let why = match other {
+                    Ok(Err(e)) => e,
+                    _ => "something went wrong".to_string(),
+                };
+                crate::log::warn(&format!("update to {version} failed: {why}"));
+                let alert = adw::AlertDialog::builder()
+                    .heading("Couldn’t Update Raag")
+                    .body(format!(
+                        "Nothing was changed: {why}. You can try again, or download it yourself from the release page."
+                    ))
+                    .build();
+                alert.add_responses(&[("close", "Close"), ("page", "Open Release Page")]);
+                alert.set_close_response("close");
+                alert.connect_response(None, move |_, r| {
+                    if r == "page" {
+                        gtk::UriLauncher::new(&page).launch(
+                            gtk::Window::NONE,
+                            gio::Cancellable::NONE,
+                            |_| {},
+                        );
+                    }
+                });
+                alert.present(Some(&window));
+            }
+        }
+    });
 }
 
 fn install_actions(ctx: &Rc<Ctx>) {

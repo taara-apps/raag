@@ -286,9 +286,9 @@ The principles every Taara app follows:
 
 The identity is three colours from the GNOME palette: **night**, **star**
 (gold) and **ember** (orange). They appear in the icons and the app's
-metadata, never hardcoded in the interface. The family trait on every app icon
-is the rising star: a quarter of a gold circle in the lower-left corner. Raag's
-own symbol is two beamed notes whose heads are a star and an ember star.
+metadata, never hardcoded in the interface. Every app icon shares one ink tile
+and one touch of Taara gold. Raag's mark is sound bars that fade from loud to
+quiet, shaped like a play button, with the loudest bar in gold.
 
 Writing follows the same calm voice: short sentences, plain words, no
 exclamation marks, and GNOME's capitalisation rules.

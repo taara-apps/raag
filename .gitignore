@@ -4,5 +4,6 @@
 /.flatpak-builder
 /repo
 /_build-devel
+/graphify-out
 __pycache__/
 *.pyc

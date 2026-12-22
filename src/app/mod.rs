@@ -26,6 +26,7 @@ use crate::ui::common::Covers;
 use crate::ui::vibe::Vibe;
 use crate::ui::window::{self, Ui};
 
+mod artists;
 mod audio_output;
 pub mod home;
 mod library;
@@ -152,6 +153,7 @@ pub struct Ctx {
     home_origin: RefCell<Option<(String, i64)>>,
     /// Home: the shelf what's playing came from, and its songs.
     home_session: RefCell<Option<(String, HashSet<i64>)>>,
+    pub(crate) artist_pictures: artists::ArtistPictures,
     /// Songs whose lookup failed (offline, rate-limited) → when.
     lyrics_failed: RefCell<std::collections::HashMap<i64, i64>>,
     pub importing: Cell<bool>,
@@ -296,6 +298,7 @@ impl Ctx {
                 background_asked: Cell::new(false),
                 home_origin: RefCell::default(),
                 home_session: RefCell::default(),
+                artist_pictures: Default::default(),
                 lyrics_failed: RefCell::default(),
                 importing: Cell::new(false),
                 rng: RefCell::new(fastrand::Rng::new()),
@@ -332,6 +335,7 @@ impl Ctx {
             }
         });
 
+        ctx.load_artist_pictures();
         if let Some(display) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(
                 &display,

@@ -251,6 +251,9 @@ impl Ctx {
         }
         let on = self.ytm.borrow().is_some();
         self.ui().set_youtube(self, on);
+        if on != running {
+            self.retry_artist_pictures();
+        }
         if on && !running {
             // Don't start the helper just for a section that's hidden; and
             // let startup finish first.

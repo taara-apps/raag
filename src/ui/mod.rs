@@ -41,6 +41,7 @@ pub mod sidebar;
 pub mod sleep;
 pub mod tageditor;
 pub mod tracktable;
+pub mod trouble;
 pub mod updates;
 pub mod vibe;
 pub mod whatsnew;

@@ -310,14 +310,9 @@ impl Ctx {
                 }),
             )
             .unwrap_or_else(|e| {
-                // Not a bug to report: GStreamer's "good" plugins (spectrum,
-                // level, panorama) or its core aren't installed.
-                eprintln!(
-                    "Raag can't start: GStreamer is missing a part it needs ({e}).\n\
-                     Install the GStreamer \"good\" plugins: gstreamer1-plugins-good (Fedora), \n\
-                     gstreamer1.0-plugins-good (Debian, Ubuntu), gst-plugins-good (Arch), \n\
-                     gstreamer-plugins-good (openSUSE)."
-                );
+                // Missing parts were looked for first (ui::trouble): this is
+                // GStreamer failing in some other way.
+                eprintln!("Raag can't start: GStreamer doesn't work here ({e}).");
                 std::process::exit(1);
             });
             Ctx {

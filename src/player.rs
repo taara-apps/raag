@@ -66,6 +66,35 @@ pub enum PlayerEvent {
     },
 }
 
+/// GStreamer's parts the player is made of (see `Player::new`).
+const PARTS: [&str; 9] = [
+    "playbin3",
+    "audioconvert",
+    "audioresample",
+    "volume",
+    "capsfilter",
+    "scaletempo",
+    "audiopanorama",
+    "level",
+    "spectrum",
+];
+
+/// The first of them that isn't installed.
+pub fn missing_part() -> Option<&'static str> {
+    PARTS
+        .into_iter()
+        .find(|name| gst::ElementFactory::find(name).is_none())
+}
+
+/// Whether it's the way out to the speakers that failed, not the song.
+fn output_failed(e: &gst::message::Error) -> bool {
+    e.src()
+        .and_then(|s| s.downcast_ref::<gst::Element>())
+        .and_then(|el| el.factory())
+        .and_then(|f| f.metadata("klass").map(|k| k.contains("Sink")))
+        .unwrap_or(false)
+}
+
 /// Whether `uri` is a local file that isn't there any more.
 fn file_gone(uri: &str) -> bool {
     gst::glib::filename_from_uri(uri).is_ok_and(|(path, _)| !path.exists())
@@ -1112,6 +1141,11 @@ impl Player {
         }
         if self.0.last_dur.get() > 0 && self.0.last_pos.get() > before {
             self.settle();
+            // Really playing. Starting isn't enough: a song without a
+            // decoder starts too, and then fails.
+            if self.state() == PlayState::Playing {
+                self.0.errors_in_row.set(0);
+            }
         }
         if self.0.skip_at.get().is_some_and(|at| Instant::now() >= at) {
             self.0.skip_at.set(None);
@@ -1317,9 +1351,28 @@ impl Player {
                     }
                 }
             }
+            // Whatever still comes in after stopping is old news.
+            MessageView::Error(_) if self.state() == PlayState::Stopped => {}
             MessageView::Error(e) => {
                 let text = e.error().to_string();
                 crate::log::error(&format!("playback error: {text} {:?}", e.debug()));
+                // No speakers: the next song would fail too, and the one
+                // after it. Wait here, where the song was.
+                if output_failed(e) {
+                    let at = self.0.index.get().zip(Some(self.0.last_pos.get()));
+                    self.stop();
+                    // One failure is told several times; hear it once.
+                    let _ = self.0.playbin.set_state(gst::State::Null);
+                    if let Some(bus) = self.0.playbin.bus() {
+                        bus.set_flushing(true);
+                        bus.set_flushing(false);
+                    }
+                    self.0.resume.set(at.filter(|(_, ms)| *ms > 0));
+                    self.emit(PlayerEvent::Error(
+                        "Can’t reach your speakers. Check the sound output, then press play".into(),
+                    ));
+                    return;
+                }
                 // The song that failed: the next one when the switch to it
                 // (gapless) was under way, else the current one.
                 let fired = *self.0.gapless_fired.lock().unwrap();
@@ -1341,7 +1394,6 @@ impl Player {
                 self.skip_broken();
             }
             MessageView::StreamStart(..) => {
-                self.0.errors_in_row.set(0);
                 let fired = self.0.gapless_fired.lock().unwrap().take();
                 if let Some(idx) = fired {
                     self.finish_current(Leave::Ended);
@@ -1706,6 +1758,34 @@ mod silence_tests {
         assert_eq!(p.current(), Some(3));
         let late = pace();
         assert!((1.7..2.3).contains(&late), "handed over: {late}");
+        p.shutdown();
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    /// Songs that all fail are given up on, however well they start, and
+    /// though autoplay always has another one.
+    #[test]
+    #[ignore]
+    fn broken_songs_dont_go_on_for_ever() {
+        gst::init().unwrap();
+        let file = std::env::temp_dir().join(format!("raag-broken-{}.wav", std::process::id()));
+        std::fs::write(&file, b"RIFF\x24\0\0\0WAVEnot music at all").unwrap();
+        let uri = gst::glib::filename_to_uri(&file, None).unwrap().to_string();
+        let p = Player::new(
+            Box::new(move |_| Resolve::Uri(uri.clone())),
+            Box::new(|queue| vec![queue.len() as i64 + 1]),
+            Box::new(|ids, _| ids.to_vec()),
+        )
+        .unwrap();
+        p.play_queue(vec![1, 2, 3], 0);
+        let context = glib::MainContext::default();
+        let until = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < until && p.state() != PlayState::Stopped {
+            context.iteration(false);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(p.state(), PlayState::Stopped);
+        assert!(p.queue().0.len() < 30);
         p.shutdown();
         std::fs::remove_file(&file).unwrap();
     }

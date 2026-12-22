@@ -1685,10 +1685,34 @@ impl Ui {
                 self.window.remove_css_class("small-window")
             }
         }
+        self.apply_dense(ctx);
         self.bar.set_narrow(narrow);
         self.np.set_phone(narrow);
         self.np.set_short(short);
         self.sync_title(ctx);
+    }
+
+    /// Compact mode: smaller rows and gaps, where there's a mouse to hit
+    /// them with and room to be anything but a phone.
+    pub fn apply_dense(&self, ctx: &Ctx) {
+        let mouse = gtk::prelude::WidgetExt::display(&self.window)
+            .default_seat()
+            .is_some_and(|s| {
+                s.capabilities()
+                    .contains(gtk::gdk::SeatCapabilities::POINTER)
+            });
+        let on = ctx.pref_bool("compact") && mouse && !self.is_phone();
+        if on == self.window.has_css_class("dense") {
+            return;
+        }
+        if on {
+            self.window.add_css_class("dense")
+        } else {
+            self.window.remove_css_class("dense")
+        }
+        for page in [&self.albums, &self.artists, &self.mixes] {
+            page.fit();
+        }
     }
 
     pub fn set_compact(&self, narrow: bool) {
@@ -2985,6 +3009,17 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     });
     appearance.add(&matchc);
     appearance.add(&style);
+    let compact = adw::SwitchRow::builder()
+        .title("Compact mode")
+        .subtitle("Smaller rows and gaps, so more songs fit. Phones stay roomy")
+        .active(ctx.pref_bool("compact"))
+        .build();
+    let c = ctx.clone();
+    compact.connect_active_notify(move |r| {
+        c.set_pref_bool("compact", r.is_active());
+        c.ui().apply_dense(&c);
+    });
+    appearance.add(&compact);
     let icons = adw::SwitchRow::builder()
         .title("Use system icons")
         .subtitle("Draw icons with your icon theme. Some themes miss icons, so Raag brings its own")

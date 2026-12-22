@@ -567,6 +567,21 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
         wait(1500).await;
         cam.page(name).await;
     }
+    // Compact mode, which phones leave alone.
+    ctx.set_pref_bool("compact", true);
+    ui.apply_dense(ctx);
+    for (page, name) in [
+        ("home", "home-compact"),
+        ("all", "songs-compact"),
+        ("albums", "albums-compact"),
+        ("favs", "favourites-compact"),
+    ] {
+        ui.go_root(ctx, page);
+        wait(1500).await;
+        cam.page(name).await;
+    }
+    ctx.set_pref_bool("compact", false);
+    ui.apply_dense(ctx);
     let key = ctx.lib.borrow().albums.first().map(|a| a.key.clone());
     if let Some(key) = key {
         ui.show_album(ctx, &key);

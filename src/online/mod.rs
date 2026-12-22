@@ -828,6 +828,18 @@ impl Ytm {
         Ok(collection(&v, sub))
     }
 
+    /// The address of an artist's photo. Only an artist by exactly this name
+    /// counts: better no photo than somebody else's.
+    pub async fn artist_photo(&self, name: &str) -> Result<Option<String>, String> {
+        let v = self.call("artist_photo", json!(name)).await?;
+        let key = crate::smart::names::key(name);
+        let found = list(&v, "artists", |a| Some((s(a, "name"), opt(a, "thumb"))));
+        Ok(found
+            .into_iter()
+            .find(|(n, _)| crate::smart::names::key(n) == key)
+            .and_then(|(_, thumb)| thumb))
+    }
+
     pub async fn artist(&self, browse_id: &str) -> Result<ArtistPage, String> {
         if !valid_id(browse_id) {
             return Err("not a YouTube Music artist".into());

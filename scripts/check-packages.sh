@@ -53,6 +53,7 @@ dbus-run-session -- bash -c "
   sleep 3
   pactl load-module module-null-sink sink_name=quiet >/dev/null && pactl set-default-sink quiet
   export WAYLAND_DISPLAY=wl GDK_BACKEND=wayland GSK_RENDERER=cairo
+  dbus-update-activation-environment WAYLAND_DISPLAY GDK_BACKEND GSK_RENDERER
   python3 /aux/try-inside.py playing" 2>/tmp/session.log || { failed=1; tail -5 /tmp/session.log; }
 remove
 left=$(find /usr /etc -path "*[Rr]aag*" -not -path "/usr/share/doc/*" 2>/dev/null | head)
@@ -69,7 +70,7 @@ if [ $# -eq 0 ]; then
   for system in docker.io/library/debian:trixie docker.io/library/ubuntu:24.04; do
     echo "$system (too old: has to refuse)"
     said=$(podman run --rm --security-opt label=disable "${mounts[@]}" "$system" bash -c 'apt-get update >/dev/null 2>&1; apt-get install -y /release/raag-*.deb 2>&1; dpkg -s raag >/dev/null 2>&1 && echo INSTALLED; true')
-    if grep -q "libadwaita-1-0" <<<"$said" && ! grep -q INSTALLED <<<"$said"; then echo "  ok   refuses"; else echo "  FAIL"; tail -5 <<<"$said"; failed=1; fi
+    if grep -qE "Depends:? .*\\(>= " <<<"$said" && ! grep -q INSTALLED <<<"$said"; then echo "  ok   refuses"; else echo "  FAIL"; tail -5 <<<"$said"; failed=1; fi
   done
 fi
 [ "$failed" = 0 ] && echo "The packages work." || { echo "Something needs a look." >&2; exit 1; }

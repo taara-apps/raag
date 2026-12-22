@@ -45,14 +45,14 @@ pub fn install(ctx: &Rc<Ctx>, overlay: &gtk::Overlay) {
     inner.append(
         &gtk::Image::builder()
             .icon_name("folder-music-symbolic")
-            .pixel_size(96)
+            .pixel_size(48)
             .css_classes(["accent"])
             .build(),
     );
     inner.append(
         &gtk::Label::builder()
             .label("Drop to Add Music")
-            .css_classes(["title-1"])
+            .css_classes(["drop-title"])
             .build(),
     );
     shown.append(&inner);

@@ -95,8 +95,8 @@ fn new_row() -> Row {
         .spacing(12)
         .margin_start(12)
         .margin_end(12)
-        .margin_top(6)
-        .margin_bottom(6)
+        .margin_top(8)
+        .margin_bottom(8)
         .accessible_role(gtk::AccessibleRole::Status)
         .build();
     let stop = gtk::Button::builder()

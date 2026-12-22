@@ -1,6 +1,6 @@
 //! SelectionMode: choosing several songs or albums to act on together.
 //! The list or grid keeps its own selection (`GtkMultiSelection`); the
-//! window swaps its header for Cancel · "N Selected" · Select All and shows
+//! window swaps its header for Cancel · "N selected" · Select All and shows
 //! an action bar (see `Ui::enter_selection`).
 
 /// A list or grid you can select in.
@@ -20,10 +20,7 @@ pub trait Selectable {
 
 /// The header's title while selecting.
 pub fn title(n: u32) -> String {
-    match n {
-        0 => "Select Items".into(),
-        n => format!("{n} Selected"),
-    }
+    format!("{n} selected")
 }
 
 /// The positions set in a selection.
@@ -40,7 +37,7 @@ pub fn positions(sel: &gtk::Bitset) -> Vec<u32> {
 mod tests {
     #[test]
     fn titles() {
-        assert_eq!(super::title(0), "Select Items");
-        assert_eq!(super::title(3), "3 Selected");
+        assert_eq!(super::title(0), "0 selected");
+        assert_eq!(super::title(3), "3 selected");
     }
 }

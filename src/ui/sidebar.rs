@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::gio;
 
 use super::common::label;
 use super::widgets::mosaic;
@@ -20,7 +20,7 @@ pub const SECTIONS: [(&str, &str, &str); 6] = [
     ("home", "Home", "go-home-symbolic"),
     ("mixes", "Mixes", "media-playlist-shuffle-symbolic"),
     ("all", "Songs", "audio-x-generic-symbolic"),
-    ("albums", "Albums", "media-optical-symbolic"),
+    ("albums", "Albums", "view-grid-symbolic"),
     ("artists", "Artists", "avatar-default-symbolic"),
     ("favs", "Favourites", "starred-symbolic"),
 ];
@@ -44,7 +44,7 @@ pub fn shows(ctx: &Ctx, part: &str) -> bool {
 }
 
 /// The setting that hides a Library row ("all" is the Songs row).
-fn part_of(section: &str) -> &str {
+pub fn part_of(section: &str) -> &str {
     match section {
         "all" => "songs",
         "home" => "home",
@@ -75,6 +75,14 @@ pub struct Sidebar {
     youtube: gtk::ListBox,
     yt_ids: RefCell<Vec<String>>,
     has_youtube: Cell<bool>,
+    /// Phones: the one part showing (the bar at the bottom picks it).
+    part: Cell<Option<Part>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    Library,
+    Playlists,
 }
 
 impl Sidebar {
@@ -88,6 +96,7 @@ impl Sidebar {
         let lib_head = label("Library", &["sidebar-heading", "dim-label"]);
         let pl_head = label("Playlists", &["sidebar-heading", "dim-label"]);
         let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        col.add_css_class("above-bars");
         for w in [
             lib_head.upcast_ref::<gtk::Widget>(),
             nav.upcast_ref(),
@@ -116,6 +125,7 @@ impl Sidebar {
             youtube,
             yt_ids: RefCell::default(),
             has_youtube: Cell::new(false),
+            part: Cell::new(None),
         });
         for (key, name, icon_name) in SECTIONS {
             let count = label("", &["dim-label", "numeric", "caption"]);
@@ -175,13 +185,35 @@ impl Sidebar {
         self.update_sections(ctx);
     }
 
+    /// Show one part only (phones), or both.
+    pub fn show_part(&self, ctx: &Ctx, part: Option<Part>) {
+        self.part.set(part);
+        self.update_sections(ctx);
+    }
+
+    /// The page showing is one of the playlists.
+    pub fn on_playlist(&self) -> bool {
+        self.own.selected_row().is_some() || self.youtube.selected_row().is_some()
+    }
+
+    pub fn part(&self) -> Option<Part> {
+        self.part.get()
+    }
+
     fn update_sections(&self, ctx: &Ctx) {
-        let any_lib = SECTIONS.iter().any(|(k, _, _)| shows(ctx, part_of(k)));
+        let part = self.part.get();
+        let lists = part != Some(Part::Library);
+        let any_lib = part != Some(Part::Playlists)
+            && SECTIONS.iter().any(|(k, _, _)| shows(ctx, part_of(k)));
         self.lib_head.set_visible(any_lib);
         self.nav.set_visible(any_lib);
-        let own = shows(ctx, "own") && !self.own_ids.borrow().is_empty();
+        // The bar at the bottom of a phone has Home already.
+        if let Some(home) = self.nav_rows.borrow().get("home") {
+            home.set_visible(part.is_none() && shows(ctx, "home"));
+        }
+        let own = lists && shows(ctx, "own") && !self.own_ids.borrow().is_empty();
         self.own.set_visible(own);
-        let yt = shows(ctx, "youtube") && self.has_youtube.get();
+        let yt = lists && shows(ctx, "youtube") && self.has_youtube.get();
         self.youtube.set_visible(yt);
         self.pl_head.set_visible(own || yt);
     }
@@ -211,34 +243,34 @@ impl Sidebar {
         for p in &lists {
             let ids = ctx.playlist_ids(p);
             let art: gtk::Widget = if ids.is_empty() {
-                crate::ui::widgets::record_art(24)
+                crate::ui::widgets::record_art(20)
             } else {
-                mosaic(ctx, &ids, 24, &["tiny"]).upcast()
+                mosaic(ctx, &ids, 20, &["tiny"]).upcast()
             };
             let row = row(art, &p.name, None);
-            let menu = gio::Menu::new();
-            let item = |label: &str, action: &str| {
-                let i = gio::MenuItem::new(Some(label), None);
-                i.set_action_and_target_value(Some(action), Some(&p.id.to_variant()));
-                i
-            };
-            menu.append_item(&item("Rename…", "app.playlist-rename"));
-            menu.append_item(&item("Export…", "app.playlist-export"));
-            menu.append_item(&item("Delete", "app.playlist-delete"));
-            let click = gtk::GestureClick::builder().button(3).build();
-            click.connect_pressed(move |g, _, x, y| {
-                let Some(w) = g.widget() else { return };
-                let pop = gtk::PopoverMenu::from_model(Some(&menu));
-                pop.set_parent(&w);
-                pop.set_has_arrow(false);
-                pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-                pop.connect_closed(|p| {
-                    let p = p.clone();
-                    glib::idle_add_local_once(move || p.unparent());
-                });
-                pop.popup();
-            });
-            row.add_controller(click);
+            let id = p.id;
+            super::menus::attach(
+                &row,
+                Rc::new(move || {
+                    let menu = gio::Menu::new();
+                    for (label, action) in [
+                        ("Rename…", "app.playlist-rename"),
+                        ("Export…", "app.playlist-export"),
+                        ("Delete Playlist", "app.playlist-delete"),
+                    ] {
+                        let i = gio::MenuItem::new(Some(label), None);
+                        i.set_action_and_target_value(Some(action), Some(&id.to_variant()));
+                        if action.ends_with("-delete") {
+                            let last = gio::Menu::new();
+                            last.append_item(&i);
+                            menu.append_section(None, &last);
+                        } else {
+                            menu.append_item(&i);
+                        }
+                    }
+                    Some(menu)
+                }),
+            );
             self.own.append(&row);
         }
         self.update_sections(ctx);
@@ -299,13 +331,25 @@ impl Sidebar {
     }
 }
 
+/// Favourites are hearts everywhere in Raag.
+pub fn symbol(name: &str) -> gtk::Image {
+    if name == "starred-symbolic" {
+        super::icons::icon("heart", 16)
+    } else {
+        gtk::Image::from_icon_name(name)
+    }
+}
+
 fn icon(name: &str) -> gtk::Widget {
-    gtk::Image::from_icon_name(name).upcast()
+    let icon = symbol(name);
+    // As wide as a playlist's cover, so every name starts at the same place.
+    icon.set_margin_end(4);
+    icon.upcast()
 }
 
 /// A sidebar row: an icon or covers, a name, maybe a count.
 fn row(art: gtk::Widget, text: &str, count: Option<&gtk::Label>) -> gtk::ListBoxRow {
-    let b = gtk::Box::builder().spacing(12).build();
+    let b = gtk::Box::builder().spacing(8).build();
     // Icons and covers sit in the middle of the row, beside the name.
     art.set_valign(gtk::Align::Center);
     art.set_halign(gtk::Align::Center);

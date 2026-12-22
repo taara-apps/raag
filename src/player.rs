@@ -1811,6 +1811,14 @@ mod queue_tests {
 
     #[test]
     fn the_queue() {
+        // Another test may be holding the main loop for a moment.
+        let context = glib::MainContext::default();
+        let _mine = loop {
+            match context.acquire() {
+                Ok(mine) => break mine,
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
         stopping_after_a_song();
         play_next_clear_and_undo();
         yours_come_before_the_rest();

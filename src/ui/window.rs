@@ -3329,6 +3329,29 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     });
     organize.add_suffix(&go);
     tools.add(&organize);
+    if let Some(n) = ctx.organized() {
+        let row = adw::ActionRow::builder()
+            .title("Undo the last organizing")
+            .subtitle(format!(
+                "Put {} back in the old folders. Tags that were filled in stay.",
+                plural(n, "song")
+            ))
+            .build();
+        let back = gtk::Button::builder()
+            .label("Put Back")
+            .valign(gtk::Align::Center)
+            .build();
+        let (c, r) = (ctx.clone(), row.downgrade());
+        back.connect_clicked(move |_| {
+            c.undo_organize();
+            if let Some(r) = r.upgrade() {
+                r.set_visible(false);
+            }
+        });
+        row.add_suffix(&back);
+        row.set_activatable_widget(Some(&back));
+        tools.add(&row);
+    }
     // Music sitting in ~/Downloads, moved into the library when asked.
     let downloads = adw::ActionRow::builder()
         .title("Music in downloads")
@@ -3388,7 +3411,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
 }
 
 /// Shows what organizing would do, then does it.
-fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::Dialog) -> adw::AlertDialog {
+pub fn organize_dialog(ctx: &Rc<Ctx>, parent: &impl IsA<gtk::Widget>) -> adw::AlertDialog {
     const LAYOUTS: [&str; 2] = ["By Artist", "As Tagged"];
     let alert = adw::AlertDialog::builder()
         .heading("Organize Your Library?")
@@ -3441,9 +3464,9 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::Dialog) -> adw::AlertDialog {
             sw.clone(),
             plan.clone(),
         );
-        Rc::new(move || {
-            let p =
-                c.organize_plan(c.choice("organize.layout", &LAYOUTS, LAYOUTS[0]) == LAYOUTS[0]);
+        let (waiting, plan2) = (alert.clone(), plan.clone());
+        let asked = Rc::new(Cell::new(0u32));
+        let fill = move |p: crate::library::organize::Plan| {
             let base = p.base.clone();
             let rel =
                 |x: &std::path::Path| x.strip_prefix(&base).unwrap_or(x).display().to_string();
@@ -3484,7 +3507,23 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::Dialog) -> adw::AlertDialog {
                 plural(p.fixes.len(), "song")
             ));
             alert.set_response_enabled("organize", !p.moves.is_empty() || !p.fixes.is_empty());
-            plan.replace(Some(p));
+            plan2.replace(Some(p));
+        };
+        let fill = Rc::new(fill);
+        Rc::new(move || {
+            plan.take();
+            waiting.set_response_enabled("organize", false);
+            waiting.set_body("Looking at your songs…");
+            asked.set(asked.get() + 1);
+            let (turn, asked, c, fill) = (asked.get(), asked.clone(), c.clone(), fill.clone());
+            glib::spawn_future_local(async move {
+                let by_artist = c.choice("organize.layout", &LAYOUTS, LAYOUTS[0]) == LAYOUTS[0];
+                let p = c.organize_plan(by_artist).await;
+                // The folders were chosen again meanwhile.
+                if asked.get() == turn {
+                    fill(p);
+                }
+            });
         })
     };
     refill();

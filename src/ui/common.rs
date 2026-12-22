@@ -512,3 +512,61 @@ pub fn give_back_memory() {
         }
     });
 }
+
+/// Take everything out of a box.
+pub fn clear(b: &gtk::Box) {
+    while let Some(c) = b.first_child() {
+        b.remove(&c);
+    }
+}
+
+/// A card of rows.
+pub fn boxed_list() -> gtk::ListBox {
+    gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build()
+}
+
+/// Enter in `entry` presses `button`, as a dialog's default button would.
+pub fn enter_presses(entry: &gtk::Entry, button: &gtk::Button) {
+    let b = button.downgrade();
+    entry.connect_activate(move |_| {
+        if let Some(b) = b.upgrade().filter(|b| b.is_sensitive()) {
+            b.emit_clicked();
+        }
+    });
+}
+
+/// A toast that can be undone. What Undo does is up to whoever shows it;
+/// Ctrl+Z does the same (see `Ui::add_toast`).
+pub fn undo_toast(title: &str) -> adw::Toast {
+    adw::Toast::builder()
+        .title(glib::markup_escape_text(title))
+        .button_label("Undo")
+        .timeout(5)
+        .build()
+}
+
+/// Ask for one of the person's files, and read it. None when they didn't
+/// choose any.
+pub async fn pick_file(
+    parent: Option<&gtk::Window>,
+    title: &str,
+    filter: &gtk::FileFilter,
+) -> Option<Result<Vec<u8>, glib::Error>> {
+    let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(filter);
+    let chooser = gtk::FileDialog::builder()
+        .title(title)
+        .modal(true)
+        .filters(&filters)
+        .default_filter(filter)
+        .build();
+    let file = chooser.open_future(parent).await.ok()?;
+    Some(
+        file.load_bytes_future()
+            .await
+            .map(|(bytes, _)| bytes.to_vec()),
+    )
+}

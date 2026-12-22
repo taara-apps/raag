@@ -4,12 +4,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::f64::consts::PI;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use super::common::{CoverThumb, label};
+use super::common::{CoverThumb, fmt_length, label};
 use super::widgets::*;
 use crate::app::{Ctx, now};
 use crate::smart::home::{Card, Hero, Plan, Shelf};
@@ -60,20 +61,6 @@ struct Live {
     playing_for: Cell<Option<i64>>,
     /// The songs that row holds, and its heading.
     playing_ids: RefCell<(Vec<i64>, Option<gtk::Label>)>,
-    line: RefCell<Option<LineUi>>,
-}
-
-/// Today's line, lit up while its song plays.
-struct LineUi {
-    track: i64,
-    words: gtk::Label,
-    /// The line being sung, crossfading as the song goes on.
-    sung: gtk::Stack,
-    lines: Vec<(u64, String)>,
-    hook_ms: u64,
-    at: Cell<Option<usize>>,
-    /// Lyrics → Script is Latin: the sung line in Latin letters.
-    latin: bool,
 }
 
 impl HomePage {
@@ -81,8 +68,8 @@ impl HomePage {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(24)
-            .margin_top(18)
-            .margin_bottom(56)
+            .margin_top(24)
+            .margin_bottom(48)
             .css_classes(["page-column"])
             .build();
         // The whole width, like the other pages: wide windows show more
@@ -262,19 +249,12 @@ impl HomePage {
         }
     }
 
-    /// The song changed: the row that follows it, and today's line.
+    /// The song changed: the row that follows it.
     fn follow(self: &Rc<Self>, ctx: &Rc<Ctx>, cur: Option<i64>) {
         let live = self.live.borrow();
         let Some(live) = live.as_ref() else { return };
         if live.playing_for.get() == cur {
             return;
-        }
-        if let Some(l) = live.line.borrow().as_ref()
-            && Some(l.track) != cur
-        {
-            l.words.remove_css_class("accent");
-            l.sung.set_visible(false);
-            l.at.set(None);
         }
         // Out of sight: leave the row until you're back.
         if !self.root.is_mapped() {
@@ -329,39 +309,6 @@ impl HomePage {
         }
     }
 
-    /// Where the song is: light up today's line while it's sung.
-    pub fn position(&self, ctx: &Ctx, pos_ms: u64) {
-        let live = self.live.borrow();
-        let Some(live) = live.as_ref() else { return };
-        let line = live.line.borrow();
-        let Some(l) = line.as_ref() else { return };
-        if ctx.player.current() != Some(l.track) {
-            return;
-        }
-        let at = l.lines.iter().rposition(|(ms, _)| *ms <= pos_ms);
-        if l.at.replace(at) == at {
-            return;
-        }
-        let Some(i) = at else { return };
-        let (ms, text) = &l.lines[i];
-        if *ms == l.hook_ms {
-            l.words.add_css_class("accent");
-        } else {
-            l.words.remove_css_class("accent");
-        }
-        // Two labels, taking turns, so each new line crossfades in.
-        let name = if i % 2 == 0 { "a" } else { "b" };
-        if let Some(lbl) = l.sung.child_by_name(name).and_downcast::<gtk::Label>() {
-            if l.latin && crate::smart::translit::has_indic(text) {
-                lbl.set_label(&crate::smart::translit::line_to_latin(text));
-            } else {
-                lbl.set_label(text);
-            }
-        }
-        l.sung.set_visible(!text.trim().is_empty());
-        l.sung.set_visible_child_name(name);
-    }
-
     fn render(self: &Rc<Self>, ctx: &Rc<Ctx>, progressive: bool) {
         // The old page is only hidden now; freeing its thousand widgets
         // (~15 ms) waits until the new one is on screen.
@@ -397,7 +344,6 @@ impl HomePage {
             playing: playing.clone(),
             playing_for: Cell::new(None),
             playing_ids: RefCell::default(),
-            line: RefCell::default(),
         }));
         self.unseen.borrow_mut().clear();
 
@@ -432,7 +378,7 @@ impl HomePage {
         slot.set_widget_name("line-slot");
         self.content.append(&slot);
         if let Some(line) = self.line.borrow().as_ref() {
-            self.set_line(fill_line(ctx, &slot, line));
+            fill_line(ctx, &slot, line);
         }
         // On a new visit, the first shelf now and the rest one at a time
         // once the page shows (below the fold, and idle work comes after
@@ -508,12 +454,6 @@ impl HomePage {
         self.line.borrow().as_ref().map(|l| (l.track_id, l.ms))
     }
 
-    fn set_line(&self, ui: Option<LineUi>) {
-        if let Some(live) = self.live.borrow().as_ref() {
-            live.line.replace(ui);
-        }
-    }
-
     /// Look for today's line off the main loop, then show it.
     fn find_line(self: &Rc<Self>, ctx: &Rc<Ctx>) {
         let (me, c) = (Rc::downgrade(self), ctx.clone());
@@ -533,7 +473,7 @@ impl HomePage {
                     && w.is_visible()
                     && let Ok(slot) = w.clone().downcast::<gtk::Box>()
                 {
-                    me.set_line(fill_line(&c, &slot, &line));
+                    fill_line(&c, &slot, &line);
                 }
                 child = w.next_sibling();
             }
@@ -560,7 +500,7 @@ impl HomePage {
             .build();
         on_width(&row, |r, wide| {
             if let Some(r) = r.downcast_ref::<gtk::Box>() {
-                r.set_spacing(if wide { 16 } else { 10 });
+                r.set_spacing(if wide { 16 } else { 8 });
             }
         });
         let size = 156;
@@ -614,8 +554,8 @@ impl HomePage {
         }
 
         let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        let head = gtk::Box::builder().spacing(6).build();
-        let titles = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let head = gtk::Box::builder().spacing(8).build();
+        let titles = gtk::Box::new(gtk::Orientation::Vertical, 0);
         titles.set_hexpand(true);
         let t = label(&shelf.title, &["title-3"]);
         t.set_accessible_role(gtk::AccessibleRole::Heading);
@@ -908,6 +848,60 @@ fn arrow(icon_name: &str, tip: &str) -> gtk::Button {
     b
 }
 
+/// The banner's page indicator: a dot for each pick, and the one showing
+/// stretched into a pill, so shape says it as well as colour.
+fn page_dots(carousel: &adw::Carousel) -> gtk::DrawingArea {
+    const DOT: f64 = 8.0;
+    const GAP: f64 = 8.0;
+    const STRETCH: f64 = 16.0;
+    let width = |n: u32| (n as f64 * DOT + n.saturating_sub(1) as f64 * GAP + STRETCH) as i32;
+    let area = gtk::DrawingArea::builder()
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .content_height(DOT as i32)
+        .content_width(width(carousel.n_pages()))
+        .valign(gtk::Align::Center)
+        .build();
+    let car = carousel.downgrade();
+    area.set_draw_func(move |area, cr, _, _| {
+        let Some(car) = car.upgrade() else { return };
+        let (at, c) = (car.position(), area.color());
+        let mut x = 0.0;
+        for i in 0..car.n_pages() {
+            let here = (1.0 - (at - i as f64).abs()).max(0.0);
+            let (w, r) = (DOT + STRETCH * here, DOT / 2.0);
+            cr.new_sub_path();
+            cr.arc(x + r, r, r, 0.5 * PI, 1.5 * PI);
+            cr.arc(x + w - r, r, r, 1.5 * PI, 0.5 * PI);
+            cr.close_path();
+            // The control edge's grey, and ink for the page you're on.
+            let rest = if c.red() > 0.5 { 0.32 } else { 0.5 };
+            let alpha = rest + (1.0 - rest) * here;
+            cr.set_source_rgba(
+                c.red() as f64,
+                c.green() as f64,
+                c.blue() as f64,
+                alpha * c.alpha() as f64,
+            );
+            let _ = cr.fill();
+            x += w + GAP;
+        }
+    });
+    let a = area.downgrade();
+    carousel.connect_position_notify(move |_| {
+        if let Some(a) = a.upgrade() {
+            a.queue_draw();
+        }
+    });
+    let a = area.downgrade();
+    carousel.connect_n_pages_notify(move |c| {
+        if let Some(a) = a.upgrade() {
+            a.set_content_width(width(c.n_pages()));
+            a.queue_draw();
+        }
+    });
+    area
+}
+
 /// Every button inside `w`, including `w` itself.
 fn each_button(w: &gtk::Widget, f: &mut impl FnMut(&gtk::Button)) {
     if let Some(b) = w.downcast_ref::<gtk::Button>() {
@@ -1010,19 +1004,17 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
     if carousel.n_pages() == 0 {
         return None;
     }
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.append(&carousel);
 
     // Dots, with arrows either side for the keyboard and the pointer.
     let foot = gtk::Box::builder()
-        .spacing(10)
+        .spacing(8)
         .halign(gtk::Align::Center)
         .build();
     let prev = arrow("go-previous-symbolic", "Previous Pick");
     let next = arrow("go-next-symbolic", "Next Pick");
-    let dots = adw::CarouselIndicatorDots::builder()
-        .carousel(&carousel)
-        .build();
+    let dots = page_dots(&carousel);
     prev.set_margin_end(8);
     next.set_margin_start(8);
     foot.append(&prev);
@@ -1168,16 +1160,6 @@ struct HeroInfo {
     palette: Option<crate::color::Palette>,
 }
 
-/// "2m 53s", "38 min", "2 h 5 min".
-fn length(ms: u64) -> String {
-    let s = ms / 1000;
-    match s {
-        0..600 => format!("{}m {}s", s / 60, s % 60),
-        600..3600 => format!("{} min", s / 60),
-        _ => format!("{} h {} min", s / 3600, (s % 3600) / 60),
-    }
-}
-
 /// "Right Now": a card like an album page's header — a colour band with
 /// the cover overlapping its edge, the title, facts, and Play / Shuffle /
 /// Radio below.
@@ -1208,8 +1190,11 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
             if let Some(y) = a.year {
                 facts.push(("x-office-calendar-symbolic", y.to_string()));
             }
-            facts.push(("audio-x-generic-symbolic", plural(a.tracks.len(), "track")));
-            facts.push(("preferences-system-time-symbolic", length(total(&a.tracks))));
+            facts.push(("audio-x-generic-symbolic", plural(a.tracks.len(), "song")));
+            facts.push((
+                "preferences-system-time-symbolic",
+                fmt_length(total(&a.tracks)),
+            ));
             let (c, k) = (ctx.clone(), key.clone());
             HeroInfo {
                 art: cover_of(first),
@@ -1224,7 +1209,11 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
         Card::Artist(name) => {
             let a = lib.artist(name)?;
             let first = a.tracks.first().and_then(|id| lib.get(*id));
-            let art = cover_of(first);
+            let cover = CoverThumb::new(size);
+            if let Some(t) = first {
+                ctx.show_artist_picture(&cover, &a.name, Some(t));
+            }
+            let art = cover.frame.clone().upcast::<gtk::Widget>();
             art.add_css_class("round");
             let albums = lib
                 .albums
@@ -1239,11 +1228,14 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
                 facts: vec![
                     ("audio-x-generic-symbolic", plural(a.tracks.len(), "song")),
                     ("media-optical-symbolic", plural(albums, "album")),
-                    ("preferences-system-time-symbolic", length(total(&a.tracks))),
+                    (
+                        "preferences-system-time-symbolic",
+                        fmt_length(total(&a.tracks)),
+                    ),
                 ],
                 ids: a.tracks.clone(),
                 open: Rc::new(move || c.ui().show_artist(&c, &n)),
-                palette: first.map(|t| t.palette),
+                palette: ctx.artist_palette(&a.name).or(first.map(|t| t.palette)),
             }
         }
         Card::Mix(id) => {
@@ -1255,7 +1247,10 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
                 .map(|t| t.palette);
             let facts = vec![
                 ("audio-x-generic-symbolic", plural(m.tracks.len(), "song")),
-                ("preferences-system-time-symbolic", length(total(&m.tracks))),
+                (
+                    "preferences-system-time-symbolic",
+                    fmt_length(total(&m.tracks)),
+                ),
             ];
             drop(lib);
             let art = mosaic(ctx, &m.tracks, size, &[]);
@@ -1281,7 +1276,10 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
             if let Some(y) = t.year {
                 facts.push(("x-office-calendar-symbolic", y.to_string()));
             }
-            facts.push(("preferences-system-time-symbolic", length(t.duration_ms)));
+            facts.push((
+                "preferences-system-time-symbolic",
+                fmt_length(t.duration_ms),
+            ));
             let (c, key) = (ctx.clone(), crate::library::album_key(t));
             HeroInfo {
                 art: cover_of(Some(t)),
@@ -1328,7 +1326,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
     // doesn't fit ends in "…".
     let top = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
+        .spacing(8)
         .build();
     let one_line = |text: &str, classes: &[&str]| {
         let l = label(text, classes);
@@ -1350,9 +1348,9 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
     top.append(&t);
     top.append(&one_line(&subtitle, &["title-4"]));
     let fact_row = gtk::Box::builder()
-        .spacing(10)
+        .spacing(8)
         .halign(gtk::Align::Start)
-        .margin_top(6)
+        .margin_top(8)
         .css_classes(["hero-facts"])
         .build();
     // The last of three facts (and its line) steps aside on small windows.
@@ -1362,7 +1360,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
         if let Some(sep) = &sep {
             fact_row.append(sep);
         }
-        let f = gtk::Box::builder().spacing(6).build();
+        let f = gtk::Box::builder().spacing(8).build();
         f.append(&gtk::Image::from_icon_name(icon_name));
         f.append(&gtk::Label::new(Some(text)));
         fact_row.append(&f);
@@ -1375,7 +1373,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
 
     // Below the band: what to do. On small windows Shuffle and Radio show
     // only their icons (their names move to tooltips).
-    let buttons = gtk::Box::builder().spacing(10).margin_top(38).build();
+    let buttons = gtk::Box::builder().spacing(8).margin_top(40).build();
     let mut squeeze: Vec<gtk::Button> = Vec::new();
     let ids = Rc::new(ids);
     let play = pill(Some("play"), "Play", true);
@@ -1407,10 +1405,10 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
 
     let body = gtk::Box::builder()
         .spacing(32)
-        .margin_top(20)
-        .margin_bottom(18)
-        .margin_start(28)
-        .margin_end(28)
+        .margin_top(24)
+        .margin_bottom(16)
+        .margin_start(24)
+        .margin_end(24)
         .build();
     // A box of its own round the cover, for what Home learns.
     let art_slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1427,8 +1425,8 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
             } else {
                 gtk::Orientation::Vertical
             });
-            b.set_spacing(if wide { 32 } else { 18 });
-            let m = if wide { 28 } else { 16 };
+            b.set_spacing(if wide { 32 } else { 16 });
+            let m = if wide { 24 } else { 16 };
             b.set_margin_start(m);
             b.set_margin_end(m);
         }
@@ -1464,7 +1462,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
             return;
         };
         // Halfway between the facts and the buttons.
-        let cut = (bounds.y() + bounds.height()) as f64 + 19.0;
+        let cut = (bounds.y() + bounds.height()) as f64 + 20.0;
         let grad = gtk::cairo::LinearGradient::new(0.0, 0.0, w as f64, cut);
         // Always the card's own cover colour (a decision of the app's
         // owner, 2026-11-20), from its colour into its depths.
@@ -1486,9 +1484,9 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
                 rgba(crate::color::tint(p.accent, 0.82, 0.09), 0.95),
                 rgba(crate::color::tint(p.accent, 0.92, 0.04), 0.4),
             ],
-            // No cover colours known: the accent colour, fading.
+            // No cover colours known: ink, fading.
             None => {
-                let a = adw::StyleManager::default().accent_color_rgba();
+                let a = super::ink();
                 let c = [a.red(), a.green(), a.blue()];
                 [rgba(c, 0.55), rgba(c, 0.08)]
             }
@@ -1497,7 +1495,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
             grad.add_color_stop_rgba(at, r, g, b, a);
         }
         // Rounded at the bottom too (the card is clear below the band).
-        let (wf, r) = (w as f64, 12.0f64.min(cut / 2.0));
+        let (wf, r) = (w as f64, 16.0f64.min(cut / 2.0));
         let quarter = std::f64::consts::FRAC_PI_2;
         cr.new_path();
         cr.arc(wf - r, r, r, -quarter, 0.0);
@@ -1519,16 +1517,19 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
 }
 
 /// "A Line for Today": the line, the song, and a way to hear it from there.
-fn fill_line(ctx: &Rc<Ctx>, slot: &gtk::Box, line: &crate::app::home::Line) -> Option<LineUi> {
+/// It stays as it is all day, also while its song plays.
+fn fill_line(ctx: &Rc<Ctx>, slot: &gtk::Box, line: &crate::app::home::Line) {
     clear(slot);
-    let t = ctx.lib.borrow().get(line.track_id).cloned()?;
+    let Some(t) = ctx.lib.borrow().get(line.track_id).cloned() else {
+        return;
+    };
     let body = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .margin_top(14)
-        .margin_bottom(14)
-        .margin_start(18)
-        .margin_end(18)
+        .spacing(8)
+        .margin_top(16)
+        .margin_bottom(16)
+        .margin_start(16)
+        .margin_end(16)
         .build();
     body.append(&label("A Line for Today", &["caption-heading", "accent"]));
     // In quotes, unless the line has its own.
@@ -1564,22 +1565,7 @@ fn fill_line(ctx: &Rc<Ctx>, slot: &gtk::Box, line: &crate::app::home::Line) -> O
     from.set_wrap(true);
     from.set_ellipsize(gtk::pango::EllipsizeMode::None);
     body.append(&from);
-    // While the song plays: the line being sung right now.
-    let sung = gtk::Stack::builder()
-        .transition_type(gtk::StackTransitionType::Crossfade)
-        .transition_duration(300)
-        .hhomogeneous(false)
-        .visible(false)
-        .margin_top(8)
-        .build();
-    for name in ["a", "b"] {
-        let l = label("", &["title-4"]);
-        l.set_wrap(true);
-        l.set_ellipsize(gtk::pango::EllipsizeMode::None);
-        sung.add_named(&l, Some(name));
-    }
-    body.append(&sung);
-    let buttons = gtk::Box::builder().spacing(8).margin_top(10).build();
+    let buttons = gtk::Box::builder().spacing(8).margin_top(8).build();
     let song = pill(Some("play"), "Play Song", false);
     let (c, id, title) = (ctx.clone(), t.id, t.title.clone());
     song.connect_clicked(move |_| {
@@ -1610,15 +1596,6 @@ fn fill_line(ctx: &Rc<Ctx>, slot: &gtk::Box, line: &crate::app::home::Line) -> O
     let card = gtk::Box::builder().css_classes(["card"]).build();
     card.append(&body);
     slot.append(&card);
-    Some(LineUi {
-        track: t.id,
-        words,
-        sung,
-        lines: line.lines.clone(),
-        hook_ms: line.ms,
-        at: Cell::new(None),
-        latin: script == "Latin",
-    })
 }
 
 /// A song on a shelf: its cover, title and artist; plays the shelf from it.
@@ -1634,14 +1611,14 @@ fn song_card(
     let cover = CoverThumb::new(size);
     cover.frame.add_css_class("card-cover");
     cover.load(ctx, &t);
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
     body.append(&cover.frame);
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(1)
-        .margin_top(6)
-        .margin_start(2)
-        .margin_end(2)
+        .spacing(0)
+        .margin_top(8)
+        .margin_start(0)
+        .margin_end(0)
         .build();
     let title = label(&t.title, &["card-title"]);
     title.set_max_width_chars(1);

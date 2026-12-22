@@ -18,8 +18,6 @@ pub struct Line {
     pub track_id: i64,
     pub text: String,
     pub ms: u64,
-    /// The song's timed lyrics: (start ms, words).
-    pub lines: Vec<(u64, String)>,
 }
 
 impl Ctx {
@@ -312,11 +310,6 @@ fn line_of(db: Option<&Db>, t: &Track, at: Option<u64>) -> Option<Line> {
         track_id: t.id,
         text: found.text.trim().to_string(),
         ms: found.ms,
-        lines: lyrics
-            .lines
-            .iter()
-            .map(|l| (l.ms, l.text.clone()))
-            .collect(),
     })
 }
 

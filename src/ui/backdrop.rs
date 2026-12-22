@@ -299,6 +299,8 @@ mod cover_imp {
     pub struct FloatingCover {
         pub vibe: RefCell<Option<Rc<Vibe>>>,
         pub size: Cell<i32>,
+        /// Against the left edge, in line with the title under it.
+        pub at_start: Cell<bool>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
     }
 
@@ -313,10 +315,10 @@ mod cover_imp {
 
     impl WidgetImpl for FloatingCover {
         fn measure(&self, _: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
-            // Leave room for the float and the glow. It shrinks (down to
-            // 160 px) when the window is short, so the controls still fit.
-            let s = self.size.get() + 40;
-            (s.min(200), s, -1, -1)
+            // It shrinks (down to 160 px) when the window is short, so the
+            // controls still fit.
+            let s = self.size.get();
+            (s.min(160), s, -1, -1)
         }
 
         fn snapshot(&self, s: &gtk::Snapshot) {
@@ -325,25 +327,15 @@ mod cover_imp {
             };
             let obj = self.obj();
             let (w, h) = (obj.width() as f32, obj.height() as f32);
-            let base = (self.size.get() as f32).min(w.min(h) - 40.0).max(1.0);
-            let motion = vibe.motion.get();
-            // breath runs 0.92 (paused) → 1.0 (playing); the design uses .86 → 1.
-            let scale = 0.86 + (vibe.breath.get() - 0.92) / 0.08 * 0.14;
-            let scale = scale
-                * if motion {
-                    1.0 + vibe.bass.get() * 0.02
-                } else {
-                    1.0
-                };
-            let t = vibe.time.get() as f32;
-            let float = if motion {
-                -(t * std::f32::consts::TAU / 7.0).sin().abs() * 10.0
-            } else {
+            // It stays still: no floating, no pulsing to the beat.
+            let side = (self.size.get() as f32).min(w.min(h)).max(1.0);
+            let x = if self.at_start.get() {
                 0.0
+            } else {
+                (w - side) / 2.0
             };
-            let side = base * scale;
-            let rect = graphene::Rect::new((w - side) / 2.0, (h - side) / 2.0 + float, side, side);
-            let rr = gsk::RoundedRect::from_rect(rect, 18.0 * scale);
+            let rect = graphene::Rect::new(x, (h - side) / 2.0, side, side);
+            let rr = gsk::RoundedRect::from_rect(rect, 16.0);
             let p = vibe.palette();
             let playing = vibe.playing.get();
             let glow_c = color::tint(
@@ -447,7 +439,27 @@ impl FloatingCover {
         obj
     }
 
-    /// Float and breathe while music plays; stop once it settles.
+    pub fn size(&self) -> i32 {
+        self.imp().size.get()
+    }
+
+    pub fn set_size(&self, size: i32) {
+        self.imp().size.set(size);
+        self.queue_resize();
+    }
+
+    /// Against the left edge (wide windows), or in the middle (phones).
+    pub fn set_at_start(&self, on: bool) {
+        self.imp().at_start.set(on);
+        self.set_halign(if on {
+            gtk::Align::Start
+        } else {
+            gtk::Align::Center
+        });
+        self.queue_draw();
+    }
+
+    /// Redrawn while the shared beat runs (covers cross-fade on it).
     fn ensure_tick(&self) {
         let imp = self.imp();
         if imp.tick.borrow().is_some() || !self.is_mapped() {

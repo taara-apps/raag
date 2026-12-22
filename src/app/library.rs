@@ -311,7 +311,10 @@ impl Ctx {
         std::thread::spawn(move || {
             let lib = crate::library::db::Db::open(&db_path).ok().map(|db| {
                 let t = std::time::Instant::now();
-                let mut lib = Library::build(db.load_tracks().unwrap_or_default());
+                let mut lib = Library::build_merged(
+                    db.load_tracks().unwrap_or_default(),
+                    &db.artist_merges(),
+                );
                 lib.apply_sounds(&db.load_sounds());
                 if detailed {
                     lib.apply_tones(&db.load_tones());

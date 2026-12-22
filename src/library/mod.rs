@@ -159,7 +159,7 @@ impl Traits {
 
 /// 1 for the same tempo, falling to 0 at 15% apart. Half or double time
 /// counts as the same (a 70 and a 140 BPM song share a pulse).
-fn tempo_closeness(a: f32, b: f32) -> f32 {
+pub fn tempo_closeness(a: f32, b: f32) -> f32 {
     let (lo, hi) = (a.min(b), a.max(b));
     let ratio = [hi / lo, hi / (lo * 2.0), (hi * 2.0) / lo]
         .into_iter()
@@ -327,6 +327,49 @@ pub struct Album {
     pub added_at: i64,
 }
 
+/// Artists shown under another, as the person chose: (name, under whom).
+/// Nobody in particular means under the others on each song.
+pub type Merges = [(String, Option<String>)];
+
+/// Where an artist's songs show: under a name, or under nobody's of their
+/// own. Follows merges of merges.
+fn shown_as(merges: &HashMap<String, Option<String>>, name: &str) -> Option<String> {
+    let mut name = name.to_string();
+    // Two merged into each other would go round forever.
+    for _ in 0..=merges.len() {
+        match merges.get(&names::key(&name)) {
+            None => break,
+            Some(None) => return None,
+            Some(Some(into)) => name = into.clone(),
+        }
+    }
+    Some(name)
+}
+
+/// Show merged artists' songs under the ones they were merged into. A song
+/// always keeps somebody.
+fn merge_artists(tracks: &mut [Track], merges: &HashMap<String, Option<String>>) {
+    if merges.is_empty() {
+        return;
+    }
+    for t in tracks {
+        let mut artists: Vec<String> = Vec::with_capacity(t.artists.len());
+        for a in &t.artists {
+            if let Some(name) = shown_as(merges, a)
+                && !artists.contains(&name)
+            {
+                artists.push(name);
+            }
+        }
+        if !artists.is_empty() {
+            t.artists = artists;
+        }
+        if let Some(name) = t.album_artist.as_deref().and_then(|a| shown_as(merges, a)) {
+            t.album_artist = Some(name);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Library {
     pub tracks: Vec<Track>,
@@ -411,6 +454,49 @@ impl Library {
             .map(|&i| &self.artists[i])
     }
 
+    /// Artists who look like composers, producers or other musicians rather
+    /// than singers, most songs first: never alone on a song, never an
+    /// album's artist, and never named first (or named like a music maker:
+    /// "… Beats"). With each, who sings their songs. A guess, to be checked
+    /// by the person.
+    pub fn likely_musicians(&self) -> Vec<(String, usize, Vec<String>)> {
+        let leads: std::collections::HashSet<String> = self
+            .albums
+            .iter()
+            .filter(|a| !a.is_single)
+            .map(|a| names::key(&a.artist))
+            .collect();
+        let maker = |name: &str| {
+            name.split_whitespace().skip(1).any(|w| {
+                matches!(
+                    w.to_lowercase().as_str(),
+                    "music"
+                        | "beats"
+                        | "beatz"
+                        | "productions"
+                        | "production"
+                        | "studio"
+                        | "studios"
+                )
+            })
+        };
+        self.artists
+            .iter()
+            .filter(|a| !a.collaborators.is_empty() && !leads.contains(&names::key(&a.name)))
+            .filter(|a| {
+                let named = maker(&a.name);
+                a.tracks
+                    .iter()
+                    .filter_map(|id| self.get(*id))
+                    .all(|t| t.artists.len() > 1 && (named || t.artists.first() != Some(&a.name)))
+            })
+            .map(|a| {
+                let with = a.collaborators.iter().map(|c| c.0.clone()).collect();
+                (a.name.clone(), a.tracks.len(), with)
+            })
+            .collect()
+    }
+
     pub fn album(&self, key: &str) -> Option<&Album> {
         self.album_index.get(key).map(|&i| &self.albums[i])
     }
@@ -419,7 +505,12 @@ impl Library {
         self.album(&album_key(t))
     }
 
+    #[cfg(test)]
     pub fn build(rows: Vec<TrackRow>) -> Library {
+        Library::build_merged(rows, &[])
+    }
+
+    pub fn build_merged(rows: Vec<TrackRow>, merges: &Merges) -> Library {
         // 1. Parse titles and credits.
         let mut parsed = Vec::with_capacity(rows.len());
         let mut spellings: HashMap<String, HashMap<String, usize>> = HashMap::new();
@@ -556,6 +647,11 @@ impl Library {
 
         mark_duplicates(&mut tracks);
         assign_groups(&mut tracks);
+        let merges: HashMap<String, Option<String>> = merges
+            .iter()
+            .map(|(name, into)| (names::key(name), into.clone()))
+            .collect();
+        merge_artists(&mut tracks, &merges);
 
         let mut lib = Library {
             tracks,
@@ -576,6 +672,15 @@ impl Library {
             .collect();
         lib.by_path = lib.tracks.iter().map(|t| (t.path.clone(), t.id)).collect();
         lib.build_artists();
+        // A merged artist's old name still finds where their songs went.
+        for k in merges.keys() {
+            if !lib.artist_index.contains_key(k)
+                && let Some(i) = shown_as(&merges, k)
+                    .and_then(|name| lib.artist_index.get(&names::key(&name)).copied())
+            {
+                lib.artist_index.insert(k.clone(), i);
+            }
+        }
         lib.build_albums();
         lib
     }
@@ -800,6 +905,63 @@ mod tests {
             song(3, Some(1), 1),
         ]);
         assert_eq!(lib.albums[0].tracks, [3, 2, 1]);
+    }
+
+    #[test]
+    fn merged_artists_show_under_the_other() {
+        let rows = || {
+            vec![
+                row(1, "Singer, Producer"),
+                row(2, "Other Singer, Producer"),
+                row(3, "Producer"),
+                row(4, "Old Name"),
+            ]
+        };
+        let of = |lib: &Library, id: i64| lib.get(id).unwrap().artists.clone();
+        // Into one artist, also by way of another.
+        let lib = Library::build_merged(
+            rows(),
+            &[
+                ("Old Name".into(), Some("Producer".into())),
+                ("Producer".into(), Some("Singer".into())),
+            ],
+        );
+        assert_eq!(of(&lib, 1), ["Singer"]);
+        assert_eq!(of(&lib, 2), ["Other Singer", "Singer"]);
+        assert_eq!(of(&lib, 4), ["Singer"]);
+        assert_eq!(lib.artists.len(), 2);
+        assert_eq!(lib.artist("Old Name").unwrap().name, "Singer");
+        // Not a singer: each song goes to the others on it, if there are any.
+        let lib = Library::build_merged(rows(), &[("Producer".into(), None)]);
+        assert_eq!(of(&lib, 1), ["Singer"]);
+        assert_eq!(of(&lib, 2), ["Other Singer"]);
+        assert_eq!(of(&lib, 3), ["Producer"]);
+        // Into each other: nothing hangs, nothing is lost.
+        let lib = Library::build_merged(
+            rows(),
+            &[
+                ("Singer".into(), Some("Producer".into())),
+                ("Producer".into(), Some("Singer".into())),
+            ],
+        );
+        assert!(lib.tracks.iter().all(|t| !t.artists.is_empty()));
+    }
+
+    #[test]
+    fn musicians_are_told_from_singers() {
+        let lib = Library::build(vec![
+            row(1, "Asha, Composer"),
+            row(2, "Bina, Composer"),
+            row(3, "Asha"),
+            row(4, "Loud Beats, Bina"),
+            // A duet, where both also sing alone or first.
+            row(5, "Bina, Asha"),
+        ]);
+        let found = lib.likely_musicians();
+        let names: Vec<&str> = found.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(names, ["Composer", "Loud Beats"]);
+        assert_eq!(found[0].1, 2);
+        assert_eq!(found[0].2, ["Asha", "Bina"]);
     }
 
     #[test]

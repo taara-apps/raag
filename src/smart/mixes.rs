@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::stats::{Stats, hour_slot, part_of_day};
-use crate::library::{Library, Track};
+use crate::library::{Library, Track, tempo_closeness};
 use crate::smart::names;
 
 struct Shelf {
@@ -470,8 +470,20 @@ fn shuffle_key(weight: f32, rng: &mut fastrand::Rng) -> f64 {
 /// How far ahead `spread` looks for a song that doesn't clash.
 const REACH: usize = 32;
 
-/// Keep the order given, except that a song by one of the last two artists,
-/// or another version of a recent song, usually waits for a later turn.
+/// How well `b` follows `a` by ear, up to 1: near the same speed (or half
+/// or double it) and about as lively. Songs not heard yet get middling
+/// odds.
+fn flow(a: &Track, b: &Track) -> f32 {
+    let Some(x) = a.traits.sound else { return 1.0 };
+    let Some(y) = b.traits.sound else { return 0.35 };
+    let lively = (1.0 - 2.0 * (x.energy - y.energy).abs()).max(0.0);
+    (0.1 + 0.45 * tempo_closeness(x.tempo, y.tempo) + 0.45 * lively).powi(2)
+}
+
+/// Keep the order given, except that songs whose speed and energy carry on
+/// from the one before tend to come first, and that a song by one of the
+/// last two artists, or another version of a recent song, usually waits for
+/// a later turn.
 fn spread<'a>(
     songs: impl Iterator<Item = &'a Track>,
     after: Option<&'a Track>,
@@ -482,6 +494,7 @@ fn spread<'a>(
     let group = |t: &Track| (t.group != usize::MAX).then_some(t.group);
     let mut artists: VecDeque<&str> = after.iter().map(|t| t.primary_artist()).collect();
     let mut groups: VecDeque<usize> = after.iter().filter_map(|t| group(t)).collect();
+    let mut before = after;
     let mut songs = songs.fuse();
     let mut ahead: Vec<&Track> = Vec::with_capacity(REACH);
     let mut out = Vec::new();
@@ -490,24 +503,27 @@ fn spread<'a>(
         if ahead.is_empty() {
             return out;
         }
-        let pick = ahead
-            .iter()
-            .position(|t| {
-                let artist = t.primary_artist();
-                let mut odds = if artists.back() == Some(&artist) {
-                    0.15
-                } else if artists.contains(&artist) {
-                    0.5
-                } else {
-                    1.0
-                };
-                if group(t).is_some_and(|g| groups.contains(&g)) {
-                    odds *= 0.03;
-                }
-                rng.f32() < odds
-            })
-            .unwrap_or(0);
+        let odds = |t: &Track| {
+            let artist = t.primary_artist();
+            let mut odds = if artists.back() == Some(&artist) {
+                0.15
+            } else if artists.contains(&artist) {
+                0.5
+            } else {
+                1.0
+            };
+            if group(t).is_some_and(|g| groups.contains(&g)) {
+                odds *= 0.03;
+            }
+            odds * before.map_or(1.0, |b| flow(b, t))
+        };
+        let odds: Vec<f32> = ahead.iter().map(|t| odds(t)).collect();
+        let pick = odds.iter().position(|o| rng.f32() < *o).unwrap_or_else(|| {
+            // None came up: the likeliest, the first of equals.
+            (1..odds.len()).fold(0, |best, i| if odds[i] > odds[best] { i } else { best })
+        });
         let t = ahead.remove(pick);
+        before = Some(t);
         out.push(t.id);
         artists.push_back(t.primary_artist());
         if artists.len() > 2 {
@@ -584,6 +600,46 @@ mod tests {
         }
         // Chance alone would put an artist back to back about 5 times a go.
         assert!(together < 50 * 2, "{together}");
+    }
+
+    #[test]
+    fn shuffle_flows_from_song_to_song() {
+        let mut lib = songs(120, 2);
+        let ids: Vec<i64> = (1..=120).collect();
+        let jumps = |lib: &Library| -> f32 {
+            let heard = |id: i64| {
+                // Speeds and energies all mixed up.
+                let k = (id * 37 % 120) as f32 / 120.0;
+                (70.0 + 60.0 * k, (id * 53 % 120) as f32 / 120.0)
+            };
+            let mut sum = 0.0;
+            for seed in 0..20 {
+                let out = shuffled(lib, &ids, None, seed);
+                let mut all = out.clone();
+                all.sort();
+                assert_eq!(all, ids);
+                for w in out.windows(2) {
+                    let (a, b) = (heard(w[0]), heard(w[1]));
+                    sum += 1.0 - tempo_closeness(a.0, b.0) + (a.1 - b.1).abs();
+                }
+            }
+            sum
+        };
+        let before = jumps(&lib);
+        let sounds: Vec<(i64, crate::library::Sound)> = ids
+            .iter()
+            .map(|id| {
+                let sound = crate::library::Sound {
+                    tempo: 70.0 + 60.0 * ((id * 37 % 120) as f32 / 120.0),
+                    energy: (id * 53 % 120) as f32 / 120.0,
+                    brightness: 0.5,
+                };
+                (*id, sound)
+            })
+            .collect();
+        lib.apply_sounds(&sounds);
+        let after = jumps(&lib);
+        assert!(after < before * 0.75, "{after} of {before}");
     }
 
     #[test]

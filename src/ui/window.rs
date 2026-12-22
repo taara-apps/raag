@@ -683,6 +683,11 @@ impl Ui {
             .set("download", status.map(|(t, f)| (t, Some(f))));
     }
 
+    /// The download showing can be stopped: what its Stop button does.
+    pub fn stop_download(&self, stop: Rc<dyn Fn()>) {
+        self.progress.stoppable("download", Some(stop));
+    }
+
     /// Songs being upgraded: ("Upgrading 3 of 25 · Title", fraction), with
     /// what the Stop button does. `None` removes the row.
     pub fn set_upgrade(&self, status: Option<(String, f64)>, stop: Option<Rc<dyn Fn()>>) {

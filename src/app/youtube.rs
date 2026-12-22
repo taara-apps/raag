@@ -68,10 +68,10 @@ impl Ctx {
     }
 
     pub(crate) fn start_resolve(self: &Rc<Self>, id: i64, video_id: String) {
+        let Some(ytm) = self.ytm() else { return };
         if !self.resolving.borrow_mut().insert(id) {
             return;
         }
-        let Some(ytm) = self.ytm() else { return };
         let ctx = self.clone();
         let dir = self.stream_cache();
         let fast = self.pref_bool("youtube-fast");
@@ -380,6 +380,19 @@ impl Ctx {
         self.run_downloads();
     }
 
+    /// Finish the song being fetched, then no more: the ones waiting can be
+    /// downloaded again later.
+    pub fn stop_downloads(&self) {
+        self.dl.stop.set(true);
+        let waiting: Vec<DownloadJob> = self.dl.queue.borrow_mut().drain(..).collect();
+        let mut pending = self.dl.pending.borrow_mut();
+        for id in waiting.iter().flat_map(|j| &j.video_ids) {
+            pending.remove(id);
+        }
+        drop(pending);
+        self.emit_dl();
+    }
+
     pub(crate) fn run_downloads(self: &Rc<Self>) {
         if self.dl.running.get() {
             return;
@@ -389,9 +402,15 @@ impl Ctx {
             return;
         };
         if self.ytm().is_none() {
+            // Turned off with songs still waiting: they aren't any more.
+            self.dl.queue.borrow_mut().clear();
+            self.dl.pending.borrow_mut().clear();
+            self.ui().set_download(None);
+            self.emit_dl();
             return;
         }
         self.dl.running.set(true);
+        self.dl.stop.set(false);
         let ctx = self.clone();
         glib::spawn_future_local(async move {
             let label = job.label.clone();
@@ -407,6 +426,7 @@ impl Ctx {
             }
             ctx.dl.running.set(false);
             match error {
+                None if ctx.dl.stop.get() => ctx.ui().toast("Downloads stopped"),
                 None => ctx.ui().toast(&format!("Downloaded “{label}”")),
                 Some(e) => {
                     crate::log::warn(&format!("download problem with “{label}”: {e}"));
@@ -464,6 +484,13 @@ impl Ctx {
         // Songs that arrived without the login (so at 128 kbps).
         let mut without = 0;
         for (i, id) in ids.iter().enumerate() {
+            // Offline means now, not after this album.
+            if self.ytm().is_none() {
+                self.dl.stop.set(true);
+            }
+            if self.dl.stop.get() {
+                break;
+            }
             let text = if total > 1 {
                 format!("Downloading {} of {total} · {label}", i + 1)
             } else {
@@ -471,6 +498,12 @@ impl Ctx {
             };
             self.ui()
                 .set_download(Some((text, i as f64 / total.max(1) as f64)));
+            let c = Rc::downgrade(self);
+            self.ui().stop_download(Rc::new(move || {
+                if let Some(c) = c.upgrade() {
+                    c.stop_downloads();
+                }
+            }));
             let result = match helper
                 .download(
                     id,
@@ -480,7 +513,7 @@ impl Ctx {
                 )
                 .await
             {
-                Ok(d) => {
+                Ok(mut d) => {
                     crate::log::info(&format!("downloaded “{}” (format {})", d.title, d.format));
                     if let Some(why) = &d.signed_out {
                         without += 1;
@@ -489,7 +522,11 @@ impl Ctx {
                             d.title
                         ));
                     }
-                    file_download(&d, &self.download_dir()).map(|saved| (saved, d.lyrics))
+                    let (root, lyrics) = (self.download_dir(), d.lyrics.take());
+                    gio::spawn_blocking(move || file_download(&d, &root))
+                        .await
+                        .unwrap_or_else(|_| Err("the file couldn’t be moved".into()))
+                        .map(|saved| (saved, lyrics))
                 }
                 Err(e) => Err(e),
             };

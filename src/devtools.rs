@@ -4,6 +4,8 @@
 //! with more variables it runs the benches and the headless tests that
 //! scripts/headless-test.sh drives. Normal builds contain none of this.
 
+mod showcase;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -907,6 +909,38 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         let wait = |s: u32| glib::timeout_future_seconds(s);
         ctx.ui().window.set_default_size(900, 640);
         wait(6).await;
+        // RAAG_PIECES=1 (or Dark): only the small parts, quickly.
+        if let Ok(style) = std::env::var("RAAG_PIECES") {
+            if style.ends_with("Dark") {
+                ctx.set_choice("style", "Dark");
+                crate::ui::apply_style(&ctx);
+            }
+            if style.ends_with("Album") {
+                ctx.set_album_colours(true);
+            }
+            if let Some(spec) = style.strip_prefix("Showcase:") {
+                showcase::run(&ctx, &dir, spec).await;
+            } else if style.starts_with("Space") {
+                spacing(&ctx, &dir).await;
+            } else if let Some(theme) = style.strip_prefix("Icons:") {
+                // "Use System Icons" with this icon theme.
+                if let Some(s) = gtk::Settings::default() {
+                    crate::apply_icon_theme(&s, true);
+                    s.set_gtk_icon_theme_name(Some(theme));
+                }
+                ctx.ui().go_root(&ctx, "all");
+                wait(2).await;
+                shot(&ctx, &format!("{dir}/i-songs.png")).await;
+                let key = ctx.lib.borrow().albums[0].key.clone();
+                ctx.ui().show_album(&ctx, &key);
+                wait(2).await;
+                shot(&ctx, &format!("{dir}/i-album.png")).await;
+            } else {
+                pieces(&ctx, &dir).await;
+            }
+            ctx.app.quit();
+            return;
+        }
         shot(&ctx, &format!("{dir}/01-start.png")).await;
         // A wide window: Home uses all of it.
         ctx.ui().window.set_default_size(1480, 920);
@@ -1116,12 +1150,16 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         wait(3).await;
         shot(&ctx, &format!("{dir}/07-np-lyrics.png")).await;
         audit_controls(&ctx, "np-lyrics");
+        // A few songs of your own, so all three parts show.
+        let yours: Vec<i64> = ctx.lib.borrow().visible().take(5).map(|t| t.id).collect();
+        ctx.player.enqueue(&yours);
         ctx.ui().np.set_tab("queue");
         wait(2).await;
         shot(&ctx, &format!("{dir}/08-np-queue.png")).await;
         audit_controls(&ctx, "np-queue");
-        // Holding the 5th row two slots down: it lifts, the rows make room.
-        ctx.ui().np.reorder.hold(4, 2);
+        // Holding the 2nd row two slots down: it lifts, a line shows where
+        // it would land.
+        ctx.ui().np.reorder.hold(1, 2);
         glib::timeout_future(std::time::Duration::from_millis(400)).await;
         shot(&ctx, &format!("{dir}/08b-np-queue-drag.png")).await;
         ctx.ui().np.reorder.release();
@@ -1188,10 +1226,36 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         wait(1).await;
         shot(&ctx, &format!("{dir}/16-narrow-sidebar.png")).await;
         gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
+        for (place, file) in [
+            (crate::ui::orbit::Place::Library, "16b-phone-library"),
+            (crate::ui::orbit::Place::Playlists, "16c-phone-playlists"),
+        ] {
+            ctx.ui().orbit_to(&ctx, place);
+            wait(1).await;
+            shot(&ctx, &format!("{dir}/{file}.png")).await;
+        }
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
         wait(1).await;
-        ctx.ui().open_np(Some("lyrics"));
-        wait(3).await;
-        shot(&ctx, &format!("{dir}/12-narrow-np.png")).await;
+        for (tab, file) in [
+            (None, "12-narrow-np"),
+            (Some("lyrics"), "12b-narrow-np-lyrics"),
+            (Some("queue"), "12c-narrow-np-queue"),
+        ] {
+            ctx.ui().open_np(tab);
+            wait(3).await;
+            shot(&ctx, &format!("{dir}/{file}.png")).await;
+        }
+        ctx.ui().close_np();
+        // 600 to 899 px: the sidebar slides over the page.
+        ctx.ui().window.set_default_size(760, 720);
+        wait(2).await;
+        ctx.ui().go_root(&ctx, "all");
+        wait(2).await;
+        shot(&ctx, &format!("{dir}/12d-medium.png")).await;
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
+        wait(2).await;
+        shot(&ctx, &format!("{dir}/12e-medium-sidebar.png")).await;
+        gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "toggle-sidebar", None);
         // The smallest size Taara apps support.
         ctx.ui().close_np();
         ctx.ui().window.set_default_size(360, 294);
@@ -1511,6 +1575,285 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
 /// (the backdrop invalidates it every frame).
 /// Save the window as a PNG at the next repaint, and wait until it's saved,
 /// so the tour's next step doesn't land in the picture.
+/// Menus, the banner, toasts, empty pages: what the tour walks past.
+/// Where each part of a page starts and ends, for checking spacing.
+fn bounds(root: &gtk::Widget, page: &str) {
+    let mut todo: Vec<gtk::Widget> = vec![root.clone()];
+    while let Some(w) = todo.pop() {
+        if !w.is_mapped() {
+            continue;
+        }
+        let words = w
+            .downcast_ref::<gtk::Label>()
+            .map(|l| l.text().chars().take(24).collect::<String>());
+        let kind = w.type_().name();
+        let worth = words.as_deref().is_some_and(|t| !t.is_empty())
+            || w.is::<gtk::Button>()
+            || w.is::<gtk::Image>()
+            || w.is::<gtk::Switch>()
+            || w.is::<gtk::ListBoxRow>()
+            || w.is::<adw::HeaderBar>()
+            || w.is::<adw::ToggleGroup>();
+        if worth && let Some(b) = w.compute_bounds(root) {
+            eprintln!(
+                "at {page}: {kind} x {:.0}-{:.0} y {:.0}-{:.0} {}",
+                b.x(),
+                b.x() + b.width(),
+                b.y(),
+                b.y() + b.height(),
+                words.unwrap_or_default()
+            );
+        }
+        let mut c = w.last_child();
+        while let Some(x) = c {
+            c = x.prev_sibling();
+            todo.push(x);
+        }
+    }
+}
+
+/// RAAG_PIECES=Space (or SpaceDark, SpaceAlbum): every page and every Preferences page, with numbers.
+async fn spacing(ctx: &Rc<Ctx>, dir: &str) {
+    let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
+    let ids: Vec<i64> = ctx.lib.borrow().visible().take(12).map(|t| t.id).collect();
+    ctx.play_ids(ids.clone(), 0, "All Songs");
+    ctx.player.enqueue(&ids[6..9]);
+    // Something of each kind for Preferences → Log.
+    ctx.ui().toast("Added “Chaand Aaya” to the queue");
+    for _ in 0..3 {
+        crate::log::warn("lyrics lookup failed: no connection");
+    }
+    crate::log::warn(
+        "cannot read /home/me/Music/Sitara Collective/Rooftop Ragas/04 Monsoon.m4a: \
+         the file ends before its tags do, so it was left out of the library",
+    );
+    crate::log::info("listened to 5 songs");
+    for (w, h, size) in [(1000, 720, "w"), (420, 820, "n")] {
+        ctx.ui().window.set_default_size(w, h);
+        wait(1500).await;
+        for page in ["general", "library", "lyrics", "sidebar", "online", "log"] {
+            let d = crate::ui::window::preferences(ctx, page);
+            adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
+            wait(1000).await;
+            bounds(d.upcast_ref(), &format!("{size}-prefs-{page}"));
+            shot(ctx, &format!("{dir}/{size}-prefs-{page}.png")).await;
+            // A long message in the log, opened.
+            if page == "log" {
+                let mut todo = vec![d.clone().upcast::<gtk::Widget>()];
+                while let Some(w) = todo.pop() {
+                    if w.has_css_class("activatable")
+                        && w.ancestor(gtk::ListBox::static_type())
+                            .is_some_and(|l| l.has_css_class("timeline"))
+                    {
+                        w.activate();
+                    }
+                    let mut c = w.first_child();
+                    while let Some(x) = c {
+                        c = x.next_sibling();
+                        todo.push(x);
+                    }
+                }
+                wait(1200).await;
+                shot(ctx, &format!("{dir}/{size}-prefs-log-open.png")).await;
+            }
+            adw::prelude::AdwDialogExt::force_close(&d);
+            wait(500).await;
+        }
+        for page in ["home", "mixes", "all", "albums", "artists", "favs"] {
+            ctx.ui().go_root(ctx, page);
+            wait(1500).await;
+            bounds(ctx.ui().window.upcast_ref(), &format!("{size}-{page}"));
+            shot(ctx, &format!("{dir}/{size}-{page}.png")).await;
+        }
+        let key = ctx.lib.borrow().albums[0].key.clone();
+        ctx.ui().show_album(ctx, &key);
+        wait(1500).await;
+        bounds(ctx.ui().window.upcast_ref(), &format!("{size}-album"));
+        shot(ctx, &format!("{dir}/{size}-album.png")).await;
+        ctx.ui().go_root(ctx, "all");
+        for tab in ["lyrics", "queue", "details"] {
+            ctx.ui().open_np(Some(tab));
+            wait(1200).await;
+            bounds(ctx.ui().window.upcast_ref(), &format!("{size}-np-{tab}"));
+            shot(ctx, &format!("{dir}/{size}-np-{tab}.png")).await;
+        }
+        ctx.ui().close_np();
+        wait(800).await;
+    }
+}
+
+async fn pieces(ctx: &Rc<Ctx>, dir: &str) {
+    let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
+    let ids: Vec<i64> = ctx.lib.borrow().visible().take(12).map(|t| t.id).collect();
+    ctx.play_ids(ids.clone(), 0, "All Songs");
+    ctx.player.enqueue(&ids[6..9]);
+    ctx.ui().go_root(ctx, "all");
+    wait(1500).await;
+    shot(ctx, &format!("{dir}/p01-songs.png")).await;
+    // Menus are surfaces of their own.
+    let song = ctx.lib.borrow().get(ids[2]).cloned();
+    if let Some(song) = song {
+        let place = crate::ui::menus::Place {
+            queue: Some(2),
+            ..Default::default()
+        };
+        let menu = crate::ui::menus::songs(std::slice::from_ref(&song), place);
+        for (menu, file) in [
+            (menu, "p02-menu-song"),
+            (crate::ui::menus::player(&song), "p03-menu-player"),
+        ] {
+            let pop = gtk::PopoverMenu::from_model(Some(&menu));
+            menu_shot(ctx, &pop, &format!("{dir}/{file}.png")).await;
+        }
+    }
+    let pop = gtk::PopoverMenu::from_model(Some(&crate::ui::sidebar::main_menu()));
+    menu_shot(ctx, &pop, &format!("{dir}/p04-menu-main.png")).await;
+    // A ⋮ menu opened again and again keeps its icons.
+    {
+        let c = ctx.clone();
+        let id = ids[2];
+        let b = crate::ui::menus::button(
+            "More",
+            Rc::new(move || {
+                let song = c.lib.borrow().get(id).cloned()?;
+                Some(crate::ui::menus::songs(&[song], Default::default()))
+            }),
+        );
+        ctx.ui().bar.root.append(&b);
+        for n in 1..=3 {
+            b.popup();
+            wait(700).await;
+            let mut shown = 0;
+            let mut todo: Vec<gtk::Widget> = b.popover().into_iter().map(|p| p.upcast()).collect();
+            while let Some(w) = todo.pop() {
+                if w.is::<gtk::Image>()
+                    && w.is_visible()
+                    && w.parent()
+                        .is_some_and(|p| p.type_().name() == "GtkModelButton")
+                {
+                    shown += 1;
+                }
+                let mut c = w.first_child();
+                while let Some(x) = c {
+                    c = x.next_sibling();
+                    todo.push(x);
+                }
+            }
+            eprintln!("menu: opened {n} times, {shown} icons showing");
+            b.popdown();
+            wait(400).await;
+        }
+        ctx.ui().bar.root.remove(&b);
+    }
+    // What's New opens at the release notes.
+    gtk::prelude::ActionGroupExt::activate_action(&ctx.app, "whats-new", None);
+    wait(1500).await;
+    shot(ctx, &format!("{dir}/p16-whats-new.png")).await;
+    if let Some(d) = adw::prelude::AdwApplicationWindowExt::visible_dialog(&ctx.ui().window) {
+        adw::prelude::AdwDialogExt::force_close(&d);
+    }
+    wait(800).await;
+    // The banner, over a page, and a toast with Undo.
+    ctx.ui().show_problem(
+        "Couldn’t read your music folder",
+        "The disk isn’t connected.",
+    );
+    ctx.add_to_queue(&ids[..1], "“Chaand Aaya”");
+    wait(1200).await;
+    shot(ctx, &format!("{dir}/p05-banner-toast.png")).await;
+    ctx.ui().clear_problem();
+    // Empty pages.
+    ctx.ui().debug_search("zzqqxx", false);
+    wait(1500).await;
+    shot(ctx, &format!("{dir}/p06-no-results.png")).await;
+    ctx.ui().debug_search("", false);
+    let favs = ctx.fav_ids();
+    for id in &favs {
+        ctx.toggle_fav(*id);
+    }
+    ctx.ui().go_root(ctx, "favs");
+    wait(1200).await;
+    shot(ctx, &format!("{dir}/p07-no-favourites.png")).await;
+    for id in &favs {
+        ctx.toggle_fav(*id);
+    }
+    let steps = crate::ui::window::welcome_page(ctx);
+    let d = adw::Dialog::builder()
+        .content_width(600)
+        .content_height(420)
+        .child(&steps)
+        .build();
+    adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
+    wait(1500).await;
+    shot(ctx, &format!("{dir}/p08-welcome.png")).await;
+    let (sw, _) = crate::ui::pages::loading_page("Loading album…");
+    adw::prelude::AdwDialogExt::set_child(&d, Some(&sw));
+    wait(800).await;
+    shot(ctx, &format!("{dir}/p09-loading.png")).await;
+    adw::prelude::AdwDialogExt::close(&d);
+    wait(800).await;
+    for page in ["general", "online"] {
+        let d = crate::ui::window::preferences(ctx, page);
+        adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
+        wait(1200).await;
+        shot(ctx, &format!("{dir}/p10-prefs-{page}.png")).await;
+        adw::prelude::AdwDialogExt::close(&d);
+        wait(600).await;
+    }
+    ctx.ui().open_np(Some("queue"));
+    wait(1500).await;
+    ctx.ui().np.reorder.hold(0, 1);
+    wait(400).await;
+    shot(ctx, &format!("{dir}/p11-queue-drag.png")).await;
+    ctx.ui().np.reorder.release();
+    wait(800).await;
+    ctx.ui().undo();
+    wait(800).await;
+    shot(ctx, &format!("{dir}/p12-queue-undone.png")).await;
+    ctx.ui().close_np();
+    wait(800).await;
+    ctx.ui().window.set_default_size(420, 820);
+    ctx.ui().go_root(ctx, "all");
+    wait(2000).await;
+    shot(ctx, &format!("{dir}/p13-phone.png")).await;
+    ctx.ui().open_np(None);
+    wait(2000).await;
+    shot(ctx, &format!("{dir}/p14-phone-np.png")).await;
+    // Escape goes from the queue to the player, then closes it.
+    ctx.ui().open_np(Some("queue"));
+    wait(800).await;
+    shot(ctx, &format!("{dir}/p17-phone-queue.png")).await;
+    ctx.ui().np_back();
+    wait(800).await;
+    eprintln!("escape: player still open: {}", ctx.ui().debug_sheet().0);
+    ctx.ui().np_back();
+    wait(800).await;
+    eprintln!("escape again: player open: {}", ctx.ui().debug_sheet().0);
+    wait(800).await;
+    let d = crate::ui::window::preferences(ctx, "general");
+    adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
+    wait(1500).await;
+    shot(ctx, &format!("{dir}/p15-phone-prefs.png")).await;
+}
+
+/// A menu on its own, as it looks open.
+async fn menu_shot(ctx: &Ctx, pop: &gtk::PopoverMenu, path: &str) {
+    crate::ui::menus::dress(pop);
+    pop.set_parent(&ctx.ui().bar.root);
+    pop.set_has_arrow(false);
+    pop.popup();
+    glib::timeout_future(std::time::Duration::from_millis(900)).await;
+    let paintable = gtk::WidgetPaintable::new(Some(pop));
+    let snap = gtk::Snapshot::new();
+    paintable.snapshot(&snap, pop.width() as f64, pop.height() as f64);
+    if let (Some(node), Some(renderer)) = (snap.to_node(), pop.renderer()) {
+        let _ = renderer.render_texture(&node, None).save_to_png(path);
+    }
+    pop.popdown();
+    glib::timeout_future(std::time::Duration::from_millis(400)).await;
+    pop.unparent();
+}
+
 async fn shot(ctx: &Ctx, path: &str) {
     let win = ctx.ui().window.clone();
     let Some(clock) = win.frame_clock() else {
@@ -2167,6 +2510,15 @@ async fn prepare_demo(ctx: &Rc<Ctx>, out: &std::path::Path) {
 
 async fn store_shots(ctx: &Rc<Ctx>, out: &std::path::Path) {
     prepare_demo(ctx, out).await;
+    // RAAG_STORE_STYLE=Dark or Light, or Album for Album Colours.
+    match std::env::var("RAAG_STORE_STYLE").as_deref() {
+        Ok("Album") => ctx.set_album_colours(true),
+        Ok(style) => {
+            ctx.set_choice("style", style);
+            crate::ui::apply_style(ctx);
+        }
+        Err(_) => {}
+    }
     let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
     let ui = ctx.ui();
     // Playing the song with lyrics, a little way in.

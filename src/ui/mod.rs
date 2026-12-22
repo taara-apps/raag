@@ -1,4 +1,5 @@
 pub mod backdrop;
+pub mod bigtitle;
 pub mod common;
 pub mod drop;
 pub mod eq;
@@ -6,6 +7,9 @@ pub mod font;
 pub mod gestures;
 pub mod home;
 pub mod icon_theme;
+pub mod marquee;
+pub mod notice;
+pub mod steps;
 
 pub mod icons;
 pub mod lyrics;

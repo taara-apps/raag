@@ -18,7 +18,7 @@
     <key name="learn-sound" type="b">
       <default>true</default>
       <summary>Learn how songs sound</summary>
-      <description>Listen to each song once, in the background, to find tempo and energy for picking songs that sound alike.</description>
+      <description>Listen to each song once, in the background, to find tempo and energy for picking songs that sound alike, and to the playing song for its lyrics, its loudness and silence at its ends.</description>
     </key>
     <key name="sound-detail" type="s">
       <choices>
@@ -76,6 +76,11 @@
       <default>true</default>
       <summary>Gapless playback</summary>
     </key>
+    <key name="skip-silence" type="b">
+      <default>true</default>
+      <summary>Skip silence</summary>
+      <description>Pass over long silence where songs begin and end, except between songs that follow each other on an album.</description>
+    </key>
     <key name="background" type="b">
       <default>true</default>
       <summary>Keep playing when the window is closed</summary>
@@ -111,7 +116,7 @@
     <key name="system-icons" type="b">
       <default>false</default>
       <summary>Use system icons</summary>
-      <description>Draw icons with the system's icon theme instead of Adwaita.</description>
+      <description>Draw icons with the system's icon theme instead of Raag's own.</description>
     </key>
     <key name="style" type="s">
       <choices>
@@ -129,6 +134,7 @@
         <choice value="squiggle"/>
         <choice value="live"/>
         <choice value="comet"/>
+        <choice value="shape"/>
       </choices>
       <default>"line"</default>
       <summary>Seek bar style</summary>
@@ -211,6 +217,11 @@
       <summary>Use YouTube Music</summary>
       <description>Off until you turn it on, and never while working offline.</description>
     </key>
+    <key name="artist-photos" type="b">
+      <default>true</default>
+      <summary>Find photos of artists on YouTube Music</summary>
+      <description>With YouTube Music on, look up a photo for the artists in your library. Sends their names, without your account.</description>
+    </key>
     <key name="youtube-fast" type="b">
       <default>true</default>
       <summary>Faster song loading from YouTube Music</summary>
@@ -225,6 +236,11 @@
       <default>""</default>
       <summary>Browser for the YouTube Music login</summary>
       <description>Which install to use, such as "firefox", "librewolf-flatpak" or "brave-snap", or "cookies-file" for a cookies file you chose. Empty means the first one found.</description>
+    </key>
+    <key name="recent-searches" type="as">
+      <default>[]</default>
+      <summary>Recent searches</summary>
+      <description>The last few searches that found something, newest first.</description>
     </key>
     <key name="search-scope" type="s">
       <choices>

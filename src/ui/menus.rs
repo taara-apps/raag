@@ -37,6 +37,18 @@ pub fn picker_for(ids: &[i64]) -> Option<gtk::Widget> {
     PICKER.with(|p| p.borrow().as_ref().map(|f| f(ids)))
 }
 
+/// Whether a song is one of your favourites.
+type IsFav = std::rc::Rc<dyn Fn(i64) -> bool>;
+
+thread_local! {
+    static IS_FAV: std::cell::RefCell<Option<IsFav>> = const { std::cell::RefCell::new(None) };
+}
+
+/// How menus know what's a favourite (set once by the window).
+pub fn set_favourites(f: IsFav) {
+    IS_FAV.with(|x| x.replace(Some(f)));
+}
+
 /// Put the PlaylistPicker into a menu's popover ("Add to Playlist").
 fn install_picker(pop: &gtk::PopoverMenu) {
     let ids = PICKER_SONGS.with(|s| s.borrow().clone());
@@ -56,9 +68,10 @@ fn icon_for(text: &str) -> Option<&'static str> {
         "Start Radio" => "raag-radio-symbolic",
         "Jump to Chorus" => "format-justify-left-symbolic",
         "Add to Playlist" => "list-add-symbolic",
+        t if t.ends_with(" Favourites") => "emote-love-symbolic",
         "Go to Album" => "media-optical-symbolic",
         "Go to Artist" => "avatar-default-symbolic",
-        "Change Photo" => "avatar-default-symbolic",
+        "Change Photo…" => "avatar-default-symbolic",
         "Merge With Another Artist…" => "raag-merge-symbolic",
         "Edit Details…" | "Rename…" => "document-edit-symbolic",
         "Open Containing Folder" => "folder-symbolic",
@@ -70,7 +83,8 @@ fn icon_for(text: &str) -> Option<&'static str> {
 
 /// Items that take something away are red.
 fn takes_away(text: &str) -> bool {
-    text.starts_with("Remove") || text.starts_with("Delete")
+    // A favourite is one press away from being one again.
+    text != "Remove from Favourites" && text.starts_with("Remove") || text.starts_with("Delete")
 }
 
 /// Taara's menus have an icon beside each item. GTK's menu rows know about
@@ -217,6 +231,18 @@ pub fn songs(tracks: &[Track], place: Place) -> gio::Menu {
     if !local.is_empty() {
         let put = gio::Menu::new();
         put.append_submenu(Some("Add to Playlist"), &playlists_submenu(&local));
+        if let [one] = local.as_slice() {
+            let on = IS_FAV.with(|f| f.borrow().as_ref().is_some_and(|f| f(*one)));
+            put.append_item(&item(
+                if on {
+                    "Remove from Favourites"
+                } else {
+                    "Add to Favourites"
+                },
+                "app.favourite",
+                one.to_variant(),
+            ));
+        }
         menu.append_section(None, &put);
     }
 
@@ -342,15 +368,11 @@ pub fn artist(name: &str, ids: &[i64], first: Option<&Track>) -> gio::Menu {
     if let Some(id) = ids.first() {
         who.append_item(&item("Start Radio", "app.radio", id.to_variant()));
     }
-    let photo = gio::Menu::new();
-    for (label, what) in [
-        ("Choose Picture…", "choose"),
-        ("Use a Song’s Cover…", "cover"),
-        ("Find Automatically", "find"),
-    ] {
-        photo.append_item(&item(label, "app.artist-photo", (name, what).to_variant()));
-    }
-    who.append_submenu(Some("Change Photo"), &photo);
+    who.append_item(&item(
+        "Change Photo…",
+        "app.artist-photo",
+        name.to_variant(),
+    ));
     who.append_item(&item(
         "Merge With Another Artist…",
         "app.merge-artist",
@@ -572,6 +594,7 @@ mod tests {
                 // The PlaylistPicker (with New Playlist…) goes in here
                 // when the menu opens.
                 "Add to Playlist",
+                "Add to Favourites",
                 "Go to Album",
                 "Go to Artist",
                 "Karan Aujla",

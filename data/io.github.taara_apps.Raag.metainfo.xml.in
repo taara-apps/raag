@@ -12,7 +12,7 @@
     <p>Raag plays the music already on your computer. Browse by album, artist or song, make playlists, and listen without gaps between tracks. Home learns what you like and suggests what to play next, and lyrics follow the song as it plays.</p>
     <p>Raag works fully offline and only changes your files when you ask it to: fixing a song's details, or tidying your music folder.</p>
     <p>Find your songs, albums and artists from the GNOME search too: turn on Raag in Settings → Search.</p>
-    <p>Lyrics downloads and YouTube Music are optional, and stay off until you turn them on.</p>
+    <p>Downloading lyrics is optional, and stays off until you turn it on.</p>
   </description>
   <launchable type="desktop-id">@APP_ID@.desktop</launchable>
   <branding>
@@ -100,7 +100,9 @@
           <li>Artists have photos, and two spellings of one artist can be merged</li>
           <li>New: playback speed, a compact mode, a sleep timer with your own times, a check-up for your library, and a calendar of the days you listened</li>
           <li>Right-click Raag in the dock for Play or Pause, Next Song, Search and Shuffle All Songs</li>
-          <li>An RPM and a deb that bring everything Raag needs, YouTube Music's tools included</li>
+          <li>An RPM and a deb that bring everything Raag needs</li>
+          <li>YouTube Music is no longer part of Raag. Songs you downloaded from it stay, and play like any others. Raag also no longer asks to read browsers' folders</li>
+          <li>Add-ons: separate programs, by whoever makes them, can bring music from elsewhere. Raag comes with none</li>
           <li>Fixed GNOME search finding nothing while Raag was closed, a freeze when the computer has no sound output, and a Raag without a window when it was opened again right after closing</li>
         </ul>
       </description>

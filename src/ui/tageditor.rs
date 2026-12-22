@@ -79,20 +79,16 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
         .content_width(440)
         .content_height(680)
         .build();
-    let header = adw::HeaderBar::builder()
-        .show_start_title_buttons(false)
-        .show_end_title_buttons(false)
-        .build();
+    let header = adw::HeaderBar::new();
     let cancel = gtk::Button::with_label("Cancel");
     let save = gtk::Button::builder()
         .label("Save")
-        .css_classes(["suggested-action"])
+        .css_classes(["text-button", "suggested-action"])
         .sensitive(locked == 0)
         .build();
-    header.pack_start(&cancel);
-    header.pack_end(&save);
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
+    view.add_bottom_bar(&super::window::dialog_buttons(&cancel, &save));
     let banner = adw::Banner::new(&match (n, locked) {
         (1, _) => "This song’s file can’t be changed, so nothing can be saved".to_string(),
         (_, l) if l == n => "These songs’ files can’t be changed, so nothing can be saved".into(),
@@ -117,7 +113,7 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
     let overlay = gtk::Overlay::builder()
         .child(&cover_box)
         .halign(gtk::Align::Center)
-        .margin_bottom(6)
+        .margin_bottom(8)
         .build();
     let edit = gtk::MenuButton::builder()
         .icon_name("document-edit-symbolic")
@@ -125,8 +121,8 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
         .css_classes(["circular", "osd"])
         .halign(gtk::Align::End)
         .valign(gtk::Align::End)
-        .margin_end(6)
-        .margin_bottom(6)
+        .margin_end(8)
+        .margin_bottom(8)
         .sensitive(locked == 0)
         .build();
     edit.update_property(&[gtk::accessible::Property::Label("Change Cover")]);
@@ -259,7 +255,7 @@ fn cover_widget(mixed: bool) -> (gtk::Stack, ShowCover) {
     let empty = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .valign(gtk::Align::Center)
-        .spacing(6)
+        .spacing(8)
         .build();
     empty.append(
         &gtk::Image::builder()
@@ -310,6 +306,21 @@ fn mixed_label() -> gtk::Label {
         .build()
 }
 
+/// An entry row's pencil, and the box it's in.
+fn edit_icon(w: &gtk::Widget) -> Option<(gtk::Widget, gtk::Widget)> {
+    let mut c = w.first_child();
+    while let Some(child) = c {
+        if child.has_css_class("edit-icon") {
+            return Some((child, w.clone()));
+        }
+        if let Some(found) = edit_icon(&child) {
+            return Some(found);
+        }
+        c = child.next_sibling();
+    }
+    None
+}
+
 fn entry_row(field: Field, details: &[&Details]) -> (adw::EntryRow, Row) {
     let shared = common(details.iter().map(|d| d.get(field).to_string()));
     let shown = shared.clone().unwrap_or_default();
@@ -320,6 +331,10 @@ fn entry_row(field: Field, details: &[&Details]) -> (adw::EntryRow, Row) {
     if shared.is_none() {
         let mixed = mixed_label();
         row.add_suffix(&mixed);
+        // The pencil comes last, after the value.
+        if let Some((pencil, all)) = edit_icon(row.upcast_ref()) {
+            pencil.insert_before(&all, gtk::Widget::NONE);
+        }
         row.connect_changed(move |r| mixed.set_visible(r.text().is_empty()));
     }
     let r = row.clone();
@@ -395,10 +410,10 @@ fn genre_suggestions(ctx: &Rc<Ctx>, row: &adw::EntryRow, details: &[&Details]) {
             &gtk::Label::builder()
                 .label(g)
                 .xalign(0.0)
-                .margin_start(6)
-                .margin_end(6)
-                .margin_top(6)
-                .margin_bottom(6)
+                .margin_start(8)
+                .margin_end(8)
+                .margin_top(8)
+                .margin_bottom(8)
                 .build(),
         );
     }

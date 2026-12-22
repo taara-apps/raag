@@ -16,7 +16,8 @@ use super::vibe::Vibe;
 use super::widgets::{eq, heart, icon_button, set_eq_running};
 use crate::app::{Ctx, ProgressStyle};
 use crate::library::Track;
-use crate::library::lyrics::{Line, Lyrics};
+use crate::library::lyrics::{self, Line, Lyrics};
+use crate::library::shape::Shape;
 use crate::player::Repeat;
 
 /// What the lyric line is showing, so it's only redrawn when that changes.
@@ -53,32 +54,32 @@ pub struct PlayerBar {
     hint: RefCell<String>,
     /// Pieces hidden on narrow windows.
     pub wide: Vec<gtk::Widget>,
-    /// Hidden on the narrowest windows too (Taara: play/pause only).
-    next: gtk::Button,
+    narrow: Cell<bool>,
+    roomy: Cell<bool>,
 }
 
 impl PlayerBar {
     pub fn new(ctx: &Rc<Ctx>) -> Rc<Self> {
         // The card: song, divider, the line being sung.
-        let cover = CoverThumb::new(56);
+        let cover = CoverThumb::new(52);
         cover.fade_changes();
         cover.frame.add_css_class("mcov");
         let title = label("", &["row-title", "bar-title"]);
+        title.set_max_width_chars(22);
         let eqw = eq();
         eqw.add_css_class("accent-eq");
         eqw.add_css_class("small");
         let trow = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        trow.append(&title);
         trow.append(&eqw);
         let artist = label("", &["dim-label", "bar-artist"]);
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
+            .spacing(0)
             .valign(gtk::Align::Center)
             .build();
         text.append(&trow);
         text.append(&artist);
-        let mini_box = gtk::Box::builder().spacing(14).build();
+        let mini_box = gtk::Box::builder().spacing(12).build();
         mini_box.append(&cover.frame);
         mini_box.append(&text);
         let mini = gtk::Button::builder()
@@ -86,6 +87,7 @@ impl PlayerBar {
             .css_classes(["flat", "mini"])
             .tooltip_text("Open Now Playing")
             .build();
+        trow.prepend(&super::marquee::marquee(&title, &mini));
         let c = ctx.clone();
         mini.connect_clicked(move |_| c.ui().open_np(None));
 
@@ -96,13 +98,16 @@ impl PlayerBar {
         let lyric = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .single_line_mode(true)
+            // The song's name gets its room first.
+            .max_width_chars(1)
+            .hexpand(true)
             .css_classes(["bar-lyric"])
             .build();
         let lyric_btn = gtk::Button::builder()
             .child(&lyric)
             .css_classes(["flat", "lyric-btn"])
             .hexpand(true)
-            .tooltip_text("Show lyrics")
+            .tooltip_text("Show Lyrics")
             .build();
         let c = ctx.clone();
         lyric_btn.connect_clicked(move |_| c.ui().open_np(Some("lyrics")));
@@ -119,19 +124,19 @@ impl PlayerBar {
 
         // Transport, with the seek bar under it.
         let shuffle = icon_button("shuffle", 16, "Shuffle", &["flat", "circular", "fb"]);
-        shuffle.set_size_request(38, 38);
+        shuffle.set_size_request(34, 34);
         let prev = icon_button("prev", 16, "Previous", &["flat", "circular", "fb"]);
-        prev.set_size_request(42, 42);
-        let play_img = super::icons::PlayMorph::new(18);
+        prev.set_size_request(34, 34);
+        let play_img = super::icons::PlayMorph::new(16);
         let play = gtk::Button::builder()
             .child(&play_img.image)
             .css_classes(["circular", "suggested-action", "bar-play"])
             .valign(gtk::Align::Center)
             .tooltip_text("Play")
             .build();
-        play.set_size_request(56, 56);
+        play.set_size_request(40, 40);
         let next = icon_button("next", 16, "Next", &["flat", "circular", "fb"]);
-        next.set_size_request(42, 42);
+        next.set_size_request(34, 34);
         let repeat_img = icon("repeat", 16);
         let repeat = gtk::Button::builder()
             .child(&repeat_img)
@@ -139,10 +144,10 @@ impl PlayerBar {
             .valign(gtk::Align::Center)
             .tooltip_text("Repeat: off")
             .build();
-        repeat.set_size_request(38, 38);
+        repeat.set_size_request(34, 34);
         let heart_slot = gtk::Box::builder().valign(gtk::Align::Center).build();
         let controls = gtk::Box::builder()
-            .spacing(14)
+            .spacing(8)
             .halign(gtk::Align::Center)
             .build();
         for w in [
@@ -170,11 +175,11 @@ impl PlayerBar {
         // takes the spare width.
         let controls_col = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
+            .spacing(4)
             .valign(gtk::Align::Center)
             .hexpand(false)
             .build();
-        controls_col.set_size_request(440, -1);
+        controls_col.set_size_request(320, -1);
         controls_col.append(&controls);
         controls_col.append(&seek_row);
 
@@ -193,14 +198,14 @@ impl PlayerBar {
             super::output::show(&c, b);
         });
         let right = gtk::Box::builder()
-            .spacing(6)
+            .spacing(8)
             .valign(gtk::Align::Center)
             .build();
         right.append(&queue);
         right.append(&vol_btn);
 
         let row = gtk::Box::builder()
-            .spacing(28)
+            .spacing(16)
             .css_classes(["pbar-row"])
             .build();
         row.append(&card);
@@ -250,7 +255,8 @@ impl PlayerBar {
             shown: Cell::new(Shown::Nothing),
             hint: RefCell::default(),
             wide,
-            next: next.clone(),
+            narrow: Cell::new(false),
+            roomy: Cell::new(true),
         });
 
         let c = ctx.clone();
@@ -299,10 +305,10 @@ impl PlayerBar {
                 match t.video_id().filter(|_| t.is_online()) {
                     Some(v) => self
                         .heart_slot
-                        .append(&super::widgets::download_button(ctx, v, &t.title, 38)),
+                        .append(&super::widgets::download_button(ctx, v, &t.title, 34)),
                     None => {
                         self.heart_slot
-                            .append(&heart(ctx, t.id, 38, &["flat", "circular", "fb"]))
+                            .append(&heart(ctx, t.id, 34, &["flat", "circular", "fb"]))
                     }
                 }
             }
@@ -316,13 +322,24 @@ impl PlayerBar {
         self.set_lyrics(ctx, t);
     }
 
-    /// Load the playing song's synced lyrics (again, once a download lands).
-    pub fn set_lyrics(&self, ctx: &Ctx, t: Option<&Track>) {
-        let lines = t
-            .and_then(|t| {
-                let cached = t.path.to_str().and_then(|p| ctx.db.cached_lyrics(p));
-                Lyrics::load(t, cached.as_ref().and_then(|c| c.online()))
-            })
+    /// Load the playing song's synced lyrics (again, once a download lands),
+    /// and find its chorus; lyrics without times get placed for that.
+    pub fn set_lyrics(&self, ctx: &Rc<Ctx>, t: Option<&Track>) {
+        let lyrics = t.and_then(|t| {
+            let cached = t.path.to_str().and_then(|p| ctx.db.cached_lyrics(p));
+            Lyrics::load(t, cached.as_ref().and_then(|c| c.online()))
+        });
+        // The lines that come back are the chorus; without times, once
+        // they've been placed.
+        ctx.set_chorus(match (&lyrics, t) {
+            (Some(l), _) if l.is_synced() => lyrics::chorus(&l.lines),
+            (Some(l), Some(t)) => ctx
+                .placed_lyrics(t.id, &l.lines)
+                .map(|lines| lyrics::chorus(&lines))
+                .unwrap_or_default(),
+            _ => vec![],
+        });
+        let lines = lyrics
             .filter(|l| l.is_synced())
             .map(|l| l.lines)
             .unwrap_or_default();
@@ -352,6 +369,19 @@ impl PlayerBar {
             .unwrap_or_default();
         self.shown.set(Shown::Nothing);
         self.render_lyric(ctx.player.position_ms());
+    }
+
+    /// The line at `pos` and the one after it (Now Playing on phones).
+    pub fn lines_at(&self, pos: u64) -> Option<(String, String)> {
+        let lines = self.lines.borrow();
+        let idx = lines.iter().rposition(|l| l.ms <= pos).unwrap_or(0);
+        let text = |i: usize| {
+            lines.get(i).map(|l| match l.text.trim() {
+                "" => "♪".to_string(),
+                t => t.to_string(),
+            })
+        };
+        Some((text(idx)?, text(idx + 1).unwrap_or_default()))
     }
 
     /// The line being sung, the word being sung in the accent colour. Lyrics
@@ -399,7 +429,7 @@ impl PlayerBar {
                 match i.cmp(&word) {
                     std::cmp::Ordering::Less => w.to_string(),
                     std::cmp::Ordering::Equal => format!("<span foreground=\"{hex}\">{w}</span>"),
-                    std::cmp::Ordering::Greater => format!("<span fgalpha=\"55%\">{w}</span>"),
+                    std::cmp::Ordering::Greater => format!("<span fgalpha=\"72%\">{w}</span>"),
                 }
             })
             .collect::<Vec<_>>()
@@ -481,21 +511,38 @@ impl PlayerBar {
         super::widgets::say_modes(&self.shuffle, &self.repeat, ctx.player.shuffle(), r);
     }
 
+    pub fn set_shape(&self, shape: Option<Rc<Shape>>) {
+        self.seek.set_shape(shape);
+    }
+
+    pub fn set_chorus(&self, at: &[u64]) {
+        self.seek.set_marks(at);
+    }
+
     pub fn set_style(&self, s: ProgressStyle) {
         self.seek.set_style(s);
     }
 
-    pub fn set_tiny(&self, tiny: bool) {
-        self.next.set_visible(!tiny);
+    /// Under 900 px the line being sung makes room for the song's name.
+    pub fn set_roomy(&self, roomy: bool) {
+        self.roomy.set(roomy);
+        self.arrange();
+    }
+
+    fn arrange(&self) {
+        let narrow = self.narrow.get();
+        for (i, w) in self.wide.iter().enumerate() {
+            // The divider and the line come first.
+            w.set_visible(!narrow && (i >= 2 || self.roomy.get()));
+        }
     }
 
     pub fn set_narrow(&self, narrow: bool) {
-        for w in &self.wide {
-            w.set_visible(!narrow);
-        }
+        self.narrow.set(narrow);
+        self.arrange();
         self.thin.set_visible(narrow);
         self.controls_col
-            .set_size_request(if narrow { -1 } else { 440 }, -1);
+            .set_size_request(if narrow { -1 } else { 320 }, -1);
     }
 }
 

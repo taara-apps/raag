@@ -254,6 +254,18 @@ impl Ctx {
         self.ui().add_toast(toast);
     }
 
+    /// Drag and drop in the queue; Ctrl+Z moves it back.
+    pub fn move_in_queue(&self, from: usize, to: usize) {
+        self.player.move_item(from, to);
+        let (player, after) = (self.player.clone(), self.player.queue().0);
+        self.ui().can_undo(move || {
+            // Only while the queue is still as the move left it.
+            if player.queue().0 == after {
+                player.move_item(to, from);
+            }
+        });
+    }
+
     pub fn set_shuffle(&self, on: bool) {
         self.player.set_shuffle(on);
         self.prefs.set_bool("shuffle", on);
@@ -349,6 +361,7 @@ impl Ctx {
             }
             PlayerEvent::QueueChanged => {
                 self.ui().np.refresh_queue(self);
+                self.hear_shapes();
             }
             PlayerEvent::Finished { .. } if crate::debug::active() => {}
             // Streams aren't part of the library's listening history.
@@ -422,6 +435,8 @@ impl Ctx {
             None => self.vibe.set_cover(None, None),
         }
         self.vibe.new_song();
+        // First, so the lyrics are placed right away when that's known.
+        self.hear_shapes();
         self.ui().set_track(self, track.as_ref());
         self.background_status();
         self.emit_now();

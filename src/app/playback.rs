@@ -65,7 +65,11 @@ impl Ctx {
 
     // ---------- playback helpers ----------
 
+    /// Play a list, from `start`. One song by itself was asked for.
     pub fn play_ids(&self, ids: Vec<i64>, start: usize, source: &str) {
+        if ids.len() == 1 {
+            return self.play_song(ids, start, source);
+        }
         if ids.is_empty() {
             return;
         }
@@ -73,10 +77,22 @@ impl Ctx {
         self.player.play_queue(ids, start);
     }
 
+    /// Someone pressed the song at `start`: play it, and `ids` from there.
+    pub fn play_song(&self, ids: Vec<i64>, start: usize, source: &str) {
+        if ids.is_empty() {
+            return;
+        }
+        self.start_queue(&ids, source);
+        self.player.play_song(ids, start);
+    }
+
     /// What goes with starting any new queue.
     fn start_queue(&self, ids: &[i64], source: &str) {
         self.home_started(ids);
         self.new_company();
+        if self.mixes.borrow().iter().any(|m| m.name == source) {
+            self.queue_is_raags();
+        }
         *self.source.borrow_mut() = source.to_string();
         self.ui().np.new_queue();
     }
@@ -86,7 +102,7 @@ impl Ctx {
         if ids.get(start).copied() == self.player.current() && self.player.current().is_some() {
             self.player.play_pause();
         } else {
-            self.play_ids(ids.to_vec(), start, source);
+            self.play_song(ids.to_vec(), start, source);
         }
     }
 
@@ -128,7 +144,7 @@ impl Ctx {
             .map(|t| format!("{} Radio", t.title))
             .unwrap_or_default();
         let picks = ids[1..].to_vec();
-        self.play_ids(ids, 0, &name);
+        self.play_song(ids, 0, &name);
         self.picked(&picks, seed);
         self.ui().toast("Started a radio of similar songs");
     }
@@ -355,20 +371,22 @@ impl Ctx {
             PlayerEvent::Finished {
                 id,
                 listened_ms,
+                length_ms,
                 completed,
                 skipped,
+                asked,
             } => {
-                let ts = now();
                 self.home_outcome(*id, *completed, *skipped);
-                self.db
-                    .insert_play(*id, ts, *listened_ms, *completed, *skipped);
-                self.stats.borrow_mut().add(&PlayRow {
+                let play = PlayRow {
                     track_id: *id,
-                    ts,
+                    ts: now(),
                     listened_ms: *listened_ms,
                     completed: *completed,
                     skipped: *skipped,
-                });
+                };
+                self.db
+                    .insert_play(&play, *length_ms, self.whose_idea(*asked));
+                self.stats.borrow_mut().add(&play);
                 self.mind_skips(*id, *completed, *skipped);
             }
             PlayerEvent::LastSongEnded => self.slept(),
@@ -401,6 +419,9 @@ impl Ctx {
     }
 
     pub(crate) fn on_track_changed(self: &Rc<Self>, id: Option<i64>) {
+        if let Some(id) = id {
+            self.note_whose_idea(id);
+        }
         let track: Option<Track> = id.and_then(|id| self.lib.borrow().get(id).cloned());
         match &track {
             Some(t) => {
@@ -567,6 +588,7 @@ impl Ctx {
             return;
         };
         drop(lib);
+        self.queue_is_from_before();
         self.player.restore(ids, new_index, pos);
         self.player.set_added(added);
     }

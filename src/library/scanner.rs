@@ -528,7 +528,14 @@ mod tests {
             v
         };
         let before = ids(&db);
-        db.insert_play(before[0].1, 1_700_000_000, 1000, true, false);
+        let play = crate::library::db::PlayRow {
+            track_id: before[0].1,
+            ts: 1_700_000_000,
+            listened_ms: 1000,
+            completed: true,
+            skipped: false,
+        };
+        db.insert_play(&play, 1000, None);
 
         // Rebuilt from the folders: every file read again, same ids.
         db.forget_index();

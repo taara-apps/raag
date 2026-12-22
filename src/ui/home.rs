@@ -1704,7 +1704,13 @@ fn song_card(
         .build();
     b.set_size_request(size, -1);
     let (c, src) = (ctx.clone(), source.to_string());
-    b.connect_clicked(move |_| c.play_or_toggle(&songs, start, &src));
+    b.connect_clicked(move |_| {
+        c.play_or_toggle(&songs, start, &src);
+        // Not when it only paused a song from somewhere else.
+        if *c.source.borrow() == src {
+            c.queue_is_raags();
+        }
+    });
     attach_track_menu(&b, &t);
     let card = gtk::Box::builder()
         .css_classes(["card"])

@@ -2522,7 +2522,14 @@ async fn prepare_demo(ctx: &Rc<Ctx>, out: &std::path::Path) {
                 let ts = now - rng.i64(3600..21 * 86_400);
                 let skipped = rng.u8(0..10) == 0;
                 let listened = if skipped { dur / 5 } else { *dur };
-                ctx.db.insert_play(*id, ts, listened, !skipped, skipped);
+                let play = crate::library::db::PlayRow {
+                    track_id: *id,
+                    ts,
+                    listened_ms: listened,
+                    completed: !skipped,
+                    skipped,
+                };
+                ctx.db.insert_play(&play, *dur, None);
             }
         }
         *ctx.stats.borrow_mut() = crate::smart::Stats::from_plays(

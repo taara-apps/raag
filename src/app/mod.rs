@@ -84,6 +84,17 @@ impl ProgressStyle {
 
 type NowFn = Box<dyn Fn(&gtk::Widget, Option<i64>, bool)>;
 type FavFn = Box<dyn Fn(&gtk::Widget, i64, bool)>;
+/// How closely the sound is followed while it plays.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Follow {
+    #[default]
+    Off,
+    /// For the little bars beside the playing song: ten times a second.
+    Loosely,
+    /// For everything else that moves with the music: thirty times.
+    Closely,
+}
+
 /// (widget, the song it shows or None for any, callback)
 type FavWatch = (glib::WeakRef<gtk::Widget>, Option<i64>, FavFn);
 type DlFn = Box<dyn Fn(&gtk::Widget, DlState)>;
@@ -154,6 +165,8 @@ pub struct Ctx {
     /// Home: the shelf what's playing came from, and its songs.
     home_session: RefCell<Option<(String, HashSet<i64>)>>,
     pub(crate) artist_pictures: artists::ArtistPictures,
+    /// How closely the sound is being followed.
+    following: Cell<Follow>,
     /// Songs whose lookup failed (offline, rate-limited) → when.
     lyrics_failed: RefCell<std::collections::HashMap<i64, i64>>,
     pub importing: Cell<bool>,
@@ -299,6 +312,7 @@ impl Ctx {
                 home_origin: RefCell::default(),
                 home_session: RefCell::default(),
                 artist_pictures: Default::default(),
+                following: Cell::default(),
                 lyrics_failed: RefCell::default(),
                 importing: Cell::new(false),
                 rng: RefCell::new(fastrand::Rng::new()),
@@ -507,14 +521,29 @@ impl Ctx {
         self.update_spectrum();
     }
 
-    /// Analyse the sound only while something on screen shows it: Now
-    /// Playing, or the Live seek bar, in a visible window.
+    /// Analyse the sound only while something on screen shows it: closely
+    /// for Now Playing or the Live seek bar, loosely for the little bars
+    /// beside the playing song.
     pub fn update_spectrum(&self) {
         let Some(ui) = self.ui.get() else { return };
-        let shown = ui.window.is_visible()
-            && (ui.np_open() || self.progress_style() == ProgressStyle::Live);
-        self.player.set_spectrum(shown);
-        if !shown {
+        let follow = if !ui.window.is_visible() {
+            Follow::Off
+        } else if ui.np_open() || self.progress_style() == ProgressStyle::Live {
+            Follow::Closely
+        } else if crate::ui::eq::showing() && self.vibe.motion.get() {
+            Follow::Loosely
+        } else {
+            Follow::Off
+        };
+        if self.following.replace(follow) == follow {
+            return;
+        }
+        self.player.set_spectrum(match follow {
+            Follow::Off => None,
+            Follow::Loosely => Some(std::time::Duration::from_millis(100)),
+            Follow::Closely => Some(std::time::Duration::from_micros(33_333)),
+        });
+        if follow == Follow::Off {
             self.vibe.clear_spectrum();
         }
     }

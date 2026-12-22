@@ -2,9 +2,10 @@
 //! listen/skip reporting for the recommendation brain.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gst::prelude::*;
 use gtk::glib;
@@ -74,6 +75,15 @@ pub type Resolver = Box<dyn Fn(i64) -> Resolve>;
 /// Given the queue so far, more songs to keep the music going.
 pub type Extender = Box<dyn Fn(&[i64]) -> Vec<i64>>;
 pub type Shuffler = Box<dyn Fn(&[i64], Option<i64>) -> Vec<i64>>;
+/// Silence to skip at a song's ends (ms).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Trim {
+    /// Begin here.
+    pub start: u64,
+    /// Go on to the next song here.
+    pub end: Option<u64>,
+}
+
 type Listener = Rc<dyn Fn(&PlayerEvent)>;
 
 struct Inner {
@@ -90,6 +100,12 @@ struct Inner {
     queue: RefCell<Vec<i64>>,
     unshuffled: RefCell<Option<Vec<i64>>>,
     index: Cell<Option<usize>>,
+    /// "Next from you": how many songs right after the playing one were
+    /// added with Play Next or Add to Queue.
+    added: Cell<usize>,
+    /// How many songs up to the playing one were yours too, in a row (so
+    /// going back knows which were).
+    heard: Cell<usize>,
     state: Cell<PlayState>,
     repeat: Cell<Repeat>,
     shuffle: Cell<bool>,
@@ -100,6 +116,13 @@ struct Inner {
     gapless_next: Arc<Mutex<Option<(usize, String)>>>,
     gapless_fired: Arc<Mutex<Option<usize>>>,
     pending_seek: Cell<Option<u64>>,
+    /// A saved session's place: (queue index, ms), until it loads.
+    resume: Cell<Option<(usize, u64)>>,
+    /// Played on into a song that begins with silence: skip it then, once
+    /// the end of the song before has left the speakers.
+    skip_at: Cell<Option<Instant>>,
+    /// For the songs whose silence is known, by id.
+    trims: RefCell<HashMap<i64, Trim>>,
     errors_in_row: Cell<usize>,
     /// Waiting for a stream's address: (queue index, start playing).
     waiting: Cell<Option<(usize, bool)>>,
@@ -234,6 +257,8 @@ impl Player {
             queue: RefCell::default(),
             unshuffled: RefCell::default(),
             index: Cell::new(None),
+            added: Cell::new(0),
+            heard: Cell::new(0),
             state: Cell::new(PlayState::Stopped),
             repeat: Cell::new(Repeat::Off),
             shuffle: Cell::new(false),
@@ -244,6 +269,9 @@ impl Player {
             gapless_next,
             gapless_fired,
             pending_seek: Cell::new(None),
+            resume: Cell::new(None),
+            skip_at: Cell::new(None),
+            trims: RefCell::default(),
             errors_in_row: Cell::new(0),
             waiting: Cell::new(None),
             buffering: Cell::new(false),
@@ -323,6 +351,85 @@ impl Player {
         (self.0.queue.borrow().clone(), self.0.index.get())
     }
 
+    /// The song `by` places from the one playing.
+    pub fn queued(&self, by: isize) -> Option<i64> {
+        let at = self.0.index.get()?.checked_add_signed(by)?;
+        self.0.queue.borrow().get(at).copied()
+    }
+
+    /// The silence to skip, for the songs where it's known. If the playing
+    /// song is still in the silence it begins with, that's skipped now.
+    pub fn set_trims(&self, trims: HashMap<i64, Trim>) {
+        let had = self.trim().start;
+        self.0.trims.replace(trims);
+        let start = self.trim().start;
+        if had > 0 || self.0.last_pos.get() + 1_000 >= start || self.0.skip_at.get().is_some() {
+            return;
+        }
+        if self.0.last_dur.get() > 0 {
+            self.seek_ms(start);
+        } else if self.0.pending_seek.get().is_none() {
+            // Still opening: go there as soon as it can.
+            self.0.pending_seek.set(Some(start));
+        }
+    }
+
+    /// What to skip of the playing song.
+    fn trim(&self) -> Trim {
+        self.current()
+            .and_then(|id| self.0.trims.borrow().get(&id).copied())
+            .unwrap_or_default()
+    }
+
+    /// How many of the next songs are ones you added.
+    pub fn added(&self) -> usize {
+        let left = match self.0.index.get() {
+            Some(i) => self.0.queue.borrow().len().saturating_sub(i + 1),
+            None => 0,
+        };
+        self.0.added.get().min(left)
+    }
+
+    /// As saved with the session.
+    pub fn set_added(&self, n: usize) {
+        self.0.added.set(n);
+        self.0.added.set(self.added());
+        self.emit(PlayerEvent::QueueChanged);
+    }
+
+    /// The song at `idx` plays now. Songs you added that were passed are
+    /// done.
+    fn go_to(&self, idx: usize) {
+        let (n, was) = (self.added(), self.0.index.replace(Some(idx)));
+        let Some(was) = was else { return };
+        let passed = idx.saturating_sub(was);
+        if passed > n || idx < was {
+            self.0.added.set(0);
+            self.0.heard.set(0);
+        } else {
+            self.0.added.set(n - passed);
+            self.0.heard.set(self.0.heard.get() + passed);
+        }
+    }
+
+    /// Going back to `idx`: what you added still comes next, with the ones
+    /// you just heard, and the songs that weren't yours follow them.
+    fn step_back(&self, idx: usize) {
+        let Some(was) = self.0.index.get().filter(|w| idx < *w) else {
+            return;
+        };
+        let (n, back) = (self.added(), was - idx);
+        let yours = self.0.heard.get().min(back);
+        // Only the others in between have to move out of the way.
+        let others = back - yours;
+        if n + yours > 0 {
+            self.0.queue.borrow_mut()[idx + 1..=was + n].rotate_left(others);
+        }
+        self.0.added.set(n + yours);
+        self.0.heard.set(self.0.heard.get() - yours);
+        self.0.index.set(Some(idx));
+    }
+
     pub fn position_ms(&self) -> u64 {
         self.0.last_pos.get()
     }
@@ -363,6 +470,8 @@ impl Player {
             return;
         }
         self.finish_current(Leave::Other);
+        self.0.added.set(0);
+        self.0.heard.set(0);
         let start = start.min(ids.len() - 1);
         if self.0.shuffle.get() {
             let first = ids[start];
@@ -386,7 +495,9 @@ impl Player {
             return;
         }
         self.0.queue.replace(ids);
-        self.0.pending_seek.set(Some(pos_ms));
+        self.0.added.set(0);
+        self.0.heard.set(0);
+        self.0.resume.set(Some((index, pos_ms)));
         self.load(index, false);
         self.0.last_pos.set(pos_ms);
         self.emit(PlayerEvent::QueueChanged);
@@ -445,22 +556,26 @@ impl Player {
     }
 
     pub fn previous(&self) {
-        if self.0.last_pos.get() > 3000 {
-            self.seek_ms(0);
+        // Where the song is first heard, past any silence.
+        let top = self.trim().start;
+        if self.0.last_pos.get() > top + 3000 {
+            self.seek_ms(top);
             return;
         }
         match self.0.index.get() {
             Some(i) if i > 0 => {
                 self.finish_current(Leave::Other);
+                self.step_back(i - 1);
                 self.load(i - 1, true);
             }
-            _ => self.seek_ms(0),
+            _ => self.seek_ms(top),
         }
     }
 
     pub fn jump(&self, index: usize) {
         if index < self.0.queue.borrow().len() {
             self.finish_current(Leave::Other);
+            self.step_back(index);
             self.load(index, true);
         }
     }
@@ -472,13 +587,27 @@ impl Player {
     }
 
     pub fn seek_ms(&self, ms: u64) {
+        self.try_seek(ms);
+    }
+
+    /// Go where the song should begin, if that's not its first moment. Kept
+    /// for later when the song isn't open far enough yet.
+    fn settle(&self) {
+        if let Some(ms) = self.0.pending_seek.take()
+            && !self.try_seek(ms)
+        {
+            self.0.pending_seek.set(Some(ms));
+        }
+    }
+
+    fn try_seek(&self, ms: u64) -> bool {
         let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE;
-        if self
+        let done = self
             .0
             .playbin
             .seek_simple(flags, gst::ClockTime::from_mseconds(ms))
-            .is_ok()
-        {
+            .is_ok();
+        if done {
             self.0.last_pos.set(ms);
             self.emit(PlayerEvent::Position {
                 pos_ms: ms,
@@ -486,6 +615,7 @@ impl Player {
             });
             self.emit(PlayerEvent::Seeked(ms));
         }
+        done
     }
 
     pub fn set_volume(&self, v: f64) {
@@ -514,6 +644,8 @@ impl Player {
             .unshuffled
             .replace(self.0.shuffle.get().then_some(original));
         self.0.queue.replace(queue);
+        self.0.added.set(0);
+        self.0.heard.set(0);
         self.load(0, true);
         self.emit(PlayerEvent::QueueChanged);
     }
@@ -523,17 +655,33 @@ impl Player {
             return;
         }
         self.0.shuffle.set(on);
+        self.0.heard.set(0);
         let cur = self.current();
         let idx = self.0.index.get();
         if on {
             let q = self.0.queue.borrow().clone();
-            let split = idx.map(|i| i + 1).unwrap_or(0).min(q.len());
+            // The songs you added keep their places.
+            let split = idx.map_or(0, |i| i + 1 + self.added()).min(q.len());
             let mut new_q = q[..split].to_vec();
             new_q.extend((self.0.shuffler)(&q[split..], cur));
             self.0.unshuffled.replace(Some(q));
             self.0.queue.replace(new_q);
-        } else if let Some(orig) = self.0.unshuffled.take() {
-            let pos = cur.and_then(|c| orig.iter().position(|i| *i == c));
+        } else if let Some(mut orig) = self.0.unshuffled.take() {
+            // The songs you added still come next.
+            let yours: Vec<i64> = idx.map_or(vec![], |i| {
+                self.0.queue.borrow()[i + 1..i + 1 + self.added()].to_vec()
+            });
+            take_each(&mut orig, &yours);
+            let pos = match cur.and_then(|c| orig.iter().position(|i| *i == c)) {
+                Some(p) => Some(p),
+                // Playing one of those twice over: put it back at the front.
+                None => cur.map(|c| {
+                    orig.insert(0, c);
+                    0
+                }),
+            };
+            let at = pos.map_or(0, |p| p + 1);
+            orig.splice(at..at, yours);
             self.0.queue.replace(orig);
             if pos.is_some() {
                 self.0.index.set(pos);
@@ -543,6 +691,7 @@ impl Player {
         self.emit(PlayerEvent::QueueChanged);
     }
 
+    /// Play Next: the top of what you added.
     pub fn enqueue_next(&self, id: i64) {
         self.enqueue_next_many(&[id]);
     }
@@ -550,15 +699,31 @@ impl Player {
     /// Put `ids`, in order, right after the playing song. Returns where in
     /// the queue they went, for Undo.
     pub fn enqueue_next_many(&self, ids: &[i64]) -> usize {
-        let current = self.current();
-        let at = self.0.index.get().map(|i| i + 1).unwrap_or(0);
-        let at = at.min(self.0.queue.borrow().len());
-        self.0
-            .queue
-            .borrow_mut()
-            .splice(at..at, ids.iter().copied());
+        self.add_yours(0, ids)
+    }
+
+    /// Add to Queue: after the other songs you added, before what plays
+    /// after them. Returns where they went, for Undo.
+    pub fn enqueue(&self, ids: &[i64]) -> usize {
+        self.add_yours(self.added(), ids)
+    }
+
+    /// Put `ids` among the songs you added, after the first `skip`.
+    fn add_yours(&self, skip: usize, ids: &[i64]) -> usize {
+        let playing = self.0.index.get();
+        let at = playing.map_or(0, |i| i + 1 + skip);
+        let (at, prev) = {
+            let mut q = self.0.queue.borrow_mut();
+            let at = at.min(q.len());
+            let prev = at.checked_sub(1).map(|i| q[i]);
+            q.splice(at..at, ids.iter().copied());
+            (at, prev)
+        };
+        if playing.is_some() {
+            self.0.added.set(self.0.added.get() + ids.len());
+        }
         // With shuffle on, they must still be there when it's turned off.
-        self.remember_unshuffled(current, ids);
+        self.remember_unshuffled(prev, ids);
         self.prepare_gapless();
         self.emit(PlayerEvent::QueueChanged);
         at
@@ -575,28 +740,32 @@ impl Player {
         }
     }
 
-    /// Remove an upcoming or past item (never the one playing).
-    /// Clear what's up next (the playing song stays); returns what was
-    /// cleared, for Undo.
-    pub fn clear_upcoming(&self) -> Vec<i64> {
+    /// Clear the songs you added (what plays after them stays); returns what
+    /// was cleared, for Undo (`enqueue_next_many`).
+    pub fn clear_added(&self) -> Vec<i64> {
         let Some(cur) = self.0.index.get() else {
             return vec![];
         };
-        let gone: Vec<i64> = {
-            let mut q = self.0.queue.borrow_mut();
-            if cur + 1 >= q.len() {
-                return vec![];
-            }
-            q.split_off(cur + 1)
-        };
+        let n = self.added();
+        if n == 0 {
+            return vec![];
+        }
+        let gone: Vec<i64> = self
+            .0
+            .queue
+            .borrow_mut()
+            .drain(cur + 1..cur + 1 + n)
+            .collect();
+        self.0.added.set(0);
         if let Some(orig) = self.0.unshuffled.borrow_mut().as_mut() {
-            orig.retain(|x| !gone.contains(x));
+            take_each(orig, &gone);
         }
         self.prepare_gapless();
         self.emit(PlayerEvent::QueueChanged);
         gone
     }
 
+    /// Remove an upcoming or past item (never the one playing).
     pub fn remove(&self, index: usize) -> Option<i64> {
         let cur = self.0.index.get()?;
         if index == cur {
@@ -609,8 +778,12 @@ impl Player {
             }
             q.remove(index)
         };
+        if self.is_yours(index, cur) {
+            self.0.added.set(self.0.added.get() - 1);
+        }
         if index < cur {
             self.0.index.set(Some(cur - 1));
+            self.0.heard.set(0);
         }
         if let Some(orig) = self.0.unshuffled.borrow_mut().as_mut()
             && let Some(p) = orig.iter().position(|x| *x == id)
@@ -622,7 +795,23 @@ impl Player {
         Some(id)
     }
 
-    pub fn insert(&self, index: usize, id: i64) {
+    /// Is the song at `index` one you added (with `cur` playing)?
+    fn is_yours(&self, index: usize, cur: usize) -> bool {
+        index > cur && index <= cur + self.0.added.get()
+    }
+
+    /// Put a removed song back at `index`; `yours` if it was one you added.
+    pub fn insert(&self, index: usize, id: i64, yours: bool) {
+        // The song may have changed since: keep the two parts apart.
+        let index = match self.0.index.get() {
+            Some(cur) if yours => index.clamp(cur + 1, cur + 1 + self.added()),
+            Some(cur) if index > cur => index.max(cur + 1 + self.added()),
+            _ => index,
+        };
+        if yours {
+            self.0.added.set(self.added() + 1);
+        }
+
         let prev = {
             let q = self.0.queue.borrow();
             index.min(q.len()).checked_sub(1).map(|i| q[i])
@@ -636,6 +825,7 @@ impl Player {
                 && at <= cur
             {
                 self.0.index.set(Some(cur + 1));
+                self.0.heard.set(0);
             }
         }
         self.prepare_gapless();
@@ -653,16 +843,17 @@ impl Player {
             q.insert(to, id);
         }
         if let Some(cur) = self.0.index.get() {
+            let (was, now) = (self.is_yours(from, cur), self.is_yours(to, cur));
+            let n = self.0.added.get();
+            self.0.added.set(match (was, now) {
+                (true, false) => n - 1,
+                (false, true) => n + 1,
+                _ => n,
+            });
+            if from <= cur || to <= cur {
+                self.0.heard.set(0);
+            }
             self.0.index.set(Some(moved_index(cur, from, to)));
-        }
-        self.prepare_gapless();
-        self.emit(PlayerEvent::QueueChanged);
-    }
-
-    pub fn enqueue(&self, ids: &[i64]) {
-        self.0.queue.borrow_mut().extend_from_slice(ids);
-        if let Some(orig) = self.0.unshuffled.borrow_mut().as_mut() {
-            orig.extend_from_slice(ids);
         }
         self.prepare_gapless();
         self.emit(PlayerEvent::QueueChanged);
@@ -698,12 +889,17 @@ impl Player {
         }
     }
 
-    /// The spectrum feeds Now Playing's visuals and the Live seek bar; it
-    /// costs real CPU (30 messages a second), so it's only on while shown.
-    pub fn set_spectrum(&self, on: bool) {
-        if self.0.spectrum.property::<bool>("post-messages") != on {
-            self.0.spectrum.set_property("post-messages", on);
+    /// The spectrum feeds everything that moves with the music; it costs
+    /// real CPU, so it's only on while shown, and only as often as needed.
+    pub fn set_spectrum(&self, every: Option<Duration>) {
+        if let Some(every) = every {
+            self.0
+                .spectrum
+                .set_property("interval", every.as_nanos() as u64);
         }
+        self.0
+            .spectrum
+            .set_property("post-messages", every.is_some());
     }
 
     pub fn set_gapless(&self, on: bool) {
@@ -752,11 +948,33 @@ impl Player {
 
     fn poll_position(&self) {
         let pb = &self.0.playbin;
+        let before = self.0.last_pos.get();
         if let Some(pos) = pb.query_position::<gst::ClockTime>() {
             self.0.last_pos.set(pos.mseconds());
         }
         if let Some(dur) = pb.query_duration::<gst::ClockTime>() {
             self.0.last_dur.set(dur.mseconds());
+        }
+        if self.0.last_dur.get() > 0 && self.0.last_pos.get() > before {
+            self.settle();
+        }
+        if self.0.skip_at.get().is_some_and(|at| Instant::now() >= at) {
+            self.0.skip_at.set(None);
+            let start = self.trim().start;
+            if self.0.last_pos.get() + 1_000 < start {
+                self.seek_ms(start);
+                return;
+            }
+        }
+        // Only silence from here on: that's the end of the song, unless
+        // nothing follows or someone went there themselves.
+        if self.state() == PlayState::Playing
+            && reached(self.trim().end, before, self.0.last_pos.get())
+            && let Some(next) = self.next_index(true)
+        {
+            self.finish_current(Leave::Ended);
+            self.load(next, true);
+            return;
         }
         self.emit(PlayerEvent::Position {
             pos_ms: self.0.last_pos.get(),
@@ -768,14 +986,19 @@ impl Player {
         let Some(id) = self.0.queue.borrow().get(idx).copied() else {
             return;
         };
-        self.0.index.set(Some(idx));
+        self.go_to(idx);
         self.0.waiting.set(None);
+        // Where the song before was headed is nothing to this one.
+        self.0.pending_seek.set(None);
+        self.0.skip_at.set(None);
+        let resume = self.0.resume.take().filter(|(i, _)| *i == idx);
         let uri = match (self.0.resolve)(id) {
             Resolve::Uri(u) => u,
             Resolve::Pending => {
                 // A stream being looked up: show it now, play when it's ready.
                 let _ = self.0.playbin.set_state(gst::State::Ready);
                 self.0.waiting.set(Some((idx, start)));
+                self.0.resume.set(resume);
                 self.0.last_pos.set(0);
                 self.set_state(if start {
                     PlayState::Playing
@@ -805,6 +1028,8 @@ impl Player {
         pb.set_property("uri", &uri);
         self.0.last_pos.set(0);
         self.0.last_dur.set(0);
+        let top = Some(self.trim().start).filter(|ms| *ms > 0);
+        self.0.pending_seek.set(resume.map(|(_, ms)| ms).or(top));
         let target = if start {
             gst::State::Playing
         } else {
@@ -900,12 +1125,14 @@ impl Player {
         }
         let dur = self.0.last_dur.get();
         let pos = if ended { dur } else { self.0.last_pos.get() };
-        let Some((completed, skipped)) = outcome(how, pos, dur) else {
+        // Silence passed over wasn't listened to.
+        let (heard, length) = sounding(self.trim(), pos, dur);
+        let Some((completed, skipped)) = outcome(how, heard, length) else {
             return;
         };
         self.emit(PlayerEvent::Finished {
             id,
-            listened_ms: pos,
+            listened_ms: heard,
             completed,
             skipped,
         });
@@ -952,15 +1179,17 @@ impl Player {
                 let fired = self.0.gapless_fired.lock().unwrap().take();
                 if let Some(idx) = fired {
                     self.finish_current(Leave::Ended);
-                    self.0.index.set(Some(idx));
+                    self.go_to(idx);
                     self.0.last_pos.set(0);
+                    // A little more than the output holds (see `new`).
+                    self.0
+                        .skip_at
+                        .set(Some(Instant::now() + Duration::from_millis(600)));
                     self.after_track_change();
                 }
             }
             MessageView::AsyncDone(..) => {
-                if let Some(ms) = self.0.pending_seek.take() {
-                    self.seek_ms(ms);
-                }
+                self.settle();
                 self.poll_position();
             }
             MessageView::DurationChanged(..) => self.poll_position(),
@@ -1024,6 +1253,15 @@ fn set_mono(convert: &gst::Element, on: bool) {
         [row(1.0, 0.0), row(0.0, 1.0)]
     };
     convert.set_property("mix-matrix", gst::Array::new(m));
+}
+
+/// Take one of each of `gone` out of `from` (a song can be there twice).
+fn take_each(from: &mut Vec<i64>, gone: &[i64]) {
+    for id in gone {
+        if let Some(p) = from.iter().rposition(|x| x == id) {
+            from.remove(p);
+        }
+    }
 }
 
 /// Where the item at `cur` ends up after another item moves `from` → `to`.
@@ -1117,6 +1355,117 @@ mod channel_tests {
             after > -20.0,
             "right plays after switching to mono ({after} dB)"
         );
+    }
+}
+
+#[cfg(test)]
+mod silence_tests {
+    use super::*;
+
+    /// Real songs of a few seconds, played (to nowhere) in real time: hence
+    /// ignored by default.
+    #[test]
+    #[ignore]
+    fn silence_at_the_ends_is_passed_over() {
+        gst::init().unwrap();
+        let dir = std::env::temp_dir().join(format!("raag-silence-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Three seconds of silence, two of sound, four of silence.
+        let file = dir.join("song.wav");
+        let make = gst::parse::launch(&format!(
+            "concat name=c ! audioconvert ! wavenc ! filesink location={} \
+             audiotestsrc wave=silence num-buffers=30 samplesperbuffer=4410 ! audio/x-raw,rate=44100 ! c. \
+             audiotestsrc num-buffers=20 samplesperbuffer=4410 ! audio/x-raw,rate=44100 ! c. \
+             audiotestsrc wave=silence num-buffers=40 samplesperbuffer=4410 ! audio/x-raw,rate=44100 ! c.",
+            file.display()
+        ))
+        .unwrap();
+        make.set_state(gst::State::Playing).unwrap();
+        make.bus()
+            .unwrap()
+            .timed_pop_filtered(gst::ClockTime::from_seconds(10), &[gst::MessageType::Eos])
+            .expect("made the song");
+        make.set_state(gst::State::Null).unwrap();
+
+        let uri = gst::glib::filename_to_uri(&file, None).unwrap().to_string();
+        let p = Player::new(
+            Box::new(move |_| Resolve::Uri(uri.clone())),
+            Box::new(|_| vec![]),
+            Box::new(|ids, _| ids.to_vec()),
+        )
+        .unwrap();
+        let began = std::time::Instant::now();
+        // (ms since the start, what happened)
+        let log: Rc<RefCell<Vec<(u128, String)>>> = Rc::default();
+        let l = log.clone();
+        p.connect(move |e| {
+            let what = match e {
+                PlayerEvent::TrackChanged(id) => format!("song {id:?}"),
+                PlayerEvent::Finished { completed, .. } => format!("finished {completed}"),
+                PlayerEvent::Position { pos_ms, .. } => format!("at {pos_ms}"),
+                _ => return,
+            };
+            l.borrow_mut().push((began.elapsed().as_millis(), what));
+        });
+        let trim = Trim {
+            start: 2_700,
+            end: Some(5_500),
+        };
+        // As the app does: known only once the song is announced.
+        let weak = Rc::downgrade(&p.0);
+        p.connect(move |e| {
+            if let (PlayerEvent::TrackChanged(Some(id)), Some(p)) = (e, weak.upgrade()) {
+                Player(p).set_trims([(*id, trim)].into());
+            }
+        });
+        let context = glib::MainContext::default();
+        let run = |ms: u64| {
+            let until = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < until {
+                context.iteration(false);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        p.play_queue(vec![1, 2, 3], 0);
+        run(11_000);
+        // Previous goes to the song before, though this one is past 3 s.
+        p.jump(1);
+        run(800);
+        assert!(
+            p.position_ms() > 3_000,
+            "{}, after {:?}",
+            p.position_ms(),
+            log.borrow()
+        );
+        p.previous();
+        assert_eq!(p.current(), Some(1));
+        // Moving on before a song opened takes nothing along.
+        p.jump(1);
+        p.0.trims.borrow_mut().clear();
+        assert_eq!(p.0.pending_seek.get(), Some(2_700));
+        p.0.listeners.borrow_mut().pop();
+        p.jump(2);
+        assert_eq!(p.0.pending_seek.get(), None);
+        p.shutdown();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let log = log.borrow();
+        let when = |what: &str| {
+            log.iter()
+                .filter(|(_, w)| w == what)
+                .map(|(ms, _)| *ms)
+                .collect::<Vec<_>>()
+        };
+        println!("{log:?}");
+        // Each takes 2.8 s instead of 9; the last plays out, having nothing
+        // to go on to.
+        let (second, third) = (when("song Some(2)"), when("song Some(3)"));
+        assert!((2_300..4_000).contains(&second[0]), "{second:?}");
+        assert!((5_000..7_500).contains(&third[0]), "{third:?}");
+        let on_their_own = when("finished true")
+            .into_iter()
+            .filter(|ms| *ms < 9_000)
+            .count();
+        assert_eq!(on_their_own, 2);
     }
 }
 
@@ -1227,6 +1576,27 @@ enum Leave {
     Other,
 }
 
+/// How far into a song's sound `pos` is, and how long that sound lasts,
+/// without the silence at its ends.
+fn sounding(trim: Trim, pos: u64, dur: u64) -> (u64, u64) {
+    let end = trim.end.unwrap_or(dur);
+    let heard = if trim.end.is_some() {
+        pos.min(end)
+    } else {
+        pos
+    };
+    (
+        heard.saturating_sub(trim.start),
+        end.saturating_sub(trim.start),
+    )
+}
+
+/// Whether playing on from `before` to `now` passed `mark` (a jump over it
+/// doesn't count).
+fn reached(mark: Option<u64>, before: u64, now: u64) -> bool {
+    mark.is_some_and(|m| before < m && m <= now && now - before < 2_000)
+}
+
 /// Whether leaving `pos` into a song of `dur` (both ms) counts as heard to
 /// the end, and as skipped. `None`: left too soon to count at all.
 fn outcome(how: Leave, pos: u64, dur: u64) -> Option<(bool, bool)> {
@@ -1268,8 +1638,37 @@ mod queue_tests {
     }
 
     #[test]
+    fn silence_is_not_listened_to() {
+        let trim = Trim {
+            start: 4_700,
+            end: Some(104_700),
+        };
+        // A moment into the sound is too soon to say anything.
+        let (heard, length) = sounding(trim, 4_800, 110_000);
+        assert_eq!((heard, length), (100, 100_000));
+        assert_eq!(outcome(Leave::Next, heard, length), None);
+        let (heard, length) = sounding(trim, 110_000, 110_000);
+        assert_eq!((heard, length), (100_000, 100_000));
+        assert_eq!(outcome(Leave::Ended, heard, length), Some((true, false)));
+        assert_eq!(sounding(Trim::default(), 5_000, 110_000), (5_000, 110_000));
+        // The length isn't always known.
+        assert_eq!(sounding(Trim::default(), 5_000, 0), (5_000, 0));
+    }
+
+    #[test]
+    fn the_silent_end_is_reached_by_playing_not_by_seeking() {
+        assert!(reached(Some(100_000), 99_950, 100_050));
+        assert!(!reached(Some(100_000), 100_050, 100_150));
+        assert!(!reached(Some(100_000), 20_000, 110_000));
+        assert!(!reached(None, 99_950, 100_050));
+    }
+
+    #[test]
     fn the_queue() {
         play_next_clear_and_undo();
+        yours_come_before_the_rest();
+        yours_survive_shuffle();
+        going_back_takes_no_album_songs();
         removing_and_moving_keep_the_playing_song();
         shuffle_off_keeps_added_songs();
         a_shuffled_list_is_not_shuffled_again();
@@ -1301,7 +1700,7 @@ mod queue_tests {
         // The same for a removal that was undone.
         p.set_shuffle(true);
         assert_eq!(p.remove(2), Some(9));
-        p.insert(2, 9);
+        p.insert(2, 9, true);
         p.set_shuffle(false);
         assert_eq!(p.queue().0, [1, 8, 9, 2, 3]);
     }
@@ -1312,16 +1711,107 @@ mod queue_tests {
         assert_eq!(p.queue(), (vec![1, 2, 3, 4, 5], Some(1)));
         p.enqueue_next(9);
         assert_eq!(p.queue().0, [1, 2, 9, 3, 4, 5]);
-        // Clear keeps what's played and what's playing.
-        let gone = p.clear_upcoming();
-        assert_eq!(gone, [9, 3, 4, 5]);
-        assert_eq!(p.queue(), (vec![1, 2], Some(1)));
-        // Undo puts them back after it.
-        p.enqueue(&gone);
+        // Clear takes out only what you added.
+        let gone = p.clear_added();
+        assert_eq!(gone, [9]);
+        assert_eq!(p.queue(), (vec![1, 2, 3, 4, 5], Some(1)));
+        assert_eq!(p.added(), 0);
+        // Undo puts it back where it was.
+        p.enqueue_next_many(&gone);
         assert_eq!(p.queue().0, [1, 2, 9, 3, 4, 5]);
-        // Nothing after the last song: nothing to clear.
-        p.restore(vec![1, 2], 1, 0);
-        assert!(p.clear_upcoming().is_empty());
+        assert_eq!(p.added(), 1);
+        // Nothing added: nothing to clear.
+        p.restore(vec![1, 2], 0, 0);
+        assert!(p.clear_added().is_empty());
+        assert_eq!(p.queue().0, [1, 2]);
+    }
+
+    fn yours_come_before_the_rest() {
+        let p = player();
+        p.restore(vec![1, 2, 3], 0, 0);
+        // Add to Queue goes after your others, Play Next on top of them.
+        p.enqueue(&[8]);
+        p.enqueue(&[9]);
+        p.enqueue_next(7);
+        assert_eq!(p.queue().0, [1, 7, 8, 9, 2, 3]);
+        assert_eq!(p.added(), 3);
+        // Playing them uses them up; going back brings them back.
+        p.next();
+        assert_eq!((p.current(), p.added()), (Some(7), 2));
+        p.previous();
+        assert_eq!((p.current(), p.added()), (Some(1), 3));
+        // Removing one, and Undo.
+        assert_eq!(p.remove(2), Some(8));
+        assert_eq!(p.added(), 2);
+        p.insert(2, 8, true);
+        assert_eq!((p.queue().0, p.added()), (vec![1, 7, 8, 9, 2, 3], 3));
+        // One that wasn't yours goes back among the rest.
+        assert_eq!(p.remove(4), Some(2));
+        p.insert(4, 2, false);
+        assert_eq!((p.queue().0, p.added()), (vec![1, 7, 8, 9, 2, 3], 3));
+        // Reordering stays within yours; a song moved in becomes yours.
+        p.move_item(1, 3);
+        assert_eq!((p.queue().0, p.added()), (vec![1, 8, 9, 7, 2, 3], 3));
+        p.move_item(5, 1);
+        assert_eq!((p.queue().0, p.added()), (vec![1, 3, 8, 9, 7, 2], 4));
+        // Playing a song past them all leaves none; a new queue too.
+        p.jump(5);
+        assert_eq!(p.added(), 0);
+        p.enqueue(&[5]);
+        p.play_queue(vec![1, 2], 0);
+        assert_eq!(p.added(), 0);
+        // A saved count that no longer fits is cut down.
+        p.set_added(9);
+        assert_eq!(p.added(), 1);
+    }
+
+    fn going_back_takes_no_album_songs() {
+        let p = player();
+        p.restore(vec![1, 2, 3], 1, 0);
+        p.enqueue(&[9]);
+        // 2 was never yours, so it plays after 9 and Clear leaves it.
+        p.previous();
+        assert_eq!((p.queue().0, p.added()), (vec![1, 9, 2, 3], 1));
+        assert_eq!(p.clear_added(), [9]);
+        assert_eq!(p.queue().0, [1, 2, 3]);
+        // Back past one you added and one you didn't.
+        p.restore(vec![1, 2, 3], 1, 0);
+        p.enqueue(&[8, 9]);
+        p.next();
+        assert_eq!((p.current(), p.added()), (Some(8), 1));
+        p.jump(0);
+        assert_eq!((p.queue(), p.added()), ((vec![1, 8, 9, 2, 3], Some(0)), 2));
+        // Round to the start again with Repeat: none of it is yours.
+        p.restore(vec![1, 2], 0, 0);
+        p.set_repeat(Repeat::All);
+        p.jump(1);
+        p.enqueue(&[9]);
+        p.next();
+        p.next();
+        assert_eq!((p.current(), p.added()), (Some(1), 0));
+        assert_eq!(p.queue().0, [1, 2, 9]);
+    }
+
+    fn yours_survive_shuffle() {
+        let p = player();
+        p.restore(vec![1, 2, 3, 4], 0, 0);
+        p.enqueue(&[8, 9]);
+        p.set_shuffle(true);
+        assert_eq!((p.queue().0, p.added()), (vec![1, 8, 9, 2, 3, 4], 2));
+        p.jump(4);
+        p.enqueue(&[7]);
+        p.set_shuffle(false);
+        // Playing 3: what you added is still next, then the list goes on.
+        let (q, i) = p.queue();
+        let i = i.unwrap();
+        assert_eq!(q[i..], [3, 7, 4]);
+        assert_eq!(p.added(), 1);
+        // The same song added again while it's playing.
+        p.enqueue(&[3]);
+        p.set_shuffle(true);
+        p.set_shuffle(false);
+        let (q, i) = p.queue();
+        assert_eq!(q[i.unwrap()..], [3, 7, 3, 4]);
     }
 
     fn removing_and_moving_keep_the_playing_song() {

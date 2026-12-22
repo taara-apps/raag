@@ -164,19 +164,18 @@ impl Ctx {
         }
     }
 
-    /// Add songs to the end of the queue, with Undo.
+    /// Add songs after the others you added, with Undo.
     pub fn add_to_queue(&self, ids: &[i64], label: &str) {
         if ids.is_empty() {
             return;
         }
-        let at = self.player.queue().0.len();
-        self.player.enqueue(ids);
+        let at = self.player.enqueue(ids);
         let toast = adw::Toast::builder()
             .title(glib::markup_escape_text(&format!(
                 "Added {label} to the queue"
             )))
             .button_label("Undo")
-            .timeout(4)
+            .timeout(5)
             .build();
         self.undo_adding(toast, at, ids);
     }
@@ -190,7 +189,7 @@ impl Ctx {
         let toast = adw::Toast::builder()
             .title(glib::markup_escape_text(&format!("{label} will play next")))
             .button_label("Undo")
-            .timeout(4)
+            .timeout(5)
             .build();
         self.undo_adding(toast, at, ids);
     }
@@ -209,9 +208,9 @@ impl Ctx {
         self.ui().add_toast(toast);
     }
 
-    /// Queue → Clear: everything after the playing song, with Undo.
+    /// Queue → Clear: the songs you added, with Undo.
     pub fn clear_queue(&self) {
-        let gone = self.player.clear_upcoming();
+        let gone = self.player.clear_added();
         if gone.is_empty() {
             return;
         }
@@ -224,7 +223,34 @@ impl Ctx {
             .timeout(5)
             .build();
         let player = self.player.clone();
-        toast.connect_button_clicked(move |_| player.enqueue(&gone));
+        toast.connect_button_clicked(move |_| {
+            player.enqueue_next_many(&gone);
+        });
+        self.ui().add_toast(toast);
+    }
+
+    /// Take the song `id` at `at` out of the queue, with Undo.
+    pub fn remove_from_queue(&self, at: usize, id: i64) {
+        let (queue, playing) = self.player.queue();
+        // The queue may have moved on since the menu opened.
+        if queue.get(at) != Some(&id) {
+            return;
+        }
+        let yours = playing.is_some_and(|p| at > p && at <= p + self.player.added());
+        if self.player.remove(at).is_none() {
+            return;
+        }
+        let title = self.lib.borrow().get(id).map(|t| t.title.clone());
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&format!(
+                "Removed “{}”",
+                title.unwrap_or_default()
+            )))
+            .button_label("Undo")
+            .timeout(5)
+            .build();
+        let player = self.player.clone();
+        toast.connect_button_clicked(move |_| player.insert(at, id, yours));
         self.ui().add_toast(toast);
     }
 
@@ -290,9 +316,14 @@ impl Ctx {
                 // Playing in the background: nothing to show.
                 if self.ui().window.is_visible() {
                     self.ui().set_position(*pos_ms, *dur_ms);
-                    self.ui().home.position(self, *pos_ms);
+                    self.vibe.pos.set(*pos_ms);
+                    self.update_spectrum();
                     if self.vibe.motion.get() {
-                        crate::ui::eq::step();
+                        let heard = self.following.get() != super::Follow::Off;
+                        if heard {
+                            self.vibe.tick(glib::monotonic_time());
+                        }
+                        crate::ui::eq::step(heard.then(|| self.vibe.little_bars()));
                     }
                 }
                 if let Some(m) = self.mpris.borrow().as_ref() {
@@ -316,7 +347,9 @@ impl Ctx {
                     p.set_levels(*l, *r);
                 }
             }
-            PlayerEvent::QueueChanged => self.ui().np.refresh_queue(self),
+            PlayerEvent::QueueChanged => {
+                self.ui().np.refresh_queue(self);
+            }
             PlayerEvent::Finished { .. } if crate::debug::active() => {}
             // Streams aren't part of the library's listening history.
             PlayerEvent::Finished { id, .. } if *id < 0 => {}
@@ -388,6 +421,7 @@ impl Ctx {
             }
             None => self.vibe.set_cover(None, None),
         }
+        self.vibe.new_song();
         self.ui().set_track(self, track.as_ref());
         self.background_status();
         self.emit_now();
@@ -421,7 +455,7 @@ impl Ctx {
     }
 
     /// Tint accent and surfaces from the album (oklch with the album's hue,
-    /// fixed lightness/chroma), or fall back to the system accent.
+    /// fixed lightness/chroma), or fall back to ink.
     pub(crate) fn apply_accent(&self, p: Palette) {
         if !self.vibe.match_colors.get() {
             self.accent.load_from_string("");
@@ -498,6 +532,8 @@ impl Ctx {
             .set_setting("session.index", &(index - start).to_string());
         self.db
             .set_setting("session.pos", &self.player.position_ms().to_string());
+        self.db
+            .set_setting("session.added", &self.player.added().to_string());
         self.db.set_setting("session.source", &self.source.borrow());
     }
 
@@ -520,6 +556,17 @@ impl Ctx {
         let Some(&current) = all.get(index) else {
             return;
         };
+        // The songs you added that are still in the library.
+        let added: usize = self
+            .db
+            .setting("session.added")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        let added = all[index + 1..]
+            .iter()
+            .take(added)
+            .filter(|id| lib.get(**id).is_some())
+            .count();
         let ids: Vec<i64> = all
             .into_iter()
             .filter(|id| lib.get(*id).is_some())
@@ -529,5 +576,6 @@ impl Ctx {
         };
         drop(lib);
         self.player.restore(ids, new_index, pos);
+        self.player.set_added(added);
     }
 }

@@ -75,19 +75,34 @@ impl Ctx {
 
     /// A playlist's file (named after it; two with one name get the id).
     fn playlist_file(&self, p: &Playlist) -> std::path::PathBuf {
-        use crate::library::m3u::file_stem;
-        let stem = file_stem(&p.name);
-        let shared = self
-            .playlists
-            .borrow()
-            .iter()
-            .any(|o| o.id != p.id && file_stem(&o.name).eq_ignore_ascii_case(&stem));
-        let stem = if shared {
-            format!("{stem} ({})", p.id)
-        } else {
-            stem
-        };
-        self.playlists_dir().join(format!("{stem}.m3u8"))
+        let mut files = self.playlist_files();
+        // One that was just taken out of the list still has its name.
+        let gone = || format!("{}.m3u8", crate::library::m3u::file_stem(&p.name));
+        files
+            .remove(&p.id)
+            .unwrap_or_else(|| self.playlists_dir().join(gone()))
+    }
+
+    /// Every playlist's file.
+    fn playlist_files(&self) -> std::collections::HashMap<i64, std::path::PathBuf> {
+        let lists = self.playlists.borrow();
+        let names: Vec<(i64, &str)> = lists.iter().map(|p| (p.id, p.name.as_str())).collect();
+        let dir = self.playlists_dir();
+        let files = crate::library::m3u::files(&names);
+        files.into_iter().map(|(i, f)| (i, dir.join(f))).collect()
+    }
+
+    /// A playlist went or got another name: one that had to share its name
+    /// may have it to itself now, and its file follows.
+    fn rename_files_from(&self, before: &std::collections::HashMap<i64, std::path::PathBuf>) {
+        for (id, now) in self.playlist_files() {
+            if let Some(old) = before.get(&id)
+                && *old != now
+                && !now.exists()
+            {
+                let _ = std::fs::rename(old, &now);
+            }
+        }
     }
 
     /// The `.m3u8` text of a playlist.
@@ -131,7 +146,7 @@ impl Ctx {
     fn write_playlist_file(&self, p: &Playlist) {
         let file = self.playlist_file(p);
         let result = std::fs::create_dir_all(self.playlists_dir())
-            .and_then(|_| std::fs::write(&file, self.playlist_text(p)));
+            .and_then(|_| crate::library::m3u::save(&file, &self.playlist_text(p)));
         if let Err(e) = result {
             crate::log::warn(&format!("couldn't save {}: {e}", file.display()));
         }
@@ -162,7 +177,9 @@ impl Ctx {
                         }
                     }
                 }
-                Err(_) => self.write_playlist_file(p),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.write_playlist_file(p),
+                // There, but unreadable: not ours to write over.
+                Err(e) => crate::log::warn(&format!("couldn't read {}: {e}", file.display())),
             }
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -185,6 +202,12 @@ impl Ctx {
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "Playlist".into())
             });
+            // One Raag once wrote under another name, of a playlist it has.
+            let same = |p: &Playlist| p.name == name && p.paths == paths;
+            if self.playlists.borrow().iter().any(same) {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
             if let Some(id) = self.db.create_playlist(&name, now()) {
                 self.db.set_playlist_tracks(id, &paths);
                 self.playlists
@@ -448,15 +471,12 @@ impl Ctx {
     }
 
     pub fn rename_playlist(self: &Rc<Self>, id: i64, name: &str) {
-        let old = self.playlist(id).map(|p| self.playlist_file(&p));
+        let before = self.playlist_files();
         if let Some(p) = self.playlists.borrow_mut().iter_mut().find(|p| p.id == id) {
             p.name = name.to_string();
         }
         self.db.rename_playlist(id, name);
-        // The file follows the name.
-        if let Some(old) = old {
-            let _ = std::fs::remove_file(old);
-        }
+        self.rename_files_from(&before);
         if let Some(p) = self.playlist(id) {
             self.write_playlist_file(&p);
         }
@@ -468,8 +488,10 @@ impl Ctx {
         let Some(gone) = self.playlist(id) else {
             return;
         };
+        let before = self.playlist_files();
         let _ = std::fs::remove_file(self.playlist_file(&gone));
         self.playlists.borrow_mut().retain(|p| p.id != id);
+        self.rename_files_from(&before);
         self.db.delete_playlist(id);
         self.ui().playlist_deleted(id);
         self.playlists_changed();

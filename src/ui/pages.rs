@@ -195,9 +195,11 @@ impl GridPage {
             GridKind::Artists => artists.view.clone().upcast(),
             GridKind::Mixes => mixes.view.clone().upcast(),
         };
-        // The covers use the whole window, like Home's shelves.
+        // The covers use the whole window, like Home's shelves. "External"
+        // and not "Never", which would make the page as wide as the columns
+        // from when the window was bigger, with no way back.
         let root = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
+            .hscrollbar_policy(gtk::PolicyType::External)
             .vexpand(true)
             .child(&view)
             .build();

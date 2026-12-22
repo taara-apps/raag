@@ -924,6 +924,8 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
                 let ids = ctx.lib.borrow().visible().map(|t| t.id).collect::<Vec<_>>();
                 ctx.play_ids(ids, 0, "All Songs");
                 perf_test(&ctx).await;
+            } else if style.starts_with("Widths") {
+                widths(&ctx).await;
             } else if style.starts_with("Space") {
                 spacing(&ctx, &dir).await;
             } else if let Some(theme) = style.strip_prefix("Icons:") {
@@ -2075,6 +2077,43 @@ fn thread_times() -> Vec<(String, f64)> {
         .collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1));
     out
+}
+
+/// `RAAG_PIECES=Widths`: every section keeps to the window after it was
+/// bigger, and the sidebar stays as wide.
+async fn widths(ctx: &Rc<Ctx>) {
+    let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
+    let ui = ctx.ui();
+    let roots = ["home", "mixes", "all", "albums", "artists", "favs"];
+    // (all of it, the sidebar)
+    let parts = || {
+        let mut found = vec![ui.window.clone().upcast::<gtk::Widget>()];
+        while let Some(w) = found.pop() {
+            if let Some(s) = w.downcast_ref::<adw::OverlaySplitView>() {
+                return (s.width(), s.sidebar().map_or(0, |s| s.width()));
+            }
+            let mut child = w.first_child();
+            while let Some(c) = child {
+                child = c.next_sibling();
+                found.push(c);
+            }
+        }
+        (0, 0)
+    };
+    // As wide as a big screen, then smaller while Home is showing.
+    for width in [2560, 1600, 1000, 2000, 1200] {
+        ui.go_root(ctx, "home");
+        ui.window.set_default_size(width, 940);
+        wait(500).await;
+        for root in roots {
+            ui.go_root(ctx, root);
+            wait(400).await;
+            let (has, (takes, side)) = (ui.window.width(), parts());
+            let ok = takes <= has;
+            let mark = if ok { "ok" } else { "TOO WIDE" };
+            eprintln!("widths: {width} {root}: window {has}, page {takes}, sidebar {side}: {mark}");
+        }
+    }
 }
 
 /// `RAAG_PERF=1` (alone with `RAAG_PIECES=Perf`): how long page switches take, how smooth Home scrolls,

@@ -65,8 +65,10 @@ def answer(cmd, arg):
         return dict(song, path=path, albumArtist="The Test Tones", track=int(arg["videoId"][-1]), lyrics=None, signedOut=None)
     if cmd == "version":
         return {"version": "1.0", "updated": False}
+    if cmd == "newer":
+        return {"newer": "Version 1.1"}
     if cmd in ("update", "reset"):
-        return {"version": "1.0", "updated": False, "login": os.environ.get("RAAG_LOGIN")}
+        return {"version": "1.1", "updated": cmd == "update", "login": os.environ.get("RAAG_LOGIN")}
     raise ValueError(f"no {cmd} here")
 
 

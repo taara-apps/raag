@@ -4027,46 +4027,19 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     updates.add(&super::updates::automatic_row(ctx));
     page.add(&updates);
 
-    let addons: Rc<Vec<AddonGroup>> = Rc::new(
-        crate::online::addon::installed()
-            .into_iter()
-            .map(|a| addon_group(ctx, a))
-            .collect(),
-    );
-    for a in addons.iter() {
-        page.add(&a.group);
-        // One at a time: turning one on turns the others off.
-        let (c, all) = (ctx.clone(), Rc::downgrade(&addons));
-        let id = a.id.clone();
-        a.switch.connect_active_notify(move |r| {
-            let current = c.prefs.string("addon");
-            if r.is_active() {
-                c.prefs.set_string("addon", &id);
-                // Another add-on's logins mean nothing to this one.
-                if current != id {
-                    c.prefs.set_string("addon-login", "");
-                }
-            } else if current == id {
-                c.prefs.set_string("addon", "");
-            }
-            c.restart_source();
-            for a in all.upgrade().iter().flat_map(|all| all.iter()) {
-                if a.id != id && r.is_active() {
-                    a.switch.set_active(false);
-                }
-                (a.show)();
-            }
-        });
-    }
+    let addons = Rc::new(AddonList {
+        page: page.downgrade(),
+        groups: RefCell::default(),
+        offline: offline.downgrade(),
+    });
+    page.add(&addons.install_group(ctx));
+    addons.fill(ctx);
 
     let sync = {
-        let (c, lyrics, addons) = (ctx.clone(), lyrics.clone(), addons.clone());
+        let (c, lyrics) = (ctx.clone(), lyrics.clone());
         move || {
             lyrics.set_sensitive(!c.offline());
-            for a in addons.iter() {
-                a.group.set_sensitive(!c.offline());
-                (a.show)();
-            }
+            addons.sync(&c);
         }
     };
     sync();
@@ -4081,11 +4054,244 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     page
 }
 
+/// The add-ons in Preferences → Online, which come and go while it's open.
+struct AddonList {
+    page: glib::WeakRef<adw::PreferencesPage>,
+    groups: RefCell<Vec<AddonGroup>>,
+    /// The Work Offline switch.
+    offline: glib::WeakRef<adw::SwitchRow>,
+}
+
+impl AddonList {
+    /// A group for each installed add-on, read anew.
+    fn fill(self: &Rc<Self>, ctx: &Rc<Ctx>) {
+        let Some(page) = self.page.upgrade() else {
+            return;
+        };
+        for old in self.groups.take() {
+            page.remove(&old.group);
+        }
+        for addon in crate::online::addon::installed() {
+            let a = addon_group(ctx, addon.clone());
+            let (c, list) = (ctx.clone(), Rc::downgrade(self));
+            a.switch.connect_active_notify(move |r| {
+                if let Some(list) = list.upgrade() {
+                    list.switched(&c, &addon.id, r.is_active());
+                }
+            });
+            let (c, list, id, name) = (
+                ctx.clone(),
+                Rc::downgrade(self),
+                a.id.clone(),
+                a.name.clone(),
+            );
+            a.remove.connect_clicked(move |b| {
+                if let Some(list) = list.upgrade() {
+                    list.remove(&c, &id, &name, b.upcast_ref());
+                }
+            });
+            page.add(&a.group);
+            self.groups.borrow_mut().push(a);
+        }
+        self.sync(ctx);
+    }
+
+    fn sync(&self, ctx: &Ctx) {
+        for a in self.groups.borrow().iter() {
+            a.group.set_sensitive(!ctx.offline());
+            (a.show)();
+        }
+    }
+
+    /// One at a time: turning one on turns the others off.
+    fn switched(&self, ctx: &Rc<Ctx>, id: &str, on: bool) {
+        let current = ctx.prefs.string("addon");
+        if on {
+            ctx.prefs.set_string("addon", id);
+            // Another add-on's logins mean nothing to this one.
+            if current != id {
+                ctx.prefs.set_string("addon-login", "");
+            }
+        } else if current == id {
+            ctx.prefs.set_string("addon", "");
+        }
+        ctx.restart_source();
+        for a in self.groups.borrow().iter() {
+            if a.id != id && on {
+                a.switch.set_active(false);
+            }
+            (a.show)();
+        }
+    }
+
+    /// Where add-ons come in: one file, chosen by the person.
+    fn install_group(self: &Rc<Self>, ctx: &Rc<Ctx>) -> adw::PreferencesGroup {
+        let group = adw::PreferencesGroup::builder().title("Add-ons").build();
+        let row = adw::ActionRow::builder()
+            .title("Install an add-on")
+            .subtitle("Music from somewhere else, made by somebody else. Raag comes with none. No need to unpack the file you downloaded.")
+            .build();
+        let button = gtk::Button::builder()
+            .label("Install From File…")
+            .valign(gtk::Align::Center)
+            .build();
+        row.add_suffix(&button);
+        group.add(&row);
+        let (c, list) = (ctx.clone(), Rc::downgrade(self));
+        button.connect_clicked(move |b| {
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some("Add-ons"));
+            for kind in ["*.tar.gz", "*.tgz", "*.tar.xz", "*.tar"] {
+                filter.add_pattern(kind);
+            }
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
+            let choose = gtk::FileDialog::builder()
+                .title("Choose an Add-on")
+                .modal(true)
+                .filters(&filters)
+                .build();
+            let win = b.root().and_downcast::<gtk::Window>();
+            let (c, list, b) = (c.clone(), list.clone(), b.clone());
+            glib::spawn_future_local(async move {
+                // Tests can't press anything in the system's file chooser.
+                #[cfg(feature = "devtools")]
+                let chosen = match std::env::var_os("RAAG_ADDON_FILE") {
+                    Some(f) => Ok(gio::File::for_path(f)),
+                    None => choose.open_future(win.as_ref()).await,
+                };
+                #[cfg(not(feature = "devtools"))]
+                let chosen = choose.open_future(win.as_ref()).await;
+                let Ok(file) = chosen else {
+                    return;
+                };
+                if let (Some(path), Some(list)) = (file.path(), list.upgrade()) {
+                    b.set_sensitive(false);
+                    list.install(&c, path, b.upcast_ref()).await;
+                    b.set_sensitive(true);
+                }
+            });
+        });
+        group
+    }
+
+    /// Show what's in the file, and put it in once they say yes.
+    async fn install(self: &Rc<Self>, ctx: &Rc<Ctx>, file: std::path::PathBuf, by: &gtk::Widget) {
+        let found = gio::spawn_blocking(move || crate::online::addon::unpack(&file)).await;
+        let arrived = match found {
+            Ok(Ok(a)) => a,
+            Ok(Err(e)) => {
+                crate::log::warn(&format!("cannot install the add-on: {e}"));
+                return say_near(ctx, by, &format!("Couldn’t install it: {}", reason(&e)));
+            }
+            Err(_) => return say_near(ctx, by, "Couldn’t install it"),
+        };
+        let name = arrived.addon.name.clone();
+        let mut body = arrived.addon.about.clone();
+        if !body.is_empty() {
+            body.push_str("\n\n");
+        }
+        body.push_str("It isn’t part of Raag, and it can do everything Raag can, so only install one you trust.");
+        if ctx.offline() {
+            body.push_str("\n\nIt needs the internet, so this turns Work Offline off.");
+        }
+        let alert = adw::AlertDialog::builder()
+            .heading(format!("Install “{name}”?"))
+            .body(body)
+            .build();
+        alert.add_responses(&[("cancel", "Cancel"), ("install", "Install and Turn On")]);
+        alert.set_response_appearance("install", adw::ResponseAppearance::Suggested);
+        alert.set_close_response("cancel");
+        if alert.choose_future(Some(by)).await != "install" {
+            return;
+        }
+        // An older one mustn't be running while it's replaced.
+        ctx.prefs.set_string("addon", "");
+        ctx.restart_source();
+        let done = gio::spawn_blocking(move || arrived.install()).await;
+        match done {
+            Ok(Ok(addon)) => {
+                if ctx.offline() {
+                    match self.offline.upgrade() {
+                        Some(row) => row.set_active(false),
+                        None => ctx.set_pref_bool("offline", false),
+                    }
+                }
+                ctx.prefs.set_string("addon", &addon.id);
+                ctx.restart_source();
+                self.fill(ctx);
+                say_near(ctx, by, &format!("{name} is ready: look for it in Search"));
+            }
+            Ok(Err(e)) => {
+                crate::log::warn(&format!("cannot install {name}: {e}"));
+                self.fill(ctx);
+                say_near(ctx, by, &format!("Couldn’t install {name}: {}", reason(&e)));
+            }
+            Err(_) => say_near(ctx, by, &format!("Couldn’t install {name}")),
+        }
+    }
+
+    fn remove(self: &Rc<Self>, ctx: &Rc<Ctx>, id: &str, name: &str, by: &gtk::Widget) {
+        // Found first: the button goes away with its group.
+        let dialog = dialog_of(by);
+        let was_on = ctx.prefs.string("addon") == id;
+        let login = ctx.prefs.string("addon-login");
+        if was_on {
+            ctx.prefs.set_string("addon", "");
+            ctx.restart_source();
+        }
+        if let Err(e) = crate::online::addon::remove(id) {
+            crate::log::warn(&format!("cannot remove {name}: {e}"));
+            return say_near(ctx, by, &format!("Couldn’t remove {name}"));
+        }
+        self.fill(ctx);
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&format!("Removed {name}")))
+            .button_label("Undo")
+            .build();
+        let (c, list, id) = (ctx.clone(), Rc::downgrade(self), id.to_string());
+        toast.connect_button_clicked(move |_| {
+            if let Err(e) = crate::online::addon::put_back(&id) {
+                return crate::log::warn(&format!("cannot put {id} back: {e}"));
+            }
+            if was_on {
+                c.prefs.set_string("addon", &id);
+                c.prefs.set_string("addon-login", &login);
+                c.restart_source();
+            }
+            if let Some(list) = list.upgrade() {
+                list.fill(&c);
+            }
+        });
+        match dialog {
+            Some(d) => toast_in(ctx, &d, toast),
+            None => ctx.ui().add_toast(toast),
+        }
+    }
+}
+
+/// The dialog a widget is in, while it's open.
+fn dialog_of(w: &gtk::Widget) -> Option<adw::Dialog> {
+    w.ancestor(adw::Dialog::static_type())
+        .and_downcast::<adw::Dialog>()
+        .filter(|d| d.is_mapped())
+}
+
+/// Said in Preferences while it's open (the window's toasts are behind it).
+fn say_near(ctx: &Ctx, w: &gtk::Widget, text: &str) {
+    match dialog_of(w) {
+        Some(d) => toast_in(ctx, &d, adw::Toast::new(&glib::markup_escape_text(text))),
+        None => ctx.ui().toast(text),
+    }
+}
+
 /// An installed add-on's part of Preferences → Online.
 struct AddonGroup {
     id: String,
+    name: String,
     group: adw::PreferencesGroup,
     switch: adw::SwitchRow,
+    remove: gtk::Button,
     /// Bring the rows in line with the settings.
     show: Rc<dyn Fn()>,
 }
@@ -4096,6 +4302,13 @@ fn addon_group(ctx: &Rc<Ctx>, addon: crate::online::Addon) -> AddonGroup {
         .title(esc(&addon.name))
         .description(esc(&addon.about))
         .build();
+    let remove = gtk::Button::builder()
+        .label("Remove")
+        .tooltip_text(format!("Remove {}", addon.name))
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    group.set_header_suffix(Some(&remove));
     let on = {
         let (c, id) = (ctx.clone(), addon.id.clone());
         move || c.prefs.string("addon") == id
@@ -4129,6 +4342,16 @@ fn addon_group(ctx: &Rc<Ctx>, addon: crate::online::Addon) -> AddonGroup {
     group.add(&signin);
     let login = adw::ComboRow::builder().title("Sign in with").build();
     group.add(&login);
+    let from_file = adw::ActionRow::builder()
+        .title("Sign in with a file")
+        .subtitle("A cookies.txt exported by a browser extension, for when no browser is listed. Treat it like a password.")
+        .build();
+    let choose = gtk::Button::builder()
+        .label("Choose File…")
+        .valign(gtk::Align::Center)
+        .build();
+    from_file.add_suffix(&choose);
+    group.add(&from_file);
     let account = adw::ActionRow::builder().title("Account").build();
     let check = gtk::Button::builder()
         .label("Check")
@@ -4217,13 +4440,48 @@ fn addon_group(ctx: &Rc<Ctx>, addon: crate::online::Addon) -> AddonGroup {
     let st = status.clone();
     check.connect_clicked(move |_| st(true));
 
+    let (c, a, st, fl) = (ctx.clone(), addon.clone(), status.clone(), fill.clone());
+    choose.connect_clicked(move |b| {
+        let dialog = gtk::FileDialog::builder()
+            .title("Choose a Cookies File")
+            .modal(true)
+            .build();
+        let win = b.root().and_downcast::<gtk::Window>();
+        let (c, a, b, st, fl) = (c.clone(), a.clone(), b.clone(), st.clone(), fl.clone());
+        glib::spawn_future_local(async move {
+            let Ok(file) = dialog.open_future(win.as_ref()).await else {
+                return;
+            };
+            let Some(path) = file.path() else { return };
+            let launch = c.launch(a.clone());
+            match gio::spawn_blocking(move || launch.login_file(&path)).await {
+                Ok(Ok(key)) => {
+                    c.prefs.set_string("addon-login", &key);
+                    c.restart_source();
+                    fl();
+                    st(true);
+                }
+                Ok(Err(e)) => {
+                    crate::log::warn(&format!("cannot use the cookies file: {e}"));
+                    say_near(
+                        &c,
+                        b.upcast_ref(),
+                        &format!("Couldn’t use that file: {}", reason(&e)),
+                    );
+                }
+                Err(_) => {}
+            }
+        });
+    });
+
     let show: Rc<dyn Fn()> = {
         let (c, a, on) = (ctx.clone(), addon.clone(), on.clone());
-        let (photos, signin, login, account) = (
+        let (photos, signin, login, account, from_file) = (
             photos.clone(),
             signin.clone(),
             login.clone(),
             account.clone(),
+            from_file.clone(),
         );
         let (fill, status) = (fill.clone(), status.clone());
         let filled = Cell::new(false);
@@ -4233,6 +4491,7 @@ fn addon_group(ctx: &Rc<Ctx>, addon: crate::online::Addon) -> AddonGroup {
             signin.set_visible(on && a.can("account"));
             let account_on = on && signed && a.can("account");
             login.set_visible(account_on);
+            from_file.set_visible(account_on && a.can("login-file"));
             account.set_visible(account_on);
             // An add-on that's off isn't started, not even to ask it this.
             update.show(on && a.can("update") && !c.offline());
@@ -4262,8 +4521,10 @@ fn addon_group(ctx: &Rc<Ctx>, addon: crate::online::Addon) -> AddonGroup {
     });
     AddonGroup {
         id: addon.id,
+        name: addon.name,
         group,
         switch,
+        remove,
         show,
     }
 }
@@ -4289,21 +4550,25 @@ impl UpdateRow {
     }
 }
 
+/// The one button's two jobs, in order.
+const CHECK: &str = "Check for Updates";
+const UPDATE: &str = "Update";
+
 fn update_row(ctx: &Rc<Ctx>, addon: &crate::online::Addon) -> UpdateRow {
     let note = addon.update_note.clone();
     let row = adw::ActionRow::builder()
-        .title("Update the add-on")
+        .title("Updates for this add-on")
         .subtitle(glib::markup_escape_text(&note))
         .visible(false)
         .build();
     let back = gtk::Button::builder()
         .label("Go Back")
-        .tooltip_text("Go back to the version it came with")
+        .tooltip_text("Go back to the version before")
         .valign(gtk::Align::Center)
         .visible(false)
         .build();
     let update = gtk::Button::builder()
-        .label("Update")
+        .label(CHECK)
         .valign(gtk::Align::Center)
         .build();
     row.add_suffix(&back);
@@ -4323,33 +4588,56 @@ fn update_row(ctx: &Rc<Ctx>, addon: &crate::online::Addon) -> UpdateRow {
             });
         })
     };
-    let (c, a, shown) = (ctx.clone(), addon.clone(), version.clone());
+    let (c, a, shown, r) = (ctx.clone(), addon.clone(), version.clone(), row.clone());
     update.connect_clicked(move |b| {
-        // Said in Preferences while it's open (the window's toasts are
-        // behind it).
-        let dialog = b
-            .ancestor(adw::Dialog::static_type())
-            .and_downcast::<adw::Dialog>();
         let say = {
-            let c = c.clone();
-            move |text: &str| match dialog.as_ref().filter(|d| d.is_mapped()) {
-                Some(d) => toast_in(&c, d, adw::Toast::new(&glib::markup_escape_text(text))),
-                None => c.ui().toast(text),
-            }
+            let (c, b) = (c.clone(), b.clone());
+            move |text: &str| say_near(&c, b.upcast_ref(), text)
         };
         b.set_sensitive(false);
-        b.set_label("Updating…");
         let launch = c.launch(a.clone());
         let (c, a, b, shown) = (c.clone(), a.clone(), b.clone(), shown.clone());
+        // First only a look: nothing is downloaded until they've seen what.
+        if b.label().as_deref() == Some(CHECK) {
+            b.set_label("Checking…");
+            let row = r.clone();
+            glib::spawn_future_local(async move {
+                let found = gio::spawn_blocking(move || launch.newer()).await;
+                b.set_sensitive(true);
+                b.set_label(CHECK);
+                match found {
+                    Ok(Ok(what)) if what.is_empty() => say(&format!("{} is up to date", a.name)),
+                    Ok(Ok(what)) => {
+                        b.set_label(UPDATE);
+                        b.add_css_class("suggested-action");
+                        let text = format!("{what} can be installed");
+                        row.set_subtitle(&glib::markup_escape_text(&text));
+                        say(&text);
+                    }
+                    Ok(Err(e)) => {
+                        crate::log::warn(&format!("cannot check {}: {e}", a.name));
+                        say(&format!("Couldn’t check {}: {}", a.name, reason(&e)));
+                    }
+                    Err(_) => say(&format!("Couldn’t check {}", a.name)),
+                }
+            });
+            return;
+        }
+        b.set_label("Updating…");
         glib::spawn_future_local(async move {
             let done = gio::spawn_blocking(move || launch.update()).await;
             b.set_sensitive(true);
-            b.set_label("Update");
+            // It failed: it can be tried again.
+            let again = !matches!(done, Ok(Ok(_)));
+            b.set_label(if again { UPDATE } else { CHECK });
+            if !again {
+                b.remove_css_class("suggested-action");
+                shown();
+            }
             let text = match done {
                 Ok(Ok((version, true))) => {
                     // It starts again as the new one.
                     c.restart_source();
-                    shown();
                     format!("Updated {} to {version}", a.name)
                 }
                 Ok(Ok((version, false))) => format!("{} {version} is up to date", a.name),

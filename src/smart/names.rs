@@ -282,6 +282,14 @@ pub fn split_artists(s: &str) -> Vec<String> {
 
 /// Comparison key: lowercase letters and digits only (any script).
 pub fn key(s: &str) -> String {
+    // Most names, and four times as fast.
+    if s.is_ascii() {
+        return s
+            .bytes()
+            .filter(u8::is_ascii_alphanumeric)
+            .map(|b| b.to_ascii_lowercase() as char)
+            .collect();
+    }
     s.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(|c| c.to_lowercase())
@@ -397,6 +405,26 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_quick_key_is_the_same_key() {
+        for (name, want) in [
+            ("Guns N' Roses", "gunsnroses"),
+            ("Simon & Garfunkel", "simongarfunkel"),
+            ("blink-182", "blink182"),
+            ("  AC/DC_ ", "acdc"),
+            ("Beyoncé", "beyoncé"),
+        ] {
+            assert_eq!(key(name), want);
+            // The long way round gives the same.
+            let long: String = name
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(|c| c.to_lowercase())
+                .collect();
+            assert_eq!(key(name), long);
+        }
+    }
 
     #[test]
     fn lofi_glued() {

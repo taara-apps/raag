@@ -29,8 +29,10 @@ pub struct Brain<'a> {
     stats: &'a Stats,
     now: i64,
     slot: usize,
-    /// 0..1 per artist key: how much you finish their songs lately.
-    artist_love: HashMap<String, f32>,
+    /// 0..1 per artist: how much you finish their songs lately. By their name
+    /// as songs spell it, and by its key for any other spelling.
+    artist_love: HashMap<&'a str, f32>,
+    love_by_key: HashMap<String, f32>,
     /// Paths of the songs in Favourites.
     favs: Option<&'a HashSet<String>>,
 }
@@ -42,25 +44,33 @@ const REST: i64 = 3 * DAY;
 
 impl<'a> Brain<'a> {
     pub fn new(lib: &'a Library, stats: &'a Stats, now: i64) -> Self {
-        let mut love: HashMap<String, f32> = HashMap::new();
+        // By name first: songs share artists, and a name's key costs more
+        // than looking the name up.
+        let mut by_name: HashMap<&str, f32> = HashMap::new();
         for t in lib.visible() {
-            if let Some(s) = stats.get(t.id) {
-                let v = s.heat - 0.6 * s.cold;
-                for a in &t.artists {
-                    *love.entry(names::key(a)).or_default() += v;
-                }
+            let v = stats.get(t.id).map_or(0.0, |s| s.heat - 0.6 * s.cold);
+            for a in &t.artists {
+                *by_name.entry(a).or_default() += v;
             }
+        }
+        let mut love: HashMap<String, f32> = HashMap::new();
+        for (name, v) in &by_name {
+            *love.entry(names::key(name)).or_default() += v;
         }
         let max = love.values().cloned().fold(0.0f32, f32::max).max(1e-3);
         for v in love.values_mut() {
             *v = (*v / max).clamp(0.0, 1.0);
+        }
+        for (name, v) in &mut by_name {
+            *v = love.get(&names::key(name)).copied().unwrap_or(0.0);
         }
         Brain {
             lib,
             stats,
             now,
             slot: hour_slot(now),
-            artist_love: love,
+            artist_love: by_name,
+            love_by_key: love,
             favs: None,
         }
     }
@@ -75,10 +85,18 @@ impl<'a> Brain<'a> {
         self.now - t.added_at < 7 * DAY && self.stats.get(t.id).is_none_or(|s| s.plays == 0)
     }
 
+    fn love_for(&self, artist: &str) -> f32 {
+        self.artist_love
+            .get(artist)
+            .or_else(|| self.love_by_key.get(&names::key(artist)))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
     fn artist_score(&self, t: &Track) -> f32 {
         t.artists
             .iter()
-            .map(|a| self.artist_love.get(&names::key(a)).copied().unwrap_or(0.0))
+            .map(|a| self.love_for(a))
             .fold(0.0, f32::max)
     }
 
@@ -397,11 +415,7 @@ impl<'a> Brain<'a> {
             .iter()
             .filter(|a| a.tracks.len() >= 3)
             .map(|a| {
-                let love = self
-                    .artist_love
-                    .get(&names::key(&a.name))
-                    .copied()
-                    .unwrap_or(0.0);
+                let love = self.love_for(&a.name);
                 (a.name.as_str(), love * 10.0 + a.tracks.len() as f32 * 0.1)
             })
             .collect();

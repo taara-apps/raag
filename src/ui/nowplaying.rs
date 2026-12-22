@@ -926,6 +926,22 @@ impl NowPlaying {
         });
     }
 
+    /// The line over the title: where the music comes from, or something
+    /// better to say.
+    pub fn show_from(&self, ctx: &Ctx) {
+        let song = ctx
+            .player
+            .current()
+            .and_then(|id| ctx.lib.borrow().get(id).cloned());
+        let Some(t) = song else { return };
+        let source = ctx.source.borrow().clone();
+        let from = if source.is_empty() { &t.album } else { &source };
+        self.head_title.set_label(&format!("From {from}"));
+        let line = ctx.moment(&t).unwrap_or_else(|| format!("From {from}"));
+        self.from.set_label(&line);
+        self.from.set_tooltip_text(Some(&line));
+    }
+
     fn prepare_now(&self, ctx: &Rc<Ctx>) {
         if self.preparing.replace(true) {
             return;
@@ -969,16 +985,7 @@ impl NowPlaying {
             self.stale_track.set(false);
             return;
         };
-        let source = ctx.source.borrow().clone();
-        self.from.set_label(&format!(
-            "From {}",
-            if source.is_empty() {
-                t.album.clone()
-            } else {
-                source
-            }
-        ));
-        self.head_title.set_label(&self.from.label());
+        self.show_from(ctx);
         self.mini_title.set_label(&t.title);
         self.mini_artist.set_label(&t.artist_line());
         self.mini_cover.load(ctx, t);
@@ -1035,9 +1042,10 @@ impl NowPlaying {
         if let Some(n) = &t.note {
             song.push(("Note", n.clone()));
         }
-        let mut file = vec![("Length", fmt_time(t.duration_ms)), ("Format", t.format())];
-        if let Some(s) = ctx.stats.borrow().get(t.id) {
-            file.push(("Plays", format!("{} · {} skipped", s.completes, s.skips)));
+        let file = vec![("Length", fmt_time(t.duration_ms)), ("Format", t.format())];
+        let mut parts = vec![("Song", song), ("File", file)];
+        if !t.is_online() {
+            parts.insert(0, ("You and this song", you_and(ctx, t)));
         }
         let head = gtk::Box::builder().spacing(8).build();
         let h = label("About this song", &["section-title"]);
@@ -1059,7 +1067,7 @@ impl NowPlaying {
             ));
         }
         self.details.append(&head);
-        for (name, rows) in [("Song", song), ("File", file)] {
+        for (name, rows) in parts {
             let part = gtk::Box::new(gtk::Orientation::Vertical, 8);
             let h = label(name, &["heading"]);
             h.set_accessible_role(gtk::AccessibleRole::Heading);
@@ -1381,6 +1389,52 @@ fn player_size(width: i32, height: i32) -> i32 {
         600..900 => 272.min(height - 380).max(220),
         _ => (width / 4).min(height - 380).clamp(280, 560),
     }
+}
+
+/// Your history with a song, from your own listening.
+fn you_and(ctx: &Ctx, t: &Track) -> Vec<(&'static str, String)> {
+    use crate::smart::story::times;
+    let s = ctx.story(t.id);
+    let date = |ts: i64, format: &str| {
+        gtk::glib::DateTime::from_unix_local(ts)
+            .and_then(|d| d.format(format))
+            .map(|d| d.trim().to_string())
+            .unwrap_or_default()
+    };
+    let Some(first) = s.first else {
+        return vec![("First played", "Just now".to_string())];
+    };
+    let mut rows = vec![("First played", date(first, "%-e %B %Y"))];
+    let mut heard = if s.completes == 0 {
+        "Not yet".to_string()
+    } else {
+        times(s.completes)
+    };
+    if s.skips > 0 {
+        heard += &format!(" · skipped {}", times(s.skips));
+    }
+    rows.push(("Heard to the end", heard));
+    if let Some(part) = s.mostly {
+        let when = match part {
+            "late night" => "Late at night".to_string(),
+            "night" => "At night".to_string(),
+            part => format!("In the {part}"),
+        };
+        rows.push(("Your time for it", when));
+    }
+    if let Some((at, n)) = s.best_month {
+        rows.push((
+            "Most played in",
+            format!("{} · {}", date(at, "%B %Y"), times(n)),
+        ));
+    }
+    if let Some(with) = ctx.goes_with(t.id) {
+        rows.push(("You play it with", with));
+    }
+    if let Some(why) = ctx.why_picked(t.id) {
+        rows.push(("Why it’s playing", why));
+    }
+    rows
 }
 
 /// A row of the details, its words, and the list row they go in.

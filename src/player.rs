@@ -765,6 +765,38 @@ impl Player {
         gone
     }
 
+    /// What plays after the songs you added.
+    pub fn rest(&self) -> Vec<i64> {
+        let from = self.0.index.get().map_or(0, |i| i + 1 + self.added());
+        let q = self.0.queue.borrow();
+        q.get(from..).unwrap_or_default().to_vec()
+    }
+
+    /// Play `ids` after the songs you added, instead of what was there.
+    pub fn set_rest(&self, ids: Vec<i64>) {
+        let Some(cur) = self.0.index.get() else {
+            return;
+        };
+        let from = cur + 1 + self.added();
+        let old = self.rest();
+        self.0
+            .queue
+            .borrow_mut()
+            .splice(from.., ids.iter().copied());
+        // Turning shuffle off brings back the order of the songs that
+        // stayed; new ones go at the end.
+        if let Some(orig) = self.0.unshuffled.borrow_mut().as_mut() {
+            let mut gone = old.clone();
+            take_each(&mut gone, &ids);
+            take_each(orig, &gone);
+            let mut new = ids;
+            take_each(&mut new, &old);
+            orig.extend(new);
+        }
+        self.prepare_gapless();
+        self.emit(PlayerEvent::QueueChanged);
+    }
+
     /// Remove an upcoming or past item (never the one playing).
     pub fn remove(&self, index: usize) -> Option<i64> {
         let cur = self.0.index.get()?;
@@ -1671,6 +1703,7 @@ mod queue_tests {
         going_back_takes_no_album_songs();
         removing_and_moving_keep_the_playing_song();
         shuffle_off_keeps_added_songs();
+        a_new_rest_keeps_what_you_added();
         a_shuffled_list_is_not_shuffled_again();
     }
 
@@ -1703,6 +1736,28 @@ mod queue_tests {
         p.insert(2, 9, true);
         p.set_shuffle(false);
         assert_eq!(p.queue().0, [1, 8, 9, 2, 3]);
+    }
+
+    fn a_new_rest_keeps_what_you_added() {
+        let p = player();
+        p.restore(vec![1, 2, 3, 4], 0, 0);
+        p.enqueue_next(9);
+        assert_eq!(p.rest(), [2, 3, 4]);
+        p.set_rest(vec![4, 3, 2]);
+        assert_eq!(p.queue(), (vec![1, 9, 4, 3, 2], Some(0)));
+        assert_eq!(p.added(), 1);
+        // Other songs altogether, while shuffled: none of the old ones
+        // come back with shuffle off, and none of the new ones are lost.
+        p.set_shuffle(true);
+        p.set_rest(vec![7, 8]);
+        assert_eq!(p.queue().0, [1, 9, 7, 8]);
+        p.set_shuffle(false);
+        assert_eq!(p.queue().0, [1, 9, 7, 8]);
+        // Reordered while shuffled: the order from before returns.
+        p.set_shuffle(true);
+        p.set_rest(vec![8, 7]);
+        p.set_shuffle(false);
+        assert_eq!(p.queue().0, [1, 9, 7, 8]);
     }
 
     fn play_next_clear_and_undo() {

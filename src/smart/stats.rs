@@ -211,6 +211,11 @@ impl Stats {
         self.tracks.get(&id)
     }
 
+    /// How many plays there are altogether.
+    pub fn total(&self) -> u32 {
+        self.tracks.values().map(|t| t.plays).sum()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tracks.is_empty()
     }

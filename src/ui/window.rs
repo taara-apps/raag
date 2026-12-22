@@ -2918,6 +2918,14 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         c.ui().np.refresh_queue(&c);
     });
     playback.add(&autoplay);
+    let follow = adw::SwitchRow::builder()
+        .title("Change direction when I skip")
+        .subtitle("After two skips in a row in a shuffle or a radio, play something different")
+        .active(ctx.pref_bool("follow-skips"))
+        .build();
+    let c = ctx.clone();
+    follow.connect_active_notify(move |r| c.set_pref_bool("follow-skips", r.is_active()));
+    playback.add(&follow);
     let plain = adw::SwitchRow::builder()
         .title("Plain random shuffle")
         .subtitle("Shuffle without favouring songs you like")

@@ -28,6 +28,7 @@ use crate::ui::window::{self, Ui};
 
 mod artists;
 mod audio_output;
+mod companion;
 pub mod home;
 mod library;
 pub use library::folder_label;
@@ -200,6 +201,7 @@ pub struct Ctx {
     following: Cell<Follow>,
     pub importing: Cell<bool>,
     rng: RefCell<fastrand::Rng>,
+    company: companion::Company,
     roots: RefCell<Vec<PathBuf>>,
     scanning: Cell<bool>,
     rescan_queued: Cell<bool>,
@@ -346,6 +348,7 @@ impl Ctx {
                 following: Cell::default(),
                 importing: Cell::new(false),
                 rng: RefCell::new(fastrand::Rng::new()),
+                company: Default::default(),
                 roots: RefCell::new(roots),
                 scanning: Cell::new(false),
                 rescan_queued: Cell::new(false),

@@ -13,6 +13,13 @@ pub fn in_flatpak() -> bool {
     *ON.get_or_init(|| Path::new("/.flatpak-info").exists())
 }
 
+/// The folder a package keeps Raag's own things in, for the program at
+/// `exe`: `/usr/bin/raag` has `/usr/lib/raag`.
+pub fn own_folder(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?.parent()?.join("lib/raag");
+    dir.is_dir().then_some(dir)
+}
+
 /// The first line of a (small) file.
 pub fn first_line(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;

@@ -150,15 +150,47 @@ impl Song {
 }
 
 /// Where the Flatpak keeps its JavaScript engine for YouTube's challenges.
-const BUNDLED_JS: &str = "/app/bin/qjs";
+const FLATPAK_JS: &str = "/app/bin/qjs";
+
+/// The distro's (or the runtime's) Python, whatever else is first on PATH.
+const SYSTEM_PYTHON: &str = "/usr/bin/python3";
+
+/// The YouTube Music tools inside the RPM and deb packages, in a folder of
+/// Raag's own: `python/` (yt-dlp, ytmusicapi and what they need, the same
+/// versions as in the Flatpak) and `bin/qjs`. Not in Python's folders, so
+/// they never meet the distro's own yt-dlp.
+struct Packaged {
+    python: PathBuf,
+    js: PathBuf,
+}
+
+/// The tools packaged with the program at `exe`: `/usr/bin/raag` has them in
+/// `/usr/lib/raag`.
+fn packaged_with(exe: &Path) -> Option<Packaged> {
+    let dir = crate::host::own_folder(exe)?;
+    let found = Packaged {
+        python: dir.join("python"),
+        js: dir.join("bin/qjs"),
+    };
+    (found.python.join("yt_dlp").is_dir() && found.js.is_file()).then_some(found)
+}
+
+fn packaged() -> Option<Packaged> {
+    packaged_with(&std::env::current_exe().ok()?)
+}
 
 /// The Python that runs the helper: inside the Flatpak, the runtime's own,
-/// with the packages the Flatpak bundles (ytmusicapi, yt-dlp); elsewhere
+/// with the packages the Flatpak bundles (ytmusicapi, yt-dlp); with an RPM
+/// or deb, the system's, with the packages Raag brings; elsewhere
 /// the private environment Raag's install script sets up, or else gytmdl's
 /// Python, found from its launcher script.
 pub fn helper_python() -> Option<PathBuf> {
     if crate::host::in_flatpak() {
-        return bundled().then(|| PathBuf::from("/usr/bin/python3"));
+        return bundled().then(|| PathBuf::from(SYSTEM_PYTHON));
+    }
+    // Before an environment left from an older install: that one ages.
+    if packaged().is_some() && Path::new(SYSTEM_PYTHON).is_file() {
+        return Some(PathBuf::from(SYSTEM_PYTHON));
     }
     let own = tools_env().join("bin/python3");
     if own.is_file() {
@@ -173,7 +205,7 @@ pub fn helper_python() -> Option<PathBuf> {
 
 /// Whether this Flatpak bundles the helper's packages and engine.
 fn bundled() -> bool {
-    Path::new(BUNDLED_JS).exists()
+    Path::new(FLATPAK_JS).exists()
         && std::fs::read_dir("/app/lib").is_ok_and(|d| {
             d.flatten().any(|e| {
                 e.file_name().to_string_lossy().starts_with("python3")
@@ -560,7 +592,8 @@ pub fn update_tools(cache_dir: &Path) -> Result<(String, bool), String> {
 }
 
 /// Whether the YouTube Music tools (ytmusicapi and yt-dlp, with a Python to
-/// run them) are there: always in the Flatpak, elsewhere with gytmdl.
+/// run them) are there: always in the Flatpak, the RPM and the deb;
+/// elsewhere once they're set up.
 pub fn available() -> bool {
     helper_python().is_some()
 }
@@ -621,19 +654,30 @@ impl Helper {
             None => vec![("RAAG_ACCOUNT", "0".as_ref())],
         };
         let mut cmd = std::process::Command::new(&self.python);
-        cmd.envs(env)
-            .env("RAAG_TOOLS_DIR", tools_dir())
-            .arg("-I")
-            .arg(&self.script);
+        cmd.envs(env).env("RAAG_TOOLS_DIR", tools_dir()).arg("-I");
+        let packaged = packaged().filter(|_| self.python == Path::new(SYSTEM_PYTHON));
+        if packaged.is_some() {
+            // Python can't write beside the package's files; without its
+            // compiled copies somewhere, every start takes seconds.
+            let mut cache = std::ffi::OsString::from("pycache_prefix=");
+            cache.push(self.script.with_file_name("pycache"));
+            cmd.arg("-X").arg(cache);
+        }
+        cmd.arg(&self.script);
         if self.browser.is_none() {
             cmd.env_remove("RAAG_BROWSER")
                 .env_remove("RAAG_BROWSER_PROFILE");
         }
-        // Inside the Flatpak, yt-dlp solves YouTube's challenges with the
-        // bundled QuickJS (elsewhere, with Deno as gytmdl does).
+        // In the Flatpak and the packages, yt-dlp solves YouTube's
+        // challenges with the QuickJS they bring (elsewhere, with Deno as
+        // gytmdl does).
         if crate::host::in_flatpak() {
             cmd.env("RAAG_JS_RUNTIME", "quickjs")
-                .env("RAAG_JS_PATH", BUNDLED_JS);
+                .env("RAAG_JS_PATH", FLATPAK_JS);
+        } else if let Some(p) = packaged {
+            cmd.env("RAAG_JS_RUNTIME", "quickjs")
+                .env("RAAG_JS_PATH", p.js)
+                .env("RAAG_BUNDLE_DIR", p.python);
         } else if self.python.starts_with(tools_env()) {
             // The environment's own Deno, so yt-dlp finds it.
             let bin = tools_env().join("bin");
@@ -1112,6 +1156,21 @@ pub async fn fetch_covers(urls: Vec<String>, cover_dir: PathBuf) -> Vec<(String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_brings_its_own_tools() {
+        let base = std::env::temp_dir().join(format!("raag-packaged-{}", std::process::id()));
+        let exe = base.join("usr/bin/raag");
+        assert!(packaged_with(&exe).is_none());
+        let own = base.join("usr/lib/raag");
+        std::fs::create_dir_all(own.join("python/yt_dlp")).unwrap();
+        std::fs::create_dir_all(own.join("bin")).unwrap();
+        // Half of it is no use.
+        assert!(packaged_with(&exe).is_none());
+        std::fs::write(own.join("bin/qjs"), "").unwrap();
+        assert_eq!(packaged_with(&exe).unwrap().js, own.join("bin/qjs"));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn ids_from_the_network_are_checked() {

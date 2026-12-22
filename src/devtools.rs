@@ -2101,7 +2101,13 @@ async fn widths(ctx: &Rc<Ctx>) {
         (0, 0)
     };
     // As wide as a big screen, then smaller while Home is showing.
-    for width in [2560, 1600, 1000, 2000, 1200] {
+    let sizes = [2560, 1600, 1000, 2000, 1200];
+    for (compact, width) in [false, true]
+        .into_iter()
+        .flat_map(|c| sizes.map(|w| (c, w)))
+    {
+        ctx.set_pref_bool("compact", compact);
+        ui.apply_dense(ctx);
         ui.go_root(ctx, "home");
         ui.window.set_default_size(width, 940);
         wait(500).await;
@@ -2111,7 +2117,9 @@ async fn widths(ctx: &Rc<Ctx>) {
             let (has, (takes, side)) = (ui.window.width(), parts());
             let ok = takes <= has;
             let mark = if ok { "ok" } else { "TOO WIDE" };
-            eprintln!("widths: {width} {root}: window {has}, page {takes}, sidebar {side}: {mark}");
+            eprintln!(
+                "widths: {width} {root}, compact {compact}: window {has}, page {takes}, sidebar {side}: {mark}"
+            );
         }
     }
 }

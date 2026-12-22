@@ -465,6 +465,8 @@ pub struct Ui {
     pub bar: Rc<PlayerBar>,
     pub np: Rc<NowPlaying>,
     np_rev: adw::BottomSheet,
+    #[cfg(feature = "devtools")]
+    pub pull: Rc<super::pull::Pull>,
     nav: Rc<Nav>,
     search_btn: gtk::ToggleButton,
     /// SelectionMode: the Select button, the header that replaces the
@@ -2073,6 +2075,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
             }
         })
     };
+    let _pull = super::pull::attach(ctx, &overlay);
     gestures::add_swipes(
         &overlay,
         vec![
@@ -2139,6 +2142,8 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         bar,
         np,
         np_rev,
+        #[cfg(feature = "devtools")]
+        pull: _pull,
         nav: nav.clone(),
         search_btn: search_btn.clone(),
         select_button,

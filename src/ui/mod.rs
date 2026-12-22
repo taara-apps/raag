@@ -31,6 +31,7 @@ pub mod pages;
 pub mod picker;
 pub mod playerbar;
 pub mod progress;
+pub mod pull;
 pub mod rail;
 pub mod reorder;
 pub mod search;

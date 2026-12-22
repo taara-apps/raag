@@ -127,10 +127,7 @@ fn main() -> glib::ExitCode {
         c.borrow().clone()
     });
     quick::register(&app, start.clone());
-    let c = ctx.clone();
-    app.connect_startup(move |app| {
-        shell_search::register(app, c.clone(), start.clone());
-    });
+    let bus = shell_search::register(&app, ctx.clone(), start);
 
     let c = ctx.clone();
     app.connect_activate(move |app| {
@@ -161,6 +158,7 @@ fn main() -> glib::ExitCode {
     });
 
     let code = app.run();
+    drop(bus);
     if app::updates::restarting()
         && let Ok(exe) = exe
     {

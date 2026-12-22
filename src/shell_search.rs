@@ -224,23 +224,27 @@ impl Source {
 }
 
 /// Offer Raag's library to GNOME Shell search. `ctx` is the running Raag
-/// (None until its window opens); `start` opens it.
+/// (None until its window opens); `start` opens it. Called before the
+/// application takes its name on the bus: the Shell asks the moment the name
+/// appears, and a Raag that isn't listening yet has no answer.
+///
+/// Keep the connection this returns until the application has run: let go
+/// before that, it closes, and the application opens another.
+#[must_use]
 pub fn register(
     app: &adw::Application,
     ctx: Rc<RefCell<Option<Rc<Ctx>>>>,
     start: Rc<dyn Fn() -> Option<Rc<Ctx>>>,
-) {
-    let Some(conn) = app.dbus_connection() else {
-        return;
-    };
+) -> Option<gio::DBusConnection> {
+    // The same connection the application will use.
+    let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
     let info = match gio::DBusNodeInfo::for_xml(INTERFACE) {
         Ok(node) => node.lookup_interface("org.gnome.Shell.SearchProvider2"),
         Err(e) => {
             crate::log::warn(&format!("search provider: {e}"));
-            return;
+            None
         }
-    };
-    let Some(info) = info else { return };
+    }?;
     let source: Rc<Source> = Rc::default();
     let app_weak = app.downgrade();
     let result = conn
@@ -330,6 +334,7 @@ pub fn register(
     if let Err(e) = result {
         crate::log::warn(&format!("search provider: {e}"));
     }
+    Some(conn)
 }
 
 #[cfg(test)]

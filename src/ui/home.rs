@@ -11,6 +11,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use super::common::{CoverThumb, clear, fmt_length, label};
+use super::ground::Ground;
 use super::widgets::*;
 use crate::app::{Ctx, now};
 use crate::smart::home::{Card, Hero, Plan, Shelf};
@@ -1170,8 +1171,8 @@ struct HeroInfo {
     facts: Vec<(&'static str, String)>,
     ids: Vec<i64>,
     open: Rc<dyn Fn()>,
-    /// The cover's colours, for the band when Album Colours is on.
-    palette: Option<crate::color::Palette>,
+    /// Its colours, behind the words.
+    ground: Ground,
 }
 
 /// "Right Now": a card like an album page's header — a colour band with
@@ -1211,7 +1212,7 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
                 facts,
                 ids: a.tracks.clone(),
                 open: Rc::new(move || c.ui().show_album(&c, &k)),
-                palette: first.map(|t| t.palette),
+                ground: Ground::of_track(ctx, first),
             }
         }
         Card::Artist(name) => {
@@ -1243,16 +1244,11 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
                 ],
                 ids: a.tracks.clone(),
                 open: Rc::new(move || c.ui().show_artist(&c, &n)),
-                palette: ctx.artist_palette(&a.name).or(first.map(|t| t.palette)),
+                ground: ctx.artist_ground(&a.name, first),
             }
         }
         Card::Mix(id) => {
             let m = ctx.mixes.borrow().iter().find(|m| m.id == *id).cloned()?;
-            let palette = m
-                .tracks
-                .first()
-                .and_then(|id| lib.get(*id))
-                .map(|t| t.palette);
             let facts = vec![
                 ("audio-x-generic-symbolic", plural(m.tracks.len(), "song")),
                 (
@@ -1273,7 +1269,7 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
                     facts,
                     ids: m.tracks.clone(),
                     open: Rc::new(move || c.ui().show_mix(&c, &i)),
-                    palette,
+                    ground: Ground::of_songs(ctx, &m.tracks),
                 },
             );
             return Some((card.0, m.name.clone(), card.1));
@@ -1296,7 +1292,7 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
                 facts,
                 ids: vec![t.id],
                 open: Rc::new(move || c.ui().show_album(&c, &key)),
-                palette: Some(t.palette),
+                ground: Ground::of_track(ctx, Some(t)),
             }
         }
     };
@@ -1304,60 +1300,6 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
     let title = info.title.clone();
     let card = hero_layout(ctx, hero, info);
     Some((card.0, title, card.1))
-}
-
-/// A band in a cover's own colour (a decision of the app's owner,
-/// 2026-11-20), deep at the start and fading to the right, with the
-/// corners of a card. Right Now and an artist's page have one.
-pub fn paint_band(
-    cr: &gtk::cairo::Context,
-    w: f64,
-    h: f64,
-    palette: Option<crate::color::Palette>,
-) {
-    use crate::color::tint;
-    let rgba = |c: [f32; 3], a: f64| (c[0] as f64, c[1] as f64, c[2] as f64, a);
-    let stops = match palette {
-        // Album Colours: nearly solid, so the glow behind the page (the
-        // playing song's colour) doesn't show through. It's always dark.
-        Some(p) if crate::ui::album_colours() => [
-            rgba(tint(p.accent, 0.46, 0.13), 0.97),
-            rgba(tint(p.accent, 0.38, 0.10), 0.96),
-            rgba(tint(p.accent, 0.24, 0.06), 0.94),
-        ],
-        // Otherwise a soft fade that keeps the text readable: deep in the
-        // dark style, light in the light one.
-        Some(p) if adw::StyleManager::default().is_dark() => [
-            rgba(tint(p.accent, 0.37, 0.05), 1.0),
-            rgba(tint(p.accent, 0.29, 0.025), 1.0),
-            rgba(tint(p.accent, 0.24, 0.006), 1.0),
-        ],
-        Some(p) => [
-            rgba(tint(p.accent, 0.79, 0.065), 1.0),
-            rgba(tint(p.accent, 0.90, 0.03), 1.0),
-            rgba(tint(p.accent, 0.977, 0.006), 1.0),
-        ],
-        // No cover colours known: ink, fading.
-        None => {
-            let a = super::ink();
-            let c = [a.red(), a.green(), a.blue()];
-            [rgba(c, 0.35), rgba(c, 0.18), rgba(c, 0.05)]
-        }
-    };
-    let grad = gtk::cairo::LinearGradient::new(0.0, 0.0, w, 0.0);
-    for (at, (r, g, b, a)) in [0.0, 0.24, 1.0].into_iter().zip(stops) {
-        grad.add_color_stop_rgba(at, r, g, b, a);
-    }
-    let r = 24.0f64.min(h / 2.0).min(w / 2.0);
-    let quarter = std::f64::consts::FRAC_PI_2;
-    cr.new_path();
-    cr.arc(w - r, r, r, -quarter, 0.0);
-    cr.arc(w - r, h - r, r, 0.0, quarter);
-    cr.arc(r, h - r, r, quarter, 2.0 * quarter);
-    cr.arc(r, r, r, 2.0 * quarter, 3.0 * quarter);
-    cr.close_path();
-    let _ = cr.set_source(&grad);
-    let _ = cr.fill();
 }
 
 /// Facts in a chip ("2016 | 3 songs | 9 min"), each with its icon. The last
@@ -1404,7 +1346,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
         facts,
         ids,
         open,
-        palette,
+        ground,
     } = info;
     art.add_css_class("card-cover");
     let open_art = gtk::Button::builder()
@@ -1460,7 +1402,7 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
         title: t,
         buttons: buttons.clone(),
         aside: last_fact,
-        palette,
+        ground,
     });
     (card.upcast(), [art_slot.upcast(), buttons.upcast()])
 }
@@ -1478,7 +1420,8 @@ pub struct BandParts {
     pub buttons: gtk::Box,
     /// Steps aside on phones.
     pub aside: Vec<gtk::Widget>,
-    pub palette: Option<crate::color::Palette>,
+    /// The colours behind it all.
+    pub ground: Ground,
 }
 
 /// What a band offers: play it, shuffle it, or go on from its first song.
@@ -1525,7 +1468,7 @@ pub fn band_layout(parts: BandParts) -> gtk::Overlay {
         title,
         buttons,
         aside,
-        palette,
+        ground,
     } = parts;
     words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
@@ -1536,8 +1479,6 @@ pub fn band_layout(parts: BandParts) -> gtk::Overlay {
         .spacing(24)
         .build();
     inner.append(&line);
-    let ground = gtk::DrawingArea::new();
-    ground.set_draw_func(move |_, cr, w, h| paint_band(cr, w as f64, h as f64, palette));
     let band = gtk::Overlay::builder()
         .child(&ground)
         .css_classes(["hero"])

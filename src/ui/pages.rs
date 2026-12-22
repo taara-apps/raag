@@ -1183,7 +1183,7 @@ fn artist_header(
         title,
         buttons,
         aside,
-        palette: ctx.artist_palette(name).or(first.map(|t| t.palette)),
+        ground: ctx.artist_ground(name, first),
     });
     root.add_overlay(&more);
     on_width(&more, |b, wide| {

@@ -10,6 +10,7 @@ use super::*;
 use crate::library::db::ArtistPicture;
 use crate::smart::names;
 use crate::ui::common::CoverThumb;
+use crate::ui::ground::Ground;
 
 /// Ask again for an artist without a picture after this long (seconds).
 const ASK_AGAIN: i64 = 30 * 86_400;
@@ -107,6 +108,30 @@ impl Ctx {
         Palette::decode(&std::fs::read_to_string(file).ok()?)
     }
 
+    /// The colours behind an artist: their picture's, or `song`'s cover's
+    /// until there is one.
+    pub fn artist_ground(self: &Rc<Self>, name: &str, song: Option<&Track>) -> Ground {
+        let palette = self.artist_palette(name);
+        let ground = Ground::new(palette.or(song.map(|t| t.palette)));
+        self.show_artist_colours(&ground, name, song.and_then(|t| t.cover_key.clone()));
+        ground
+    }
+
+    fn show_artist_colours(self: &Rc<Self>, ground: &Ground, name: &str, cover: Option<String>) {
+        if let Some(key) = self.artist_picture(name).or(cover.clone()) {
+            ground.show(self, &[key], crate::ui::home::BAND_ART);
+        }
+        let (ground, artist) = (ground.downgrade(), name.to_string());
+        self.when_pictured(
+            name,
+            Box::new(move |ctx| {
+                if let Some(ground) = ground.upgrade() {
+                    ctx.show_artist_colours(&ground, &artist, cover);
+                }
+            }),
+        );
+    }
+
     /// Show an artist: their picture, or `song`'s cover until there is one.
     pub fn show_artist_picture(
         self: &Rc<Self>,
@@ -124,18 +149,25 @@ impl Ctx {
         }
         // Shown again when a picture arrives or is changed.
         let (name, song, again) = (name.to_string(), song.cloned(), cover.still());
-        let key = names::key(&name);
+        let key = name.clone();
+        self.when_pictured(
+            &key,
+            Box::new(move |ctx| {
+                if let Some(cover) = again() {
+                    ctx.show_artist_picture(&cover, &name, song.as_ref());
+                }
+            }),
+        );
+    }
+
+    fn when_pictured(&self, name: &str, redraw: Redraw) {
         let mut shown = self.artist_pictures.shown.borrow_mut();
-        let list = shown.entry(key).or_default();
+        let list = shown.entry(names::key(name)).or_default();
         // Cards are reused as lists scroll; only the latest few matter.
         if list.len() > 24 {
             list.drain(..12);
         }
-        list.push(Box::new(move |ctx| {
-            if let Some(cover) = again() {
-                ctx.show_artist_picture(&cover, &name, song.as_ref());
-            }
-        }));
+        list.push(redraw);
     }
 
     fn redraw_artist(self: &Rc<Self>, key: &str) {

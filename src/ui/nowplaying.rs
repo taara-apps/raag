@@ -8,7 +8,7 @@ use gtk::glib;
 
 use super::backdrop::{Backdrop, FloatingCover, Mode};
 use super::common::{CoverThumb, fmt_time, label, set_text};
-use super::icons::{icon, set_icon};
+use super::icons::icon;
 use super::lyrics::LyricsView;
 use super::seek::{Seek, Variant};
 use super::widgets::{eq, heart, icon_button, plural, set_eq_running};
@@ -170,7 +170,7 @@ impl NowPlaying {
         let buttons = |side: gtk::PackType| {
             let w = gtk::WindowControls::new(side);
             w.set_valign(gtk::Align::Center);
-            super::widgets::on_width(&w, |w, wide| w.set_visible(wide));
+            super::widgets::wide_only(&w);
             w
         };
         let starts = gtk::Box::builder().valign(gtk::Align::Center).build();
@@ -948,9 +948,7 @@ impl NowPlaying {
 
     pub fn set_track(&self, ctx: &Rc<Ctx>, t: Option<&Track>) {
         for slot in [&self.heart_slot, &self.mini_heart] {
-            while let Some(c) = slot.first_child() {
-                slot.remove(&c);
-            }
+            super::common::clear(slot);
         }
         self.palette.set(t.map(|t| t.palette));
         self.tint.queue_draw();
@@ -1003,9 +1001,7 @@ impl NowPlaying {
     }
 
     fn set_details(&self, ctx: &Rc<Ctx>, t: &Track) {
-        while let Some(c) = self.details.first_child() {
-            self.details.remove(&c);
-        }
+        super::common::clear(&self.details);
         let lib = ctx.lib.borrow();
         let album = lib.album_of(t);
         let path = t
@@ -1048,15 +1044,15 @@ impl NowPlaying {
         h.set_hexpand(true);
         h.set_accessible_role(gtk::AccessibleRole::Heading);
         head.append(&h);
-        let act = |icon: Option<&str>, text: &str, action: &str, target: glib::Variant| {
-            let b = super::widgets::pill(icon, text, false);
+        let act = |icon: &str, text: &str, action: &str, target: glib::Variant| {
+            let b = super::widgets::pill(Some(icon), text, false);
             b.set_action_name(Some(action));
             b.set_action_target_value(Some(&target));
             b
         };
         if !t.is_online() {
             head.append(&act(
-                Some("edit"),
+                "edit",
                 "Edit Details…",
                 "app.edit-details",
                 vec![t.id].to_variant(),
@@ -1068,10 +1064,7 @@ impl NowPlaying {
             let h = label(name, &["heading"]);
             h.set_accessible_role(gtk::AccessibleRole::Heading);
             part.append(&h);
-            let list = gtk::ListBox::builder()
-                .selection_mode(gtk::SelectionMode::None)
-                .css_classes(["boxed-list"])
-                .build();
+            let list = super::common::boxed_list();
             for (k, v) in rows {
                 let b = detail_row();
                 let l = label(k, &[]);
@@ -1093,7 +1086,7 @@ impl NowPlaying {
                 words.append(&detail_words(&path, &["np-dim", "caption-13"]));
                 b.append(&words);
                 let show = act(
-                    Some("folder"),
+                    "folder",
                     "Show in Files",
                     "app.open-folder",
                     t.path.to_string_lossy().to_variant(),
@@ -1159,25 +1152,7 @@ impl NowPlaying {
     }
 
     pub fn set_modes(&self, ctx: &Ctx) {
-        let on = |b: &gtk::Button, v: bool| {
-            if v {
-                b.add_css_class("on")
-            } else {
-                b.remove_css_class("on")
-            }
-        };
-        on(&self.shuffle, ctx.player.shuffle());
-        let r = ctx.player.repeat();
-        on(&self.repeat, r != Repeat::Off);
-        set_icon(
-            &self.repeat_img,
-            if r == Repeat::One {
-                "repeat-one"
-            } else {
-                "repeat"
-            },
-        );
-        super::widgets::say_modes(&self.shuffle, &self.repeat, ctx.player.shuffle(), r);
+        super::widgets::show_modes(&self.shuffle, &self.repeat, &self.repeat_img, &ctx.player);
     }
 
     pub fn set_shape(&self, shape: Option<Rc<crate::library::shape::Shape>>) {
@@ -1289,29 +1264,13 @@ impl NowPlaying {
             }
             let Some(t) = lib.get(queue[i]) else { continue };
             let is_cur = Some(i) == index;
-            let row_box = gtk::Box::builder()
-                .spacing(12)
-                .margin_start(16)
-                .margin_end(if is_cur { 16 } else { 8 })
-                .margin_top(8)
-                .margin_bottom(8)
-                .build();
-            let cov = CoverThumb::new(40);
-            cov.frame.add_css_class("small");
-            cov.load(ctx, t);
-            row_box.append(&cov.frame);
-            let text = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .hexpand(true)
-                .valign(gtk::Align::Center)
-                .build();
-            let tl = label(&t.title, &["row-title"]);
-            tl.set_max_width_chars(1);
-            text.append(&tl);
-            let al = label(&t.artist_line(), &["np-dim", "caption-13"]);
-            al.set_max_width_chars(1);
-            text.append(&al);
-            row_box.append(&text);
+            let cell = super::widgets::song_cell("np-dim");
+            cell.cover.load(ctx, t);
+            cell.title.set_label(&t.title);
+            cell.sub.set_label(&t.artist_line());
+            let row_box = cell.line;
+            row_box.set_margin_start(16);
+            row_box.set_margin_end(if is_cur { 16 } else { 8 });
             if is_cur {
                 let e = eq();
                 e.add_css_class("accent-eq");
@@ -1587,29 +1546,13 @@ impl Suggestions {
     }
 
     fn row(self: &Rc<Self>, ctx: &Rc<Ctx>, t: &Track) -> gtk::ListBoxRow {
-        let b = gtk::Box::builder()
-            .spacing(12)
-            .margin_start(16)
-            .margin_end(8)
-            .margin_top(8)
-            .margin_bottom(8)
-            .build();
-        let cov = CoverThumb::new(40);
-        cov.frame.add_css_class("small");
-        cov.load(ctx, t);
-        b.append(&cov.frame);
-        let text = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        let tl = label(&t.title, &["row-title"]);
-        tl.set_max_width_chars(1);
-        text.append(&tl);
-        let al = label(&t.artist_line(), &["np-dim", "caption-13"]);
-        al.set_max_width_chars(1);
-        text.append(&al);
-        b.append(&text);
+        let cell = super::widgets::song_cell("np-dim");
+        cell.cover.load(ctx, t);
+        cell.title.set_label(&t.title);
+        cell.sub.set_label(&t.artist_line());
+        let b = cell.line;
+        b.set_margin_start(16);
+        b.set_margin_end(8);
         b.append(&label(
             &fmt_time(t.duration_ms),
             &["np-dim", "caption-13", "numeric"],
@@ -1670,7 +1613,7 @@ impl Suggestions {
                 r.activate();
             }
         });
-        text.add_controller(click);
+        cell.text.add_controller(click);
         row
     }
 }

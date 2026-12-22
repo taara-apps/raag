@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use super::common::{CoverThumb, label};
+use super::common::{CoverThumb, clear, label};
 use super::icons::icon;
 use super::reorder::Reorder;
 use super::search::Filter;
@@ -93,12 +93,6 @@ fn scroller(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
         .vexpand(true)
         .child(child)
         .build()
-}
-
-fn clear(b: &gtk::Box) {
-    while let Some(c) = b.first_child() {
-        b.remove(&c);
-    }
 }
 
 // ---------------------------------------------------------------- grids
@@ -313,6 +307,7 @@ pub struct ListPage {
     /// Songs on wide windows: the sortable table (TrackList), with its own
     /// Play All / Shuffle above it.
     table: Option<Rc<super::tracktable::TrackTable>>,
+    table_buttons: Option<gtk::Box>,
     views: Option<gtk::Stack>,
 }
 
@@ -400,6 +395,7 @@ impl ListPage {
             list_scroller: Some(list_scroller),
             list: Some(list),
             table: Some(table),
+            table_buttons: Some(bar),
             views: Some(views),
         })
     }
@@ -415,12 +411,7 @@ impl ListPage {
     /// While choosing, what to do with the songs is in the bar below: the
     /// buttons above the table make way.
     pub fn choosing(&self, on: bool) {
-        if let Some(bar) = self
-            .views
-            .as_ref()
-            .and_then(|v| v.child_by_name("table"))
-            .and_then(|t| t.first_child())
-        {
+        if let Some(bar) = &self.table_buttons {
             bar.set_visible(!on);
         }
         if let Some(t) = &self.table {
@@ -507,6 +498,7 @@ impl ListPage {
             list_scroller: None,
             list: None,
             table: None,
+            table_buttons: None,
             views: None,
         })
     }
@@ -565,7 +557,7 @@ impl ListPage {
             // On phones its ⋮ is in the header bar, which it shares with the
             // other sections (see `Ui::sync_title`).
             for b in IN_BAR.take() {
-                on_width(&b, |b, wide| b.set_visible(wide));
+                wide_only(&b);
             }
             head.append(&header.root);
             sw.set_child(Some(&song_page(
@@ -614,7 +606,7 @@ impl ListPage {
 
 /// Favourites' ⋮, for its header bar on phones.
 pub fn favourites_menu(ctx: &Rc<Ctx>) -> Option<gtk::gio::Menu> {
-    header_menu(ctx, Rc::new(ctx.fav_ids()), vec![])?()
+    header_menu(ctx, Rc::new(ctx.fav_ids()), vec![])()
 }
 
 /// The ⋮ menu of a header for a set of songs (album, mix, artist,
@@ -623,9 +615,9 @@ fn header_menu(
     ctx: &Rc<Ctx>,
     ids: Rc<Vec<i64>>,
     artists: Vec<String>,
-) -> Option<Rc<dyn Fn() -> Option<gtk::gio::Menu>>> {
+) -> Rc<dyn Fn() -> Option<gtk::gio::Menu>> {
     let c = ctx.clone();
-    Some(Rc::new(move || {
+    Rc::new(move || {
         let lib = c.lib.borrow();
         let first = ids.first().and_then(|id| lib.get(*id).cloned());
         if first.as_ref().is_some_and(|t| !t.is_online()) {
@@ -635,7 +627,7 @@ fn header_menu(
                 ids.iter().filter_map(|id| lib.get(*id).cloned()).collect();
             Some(super::menus::songs(&tracks, super::menus::Place::default()))
         }
-    }))
+    })
 }
 
 /// The cover at the top of a page, on wide windows and phones.
@@ -680,6 +672,24 @@ fn new_page() {
     IN_BAR.take();
 }
 
+/// Take `b` out of the box or overlay it's in.
+fn take_from(home: &gtk::Widget, b: &gtk::Widget) {
+    if let Some(h) = home.downcast_ref::<gtk::Box>() {
+        h.remove(b);
+    } else if let Some(o) = home.downcast_ref::<gtk::Overlay>() {
+        o.remove_overlay(b);
+    }
+}
+
+/// Put `b` in there again, after `at` where there's an order.
+fn put_back(home: &gtk::Widget, b: &gtk::Widget, at: Option<&gtk::Widget>) {
+    if let Some(h) = home.downcast_ref::<gtk::Box>() {
+        h.insert_child_after(b, at);
+    } else if let Some(o) = home.downcast_ref::<gtk::Overlay>() {
+        o.add_overlay(b);
+    }
+}
+
 /// Put the page's buttons in its header bar on phones, and back where they
 /// were on anything wider.
 pub fn move_to_bar(header: &adw::HeaderBar) {
@@ -689,15 +699,18 @@ pub fn move_to_bar(header: &adw::HeaderBar) {
     for b in all {
         let Some(home) = b.parent() else { continue };
         let flat = b.has_css_class("flat");
-        let bar = header.clone();
-        let (at, first) = (b.prev_sibling(), std::cell::Cell::new(true));
-        // The page keeps nothing alive: the button belongs to its header.
+        let at = b.prev_sibling().map(|w| w.downgrade());
+        let first = std::cell::Cell::new(true);
+        // Weak: this lives on the button, which is inside all of these.
+        let (home, bar) = (home.downgrade(), header.downgrade());
         on_width(&b, move |b, wide| {
             if first.replace(false) && wide {
                 return;
             }
-            let here = b.parent().is_some_and(|p| p == home);
-            if wide == here {
+            let (Some(home), Some(bar)) = (home.upgrade(), bar.upgrade()) else {
+                return;
+            };
+            if wide == b.parent().is_some_and(|p| p == home) {
                 return;
             }
             if wide {
@@ -705,23 +718,10 @@ pub fn move_to_bar(header: &adw::HeaderBar) {
                 if !flat {
                     b.remove_css_class("flat");
                 }
-                match home.downcast_ref::<gtk::Box>() {
-                    Some(h) => h.insert_child_after(b, at.as_ref()),
-                    None => {
-                        if let Some(o) = home.downcast_ref::<gtk::Overlay>() {
-                            o.add_overlay(b);
-                        }
-                    }
-                }
+                let at = at.as_ref().and_then(|w| w.upgrade());
+                put_back(&home, b, at.as_ref());
             } else {
-                match home.downcast_ref::<gtk::Box>() {
-                    Some(h) => h.remove(b),
-                    None => {
-                        if let Some(o) = home.downcast_ref::<gtk::Overlay>() {
-                            o.remove_overlay(b);
-                        }
-                    }
-                }
+                take_from(&home, b);
                 b.add_css_class("flat");
                 bar.pack_end(b);
             }
@@ -739,7 +739,7 @@ fn detail_header(
     meta: &str,
     ids: Rc<Vec<i64>>,
     source: &str,
-    menu: Option<Rc<dyn Fn() -> Option<gtk::gio::Menu>>>,
+    menu: Rc<dyn Fn() -> Option<gtk::gio::Menu>>,
 ) -> Header {
     let b = gtk::Box::builder()
         .spacing(32)
@@ -789,15 +789,13 @@ fn detail_header(
     buttons.append(&play);
     buttons.append(&shuffle);
     // The same menu as right-clicking the album or songs.
-    if let Some(make) = menu {
-        let more = super::menus::button(&format!("More Options for {title}"), make);
-        more.remove_css_class("flat");
-        in_bar(&more);
-        buttons.append(&more);
-    }
+    let more = super::menus::button(&format!("More Options for {title}"), menu);
+    more.remove_css_class("flat");
+    in_bar(&more);
+    buttons.append(&more);
     info.append(&buttons);
     b.append(&info);
-    // DetailHeader: below 550sp the art goes above the text, all centred.
+    // DetailHeader: on phones the art goes above the text, all centred.
     let header = Header {
         root: b.clone(),
         buttons,
@@ -874,24 +872,22 @@ fn album_heart(ctx: &Rc<Ctx>, ids: Rc<Vec<i64>>, title: &str) -> gtk::Button {
     b.connect_clicked(move |_| {
         let on = !all(&c, &ids);
         let flip: Vec<i64> = ids.iter().copied().filter(|i| c.is_fav(*i) != on).collect();
-        for id in &flip {
-            c.toggle_fav(*id);
-        }
+        c.set_favs(&flip, on);
         let said = if on {
             format!("Added “{title}” to Favourites")
         } else {
             format!("Removed “{title}” from Favourites")
         };
-        let toast = adw::Toast::builder()
-            .title(gtk::glib::markup_escape_text(&said))
-            .button_label("Undo")
-            .build();
+        let toast = crate::ui::common::undo_toast(&said);
         let c2 = c.clone();
         toast.connect_button_clicked(move |_| {
             // Not the ones changed again since.
-            for id in flip.iter().filter(|i| c2.is_fav(**i) == on) {
-                c2.toggle_fav(*id);
-            }
+            let back: Vec<i64> = flip
+                .iter()
+                .copied()
+                .filter(|i| c2.is_fav(*i) == on)
+                .collect();
+            c2.set_favs(&back, !on);
         });
         c.ui().add_toast(toast);
     });
@@ -986,12 +982,13 @@ pub fn artist_page(ctx: &Rc<Ctx>, name: &str) -> Option<(gtk::Widget, String, St
     let key = crate::smart::names::key(&artist.name);
     let (own, appears): (Vec<_>, Vec<_>) = {
         let lib = ctx.lib.borrow();
+        let songs: std::collections::HashSet<i64> = artist.tracks.iter().copied().collect();
         let mut own = Vec::new();
         let mut appears = Vec::new();
         for a in lib
             .albums
             .iter()
-            .filter(|a| a.tracks.iter().any(|id| artist.tracks.contains(id)))
+            .filter(|a| a.tracks.iter().any(|id| songs.contains(id)))
         {
             // Theirs when they're the album's artist (or the first credit).
             let lead = a
@@ -1125,26 +1122,7 @@ fn artist_header(
     let (chip, _) = super::home::fact_chip(facts);
     words.append(&chip);
 
-    let buttons = gtk::Box::builder().spacing(8).build();
-    let play = pill(Some("play"), "Play All", true);
-    play.add_css_class("lg");
-    let (c, i, n) = (ctx.clone(), ids.clone(), name.to_string());
-    play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &n));
-    buttons.append(&play);
-    let shuffle = pill(Some("shuffle"), "Shuffle", false);
-    shuffle.add_css_class("lg");
-    squeeze(&shuffle, true);
-    let (c, i, n) = (ctx.clone(), ids.clone(), name.to_string());
-    shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &n));
-    buttons.append(&shuffle);
-    if let Some(&seed) = ids.first() {
-        let radio = pill(Some("radio"), "Radio", false);
-        radio.add_css_class("lg");
-        squeeze(&radio, true);
-        let c = ctx.clone();
-        radio.connect_clicked(move |_| c.start_radio(seed));
-        buttons.append(&radio);
-    }
+    let buttons = super::home::band_buttons(ctx, &ids, name, "Play All", true);
 
     let (c, i, n) = (ctx.clone(), ids.clone(), name.to_string());
     let make = Rc::new(move || {
@@ -1235,7 +1213,7 @@ pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, Str
                 &meta,
                 ids.clone(),
                 &pl.name,
-                Some(playlist_menu(&c, ids.clone(), id)),
+                playlist_menu(&c, ids.clone(), id),
             );
             // Nothing to play yet. (More stays: it can still be renamed.)
             if ids.is_empty() {
@@ -1334,28 +1312,15 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
             return;
         };
-        let row = gtk::Box::builder()
-            .spacing(12)
-            .margin_start(24)
-            .margin_end(24)
-            .margin_top(8)
-            .margin_bottom(8)
-            .build();
-        let cover = CoverThumb::new(40);
-        cover.frame.add_css_class("small");
-        row.append(&cover.frame);
-        let text = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        let title = label("", &["row-title"]);
-        title.set_max_width_chars(1);
-        let artist = label("", &["dim-label", "caption-13"]);
-        artist.set_max_width_chars(1);
-        text.append(&title);
-        text.append(&artist);
-        row.append(&text);
+        let SongCell {
+            line: row,
+            cover,
+            title,
+            sub: artist,
+            ..
+        } = song_cell("dim-label");
+        row.set_margin_start(24);
+        row.set_margin_end(24);
         let has = label("In playlist", &["dim-label", "caption"]);
         row.append(&has);
         let tick = gtk::CheckButton::builder()
@@ -1386,6 +1351,7 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
         r.borrow_mut().remove(&(item.as_ptr() as usize));
     });
     let (c, ticked) = (ctx.clone(), chosen.clone());
+    let there: std::collections::HashSet<String> = pl.paths.iter().cloned().collect();
     let bound = rows.clone();
     factory.connect_bind(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
@@ -1407,8 +1373,7 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
         cover.load(&c, &t);
         title.set_label(&t.title);
         artist.set_label(&t.artist_line());
-        let path = t.path.to_string_lossy().into_owned();
-        let there = c.playlist(id).is_some_and(|p| p.paths.contains(&path));
+        let there = there.contains(t.path.to_string_lossy().as_ref());
         has.set_visible(there);
         tick.set_visible(!there);
         item.set_activatable(!there);
@@ -1476,17 +1441,10 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
     let tv = adw::ToolbarView::builder().content(&sw).build();
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.add_top_bar(&bar);
-    let cancel = gtk::Button::with_label("Cancel");
-    tv.add_bottom_bar(&super::window::dialog_buttons(&cancel, &go));
+    tv.add_bottom_bar(&super::window::dialog_buttons(&dialog, &go));
     dialog.set_child(Some(&tv));
     dialog.set_focus(Some(&search));
     let c = ctx.clone();
-    let d = dialog.downgrade();
-    cancel.connect_clicked(move |_| {
-        if let Some(d) = d.upgrade() {
-            d.close();
-        }
-    });
     let d = dialog.downgrade();
     go.connect_clicked(move |_| {
         let ids = chosen.take();
@@ -1563,13 +1521,17 @@ impl PlaylistSongs {
             .map(|t| t.path.to_string_lossy().into_owned())
             .collect();
         for (i, t) in songs.into_iter().enumerate() {
-            let row_box = gtk::Box::builder()
-                .spacing(12)
-                .margin_start(16)
-                .margin_end(16)
-                .margin_top(8)
-                .margin_bottom(8)
-                .build();
+            let cell = song_cell("dim-label");
+            cell.cover.load(ctx, t);
+            cell.title.set_label(&t.title);
+            cell.sub.set_label(&if t.is_single {
+                t.artist_line()
+            } else {
+                format!("{} · {}", t.artist_line(), t.album)
+            });
+            let row_box = cell.line;
+            row_box.set_margin_start(16);
+            row_box.set_margin_end(16);
             // Its number, or the bars while it plays.
             let num = gtk::Stack::builder().width_request(24).build();
             num.add_named(
@@ -1584,30 +1546,7 @@ impl PlaylistSongs {
             bars.set_halign(gtk::Align::Center);
             num.add_named(&bars, Some("eq"));
             wide_only(&num);
-            row_box.append(&num);
-            let cover = CoverThumb::new(40);
-            cover.frame.add_css_class("small");
-            cover.load(ctx, t);
-            row_box.append(&cover.frame);
-            let text = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .hexpand(true)
-                .valign(gtk::Align::Center)
-                .build();
-            let title = label(&t.title, &["row-title"]);
-            title.set_max_width_chars(1);
-            text.append(&title);
-            let sub = label(
-                &if t.is_single {
-                    t.artist_line()
-                } else {
-                    format!("{} · {}", t.artist_line(), t.album)
-                },
-                &["dim-label", "caption-13"],
-            );
-            sub.set_max_width_chars(1);
-            text.append(&sub);
-            row_box.append(&text);
+            row_box.prepend(&num);
             let time = label(
                 &super::common::fmt_time(t.duration_ms),
                 &["dim-label", "caption-13", "numeric"],
@@ -1669,7 +1608,7 @@ fn playlist_menu(
 ) -> Rc<dyn Fn() -> Option<gtk::gio::Menu>> {
     let songs = header_menu(ctx, ids, vec![]);
     Rc::new(move || {
-        let menu = songs.as_ref().and_then(|make| make()).unwrap_or_default();
+        let menu = songs().unwrap_or_default();
         let (own, last) = (gtk::gio::Menu::new(), gtk::gio::Menu::new());
         for (to, label, action) in [
             (&own, "Rename…", "app.playlist-rename"),
@@ -2232,35 +2171,33 @@ pub async fn fill_online_collection(
         &coll.title,
         header_menu(ctx, ids.clone(), vec![]),
     );
-    {
-        let videos: Vec<String> = coll.songs.iter().map(|s| s.video_id.clone()).collect();
-        let missing = videos
-            .iter()
-            .filter(|v| ctx.dl_state(v) == crate::app::DlState::Available)
-            .count();
-        let dl = pill(
-            Some("download"),
-            if missing == 0 {
-                "Downloaded"
-            } else {
-                "Download"
-            },
-            false,
-        );
-        dl.set_sensitive(missing > 0);
-        dl.set_tooltip_text(Some(&format!(
-            "Save {} to {}",
-            plural(missing, "song"),
-            ctx.music_root_label()
-        )));
-        let (c, title) = (ctx.clone(), coll.title.clone());
-        dl.connect_clicked(move |b| {
-            c.download(title.clone(), videos.clone());
-            b.set_sensitive(false);
-        });
-        squeeze(&dl, true);
-        header.add(&dl);
-    }
+    let videos: Vec<String> = coll.songs.iter().map(|s| s.video_id.clone()).collect();
+    let missing = videos
+        .iter()
+        .filter(|v| ctx.dl_state(v) == crate::app::DlState::Available)
+        .count();
+    let dl = pill(
+        Some("download"),
+        if missing == 0 {
+            "Downloaded"
+        } else {
+            "Download"
+        },
+        false,
+    );
+    dl.set_sensitive(missing > 0);
+    dl.set_tooltip_text(Some(&format!(
+        "Save {} to {}",
+        plural(missing, "song"),
+        ctx.music_root_label()
+    )));
+    let (c, title) = (ctx.clone(), coll.title.clone());
+    dl.connect_clicked(move |b| {
+        c.download(title.clone(), videos.clone());
+        b.set_sensitive(false);
+    });
+    squeeze(&dl, true);
+    header.add(&dl);
     content.append(&header.root);
     content.append(&track_list(ctx, ids, RowMode::Both, &coll.title));
     Some((coll.title, coll.subtitle))

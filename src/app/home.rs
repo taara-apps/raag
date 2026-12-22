@@ -117,10 +117,15 @@ impl Ctx {
         }
     }
 
-    /// A shelf or pick of this kind came on screen.
-    pub fn home_seen(&self, kind: &str) {
+    /// Shelves or picks of these kinds came on screen.
+    pub fn home_seen(&self, kinds: &[&str]) {
+        if kinds.is_empty() {
+            return;
+        }
         let mut memory = self.home_memory();
-        memory.seen(kind);
+        for kind in kinds {
+            memory.seen(kind);
+        }
         self.save_home_memory(&memory);
     }
 

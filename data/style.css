@@ -46,13 +46,11 @@
   /* Progress left to go, timeline circles, badges. */
   --t-track: #d6dade;
   --t-field-edge: #8a939c;
-  /* Now Playing's ground, and the knob of a switch that's off. */
+  /* A step up from a dialog's page, and the knob of a switch that's off. */
   --t-raised: #ffffff;
   --t-knob: #ffffff;
   /* The hairline round a card made of rows, where a shadow can't go. */
   --t-edge: alpha(#182431, 0.05);
-  --t-thumb: #ffffff;
-  --t-thumb-edge: #8a939c;
   /* Behind a dialog. */
   --t-scrim: alpha(#182431, 0.32);
   --t-inkline: #2b2833;
@@ -152,7 +150,6 @@ popover.menu modelbutton { border-radius: 9999px; min-height: 36px; padding: 0 1
 popover.menu modelbutton:hover, popover.menu modelbutton:selected { background-color: var(--t-hover); }
 popover.menu modelbutton.danger, popover.menu modelbutton.danger image { color: var(--destructive-color); }
 popover.menu modelbutton > image { margin-right: 12px; color: inherit; }
-/* The arrow of a submenu sits at the far edge. */
 popover.menu accelerator { color: var(--t-text2); font-size: 12px; opacity: 1; }
 popover.menu separator { margin: 4px 12px; background-color: var(--t-separator); }
 
@@ -194,7 +191,7 @@ dialog.about .app-version { font-size: 12px; font-weight: 600; padding: 2px 12px
 .notice .warning { color: var(--warning-color); }
 /* Dialogs look like the main window: the page's colour, the same sidebar,
    and cards that stand out from it. */
-dialog sheet, dialog navigation-view, .prefs-page { background-color: var(--dialog-bg-color); }
+dialog sheet, dialog navigation-view { background-color: var(--dialog-bg-color); }
 /* Preferences: cards on a page, not on a sheet. */
 dialog.prefs sheet, dialog.prefs navigation-view, .prefs-page { background-color: var(--window-bg-color); }
 /* Title bars 60 px tall, a round close button, and what to do at the end. */
@@ -292,13 +289,12 @@ actionbar.select-bar > revealer > box {
 }
 
 /* Inkline: the dark pill toasts and tooltips share, in both modes. */
-toast { border-radius: 9999px; background-color: var(--t-inkline); color: white; box-shadow: var(--t-shadow-2); --accent-color: white; }
+toast { border-radius: 9999px; background-color: var(--t-inkline); color: white; box-shadow: var(--t-shadow-2); --accent-color: white; --t-fill: alpha(white, 0.18); --t-tint: alpha(white, 0.28); }
 /* Above the player, not over its controls. */
 .has-player toast { margin-bottom: 100px; }
 .small-window toast, .small-window.has-player toast { margin-bottom: calc(8px + var(--bars)); }
 toast .heading { font-size: 14px; font-weight: 400; }
-toast button.text-button:not(.flat):not(.suggested-action):not(.destructive-action) { background-color: alpha(white, 0.18); color: white; }
-toast button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):hover { background-color: alpha(white, 0.28); }
+toast button.text-button { color: white; }
 listview.add-songs { background: none; }
 listview.add-songs.separators > row:not(.separator) { border-bottom: 1px solid var(--t-separator); }
 /* The volume line ends where the seek line does. */
@@ -357,9 +353,6 @@ window.raag.tiled-right .cad-root {
   border-radius: 0;
 }
 
-.disp {
-}
-
 /* ------------------------------------------------------------ chrome */
 
 .cad-main > stack,
@@ -368,18 +361,13 @@ window.raag.tiled-right .cad-root {
   background: none;
 }
 
-/* The sidebar and header share the window's colour; content is the view's. */
+/* Content has the view's colour. */
 .cad-root navigation-view { background-color: var(--view-bg-color); }
 /* A hairline under the title bar. */
 .cad-root navigation-view toolbarview > .top-bar { box-shadow: inset 0 -1px var(--t-separator); }
 .small-window .cad-root navigation-view toolbarview > .top-bar { box-shadow: none; }
 headerbar { min-height: 52px; }
 
-.cad-sidebar {
-  background-color: var(--sidebar-bg-color);
-  transition: background-color 1.4s ease;
-}
-.cad-sidebar headerbar { background: none; box-shadow: none; }
 .sidebar-name { font-size: 16px; font-weight: 600; margin-left: 12px; }
 .sidebar-heading {
   font-size: 12px;
@@ -491,8 +479,7 @@ levelbar.meter block.empty { background: none; }
 /* The picture is the whole button. */
 button.hero-art, button.hero-art:hover { min-width: 0; min-height: 0; padding: 0; background: none; border-radius: 16px; }
 .cover.hero-cover, .mosaic.hero-cover { border-radius: 16px; box-shadow: var(--t-shadow-1); }
-.cover.round.hero-cover { box-shadow: var(--t-shadow-2); }
-.cover.round.hero-cover { border-radius: 9999px; }
+.cover.round.hero-cover { border-radius: 9999px; box-shadow: var(--t-shadow-2); }
 .cover.empty {
   background-image: -gtk-icontheme("folder-music-symbolic");
   background-repeat: no-repeat;
@@ -504,7 +491,7 @@ button.hero-art, button.hero-art:hover { min-width: 0; min-height: 0; padding: 0
 /* Buttons are semibold; the quiet line in one isn't. */
 .card-body .dim-label, .artist-card .dim-label, .mini .dim-label { font-weight: 400; }
 .shelf .card, .card-grid .card, .card-gridview .card { background: none; box-shadow: none; }
-.card-body, .artist-card {
+.card-body {
   padding: 0;
   border-radius: 16px;
   background: none;
@@ -537,18 +524,10 @@ button.hero-art, button.hero-art:hover { min-width: 0; min-height: 0; padding: 0
 .card:hover .hp.live overlay > :not(image), .hp.live:focus-visible overlay > :not(image) { opacity: 0; }
 .playing-badge { min-width: 34px; min-height: 34px; border-radius: 9999px; background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 
-.artist-card { padding: 8px; border-radius: 24px; }
+.artist-card { padding: 8px; border-radius: 24px; background: none; }
 .artist-card:hover { background-color: var(--t-hover); }
 
 flowbox.card-grid > flowboxchild { padding: 0; border-radius: 16px; }
-
-.tile {
-  background-color: alpha(currentColor, 0.07);
-  box-shadow: 0 0 0 1px alpha(currentColor, 0.09);
-  border-radius: 16px;
-}
-
-.banner { padding: 16px; }
 
 /* ------------------------------------------------------------ home */
 

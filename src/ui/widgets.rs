@@ -67,9 +67,6 @@ pub fn squeeze(b: &gtk::Button, wide_label: bool) {
     on_width(b, move |b, wide| {
         let words = wide == wide_label;
         l.set_visible(words);
-        if let Some(c) = b.first_child() {
-            c.set_halign(gtk::Align::Center);
-        }
         if words {
             b.remove_css_class("circular");
             b.add_css_class("image-text-button");
@@ -720,19 +717,7 @@ pub enum RowMode {
 
 /// The card of songs used on every collection page.
 pub fn track_list(ctx: &Rc<Ctx>, ids: Rc<Vec<i64>>, mode: RowMode, source: &str) -> gtk::ListBox {
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["track-list"])
-        .valign(gtk::Align::Start)
-        .build();
-    let lib = ctx.lib.borrow();
-    for (i, id) in ids.iter().enumerate() {
-        let Some(t) = lib.get(*id) else { continue };
-        list.append(&track_row(ctx, t, i, mode));
-    }
-    drop(lib);
-    play_on_activate(ctx, &list, ids, source);
-    list
+    track_list_with_rows(ctx, ids, mode, source).0
 }
 
 /// `track_list` that also hands back its rows, in the songs' order, so their
@@ -799,26 +784,50 @@ pub fn lyric_list(ctx: &Rc<Ctx>, hits: Vec<(i64, String)>, source: &str) -> gtk:
         ids.push(*id);
     }
     drop(lib);
-    let (c, src, ids) = (ctx.clone(), source.to_string(), Rc::new(ids));
-    list.connect_row_activated(move |_, row| {
-        c.play_or_toggle(&ids, row.index().max(0) as usize, &src)
-    });
+    play_on_activate(ctx, &list, Rc::new(ids), source);
     list
 }
 
-fn track_row(ctx: &Rc<Ctx>, t: &Track, i: usize, mode: RowMode) -> gtk::ListBoxRow {
-    let line = track_line(ctx, t, i, mode);
-    gtk::ListBoxRow::builder()
-        .child(&line)
-        .activatable(true)
-        .build()
+/// A song in a list of its own kind (the queue, a playlist): a small cover
+/// and two lines. What comes before and after is up to the list.
+pub struct SongCell {
+    pub line: gtk::Box,
+    pub cover: CoverThumb,
+    /// Holds the two lines.
+    pub text: gtk::Box,
+    pub title: gtk::Label,
+    pub sub: gtk::Label,
 }
 
-/// One song row's content; highlights itself while it's the current song.
-pub fn track_line(ctx: &Rc<Ctx>, t: &Track, i: usize, mode: RowMode) -> gtk::Box {
-    let row = SongRow::new(ctx, mode);
-    row.fill(ctx, t, i);
-    row.line.clone()
+/// An empty `SongCell`, its second line in the class `quiet`.
+pub fn song_cell(quiet: &str) -> SongCell {
+    let line = gtk::Box::builder()
+        .spacing(12)
+        .margin_top(8)
+        .margin_bottom(8)
+        .build();
+    let cover = CoverThumb::new(40);
+    cover.frame.add_css_class("small");
+    line.append(&cover.frame);
+    let text = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
+    let title = label("", &["row-title"]);
+    title.set_max_width_chars(1);
+    text.append(&title);
+    let sub = label("", &[quiet, "caption-13"]);
+    sub.set_max_width_chars(1);
+    text.append(&sub);
+    line.append(&text);
+    SongCell {
+        line,
+        cover,
+        text,
+        title,
+        sub,
+    }
 }
 
 /// A song row that can be refilled with another song, so a scrolling list
@@ -934,8 +943,7 @@ impl SongRow {
                 Some(super::menus::songs(&[t], super::menus::Place::default()))
             }),
         );
-        more.add_css_class("flat");
-        on_width(&more, |w, wide| w.set_visible(!wide));
+        phone_only(&more);
         line.append(&more);
 
         let sh = shown.clone();
@@ -1021,9 +1029,7 @@ impl SongRow {
         self.more
             .update_property(&[gtk::accessible::Property::Label(&tip)]);
         // Online songs get a download button where local ones have a heart.
-        while let Some(c) = self.dl.first_child() {
-            self.dl.remove(&c);
-        }
+        super::common::clear(&self.dl);
         let online = t.is_online();
         if online && let Some(v) = t.video_id() {
             self.dl.append(&download_button(ctx, v, &t.title, 34));
@@ -1492,7 +1498,7 @@ impl<T: 'static> CardGrid<T> {
 }
 
 /// Something that follows the window's width: called with true when the
-/// window is wide (above 550sp), false when narrow.
+/// window is wide (600 px or more), false on phones.
 type OnWidth = Rc<dyn Fn(&gtk::Widget, bool)>;
 /// What a widget does when the width changes, kept on the widget itself
 /// (so it goes with the widget, and whatever it refers to with it).
@@ -1500,7 +1506,7 @@ type Followers = RefCell<Vec<OnWidth>>;
 const FOLLOW_KEY: &str = "raag-on-width";
 
 thread_local! {
-    /// Widgets that change at 550sp, so everything still fits at 360 px:
+    /// Widgets that change at 600 px, so everything still fits at 360 px:
     /// (wide now, the widgets). Only weak references: what they do lives
     /// on them.
     static ON_WIDTH: RefCell<(bool, Vec<glib::WeakRef<gtk::Widget>>)> =
@@ -1524,7 +1530,7 @@ pub fn is_wide() -> bool {
     ON_WIDTH.with(|c| c.borrow().0)
 }
 
-/// Run `f` on `w` now and whenever the window crosses 550sp.
+/// Run `f` on `w` now and whenever the window crosses 600 px.
 pub fn on_width(w: &impl IsA<gtk::Widget>, f: impl Fn(&gtk::Widget, bool) + 'static) {
     let w = w.upcast_ref::<gtk::Widget>();
     let wide = ON_WIDTH.with(|c| c.borrow().0);
@@ -1564,7 +1570,12 @@ pub fn wide_only(w: &impl IsA<gtk::Widget>) {
     on_width(w, |w, wide| w.set_visible(wide));
 }
 
-/// The window got wide (above 550sp) or narrow.
+/// Show `w` only on phones.
+pub fn phone_only(w: &impl IsA<gtk::Widget>) {
+    on_width(w, |w, wide| w.set_visible(!wide));
+}
+
+/// The window got wide (600 px or more) or narrow.
 pub fn set_wide(on: bool) {
     let live: Vec<gtk::Widget> = ON_WIDTH.with(|c| {
         let mut c = c.borrow_mut();
@@ -1727,7 +1738,8 @@ mod watch_imp {
 }
 
 gtk::glib::wrapper! {
-    /// Holds one child and reports its size whenever it changes. Raag's
+    /// Holds one child and reports its size whenever it changes, once GTK is
+    /// done laying it out. Raag's
     /// layout depends on width and height together, which a single
     /// AdwBreakpoint at a time can't express.
     pub struct SizeWatch(ObjectSubclass<watch_imp::SizeWatch>)
@@ -1836,18 +1848,31 @@ pub fn record_art(size: i32) -> gtk::Widget {
     r.upcast()
 }
 
-/// Shuffle and Repeat say what they're set to, in their tooltips and to
-/// screen readers ("Shuffle, on").
-pub fn say_modes(shuffle: &gtk::Button, repeat: &gtk::Button, on: bool, r: crate::player::Repeat) {
+/// Shuffle and Repeat show and say what they're set to, in their tooltips
+/// and to screen readers ("Shuffle, on").
+pub fn show_modes(
+    shuffle: &gtk::Button,
+    repeat: &gtk::Button,
+    repeat_img: &gtk::Image,
+    player: &crate::player::Player,
+) {
     use crate::player::Repeat;
-    let s = if on { "Shuffle, on" } else { "Shuffle, off" };
-    shuffle.set_tooltip_text(Some(s));
-    shuffle.update_property(&[gtk::accessible::Property::Label(s)]);
-    let r = match r {
-        Repeat::Off => "Repeat, off",
-        Repeat::All => "Repeat all",
-        Repeat::One => "Repeat one",
+    let show = |b: &gtk::Button, on: bool, say: &str| {
+        if on {
+            b.add_css_class("on")
+        } else {
+            b.remove_css_class("on")
+        }
+        b.set_tooltip_text(Some(say));
+        b.update_property(&[gtk::accessible::Property::Label(say)]);
     };
-    repeat.set_tooltip_text(Some(r));
-    repeat.update_property(&[gtk::accessible::Property::Label(r)]);
+    let on = player.shuffle();
+    show(shuffle, on, if on { "Shuffle, on" } else { "Shuffle, off" });
+    let (image, say) = match player.repeat() {
+        Repeat::Off => ("repeat", "Repeat, off"),
+        Repeat::All => ("repeat", "Repeat all"),
+        Repeat::One => ("repeat-one", "Repeat one"),
+    };
+    show(repeat, player.repeat() != Repeat::Off, say);
+    super::icons::set_icon(repeat_img, image);
 }

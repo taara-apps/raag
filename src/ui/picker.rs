@@ -23,7 +23,7 @@ pub fn picker(ctx: &Rc<Ctx>, ids: &[i64]) -> gtk::Widget {
     let ids: Rc<Vec<i64>> = Rc::new(ids.to_vec());
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
+        .spacing(8)
         .width_request(260)
         .build();
     let lists = ctx.playlists.borrow().clone();
@@ -82,7 +82,7 @@ pub fn picker(ctx: &Rc<Ctx>, ids: &[i64]) -> gtk::Widget {
     }
     let new = gtk::Button::builder()
         .label("New Playlist…")
-        .css_classes(["flat"])
+        .css_classes(["text-button", "flat"])
         .build();
     let (c, i) = (ctx.clone(), ids.clone());
     new.connect_clicked(move |b| {

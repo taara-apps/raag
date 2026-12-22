@@ -16,6 +16,7 @@ use gtk::{gio, glib};
 
 use super::common::{fmt_time, label};
 use super::menus;
+use super::widgets::{eq, set_eq_running};
 use crate::app::Ctx;
 
 /// What each column sorts by, worked out once per refresh.
@@ -44,6 +45,8 @@ pub struct TrackTable {
     sorted: gtk::SortListModel,
     keys: Rc<RefCell<HashMap<i64, Keys>>>,
     album: gtk::ColumnViewColumn,
+    /// The alphabet index, while the songs are in order of a name.
+    pub letters: Rc<super::letters::Letters>,
 }
 
 /// The song a recycled cell's widget shows (kept as its name).
@@ -89,6 +92,10 @@ fn text_column(
     factory.connect_setup(move |_, item| {
         if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
             let l = label("", classes);
+            // Numbers line up at their last digit.
+            if classes.contains(&"numeric") {
+                l.set_xalign(1.0);
+            }
             cell_menu(&c, &l);
             item.set_child(Some(&l));
         }
@@ -115,6 +122,20 @@ fn text_column(
         .expand(expand)
         .resizable(true)
         .build()
+}
+
+/// The # cell: its number, or the bars while it's the current song.
+fn show_playing(cell: &gtk::Widget, current: bool, playing: bool) {
+    let Some(stack) = cell.downcast_ref::<gtk::Stack>() else {
+        return;
+    };
+    stack.set_visible_child_name(if current { "playing" } else { "num" });
+    if let Some(bars) = stack
+        .child_by_name("playing")
+        .and_downcast::<super::eq::Eq>()
+    {
+        set_eq_running(&bars, current && playing);
+    }
 }
 
 impl TrackTable {
@@ -173,7 +194,7 @@ impl TrackTable {
             .build();
         checks.set_fixed_width(44);
 
-        // #: position, or a speaker for the playing song.
+        // #: position, or moving bars for the playing song.
         let num = gtk::SignalListItemFactory::new();
         let c = ctx.clone();
         num.connect_setup(move |_, item| {
@@ -182,15 +203,13 @@ impl TrackTable {
             };
             let stack = gtk::Stack::new();
             stack.add_named(&label("", &["dim-label", "numeric"]), Some("num"));
-            let speaker = gtk::Image::from_icon_name("audio-speakers-symbolic");
-            speaker.add_css_class("accent");
-            speaker.set_tooltip_text(Some("Playing"));
-            stack.add_named(&speaker, Some("playing"));
-            c.watch_now(&stack, move |w, cur, _| {
-                if let Some(st) = w.downcast_ref::<gtk::Stack>() {
-                    let on = cur.is_some() && cur == cell_song(w);
-                    st.set_visible_child_name(if on { "playing" } else { "num" });
-                }
+            let bars = eq();
+            bars.add_css_class("accent-eq");
+            // In line with the numbers.
+            bars.set_halign(gtk::Align::Start);
+            stack.add_named(&bars, Some("playing"));
+            c.watch_now(&stack, move |w, cur, playing| {
+                show_playing(w, cur.is_some() && cur == cell_song(w), playing);
             });
             cell_menu(&c, &stack);
             // Sorting moves rows without binding them again: follow the
@@ -220,11 +239,11 @@ impl TrackTable {
             if let Some(l) = stack.child_by_name("num").and_downcast::<gtk::Label>() {
                 l.set_label(&(item.position() + 1).to_string());
             }
-            stack.set_visible_child_name(if c.player.current() == Some(id) {
-                "playing"
-            } else {
-                "num"
-            });
+            show_playing(
+                stack.upcast_ref(),
+                c.player.current() == Some(id),
+                c.player.state() == crate::player::PlayState::Playing,
+            );
         });
         let num_col = gtk::ColumnViewColumn::builder()
             .title("#")
@@ -232,7 +251,7 @@ impl TrackTable {
             .build();
         num_col.set_fixed_width(56);
 
-        // Title, bold while playing.
+        // Title. The bars in the first column mark the playing song.
         let title_f = gtk::SignalListItemFactory::new();
         let c = ctx.clone();
         title_f.connect_setup(move |_, item| {
@@ -240,13 +259,6 @@ impl TrackTable {
                 return;
             };
             let l = label("", &[]);
-            c.watch_now(&l, move |w, cur, _| {
-                if cur.is_some() && cur == cell_song(w) {
-                    w.add_css_class("heading");
-                } else {
-                    w.remove_css_class("heading");
-                }
-            });
             cell_menu(&c, &l);
             item.set_child(Some(&l));
         });
@@ -268,11 +280,6 @@ impl TrackTable {
                 };
                 l.set_label(&text);
             }
-            if c.player.current() == Some(id) {
-                l.add_css_class("heading");
-            } else {
-                l.remove_css_class("heading");
-            }
         });
         let title_col = gtk::ColumnViewColumn::builder()
             .title("Title")
@@ -281,7 +288,7 @@ impl TrackTable {
             .resizable(true)
             .build();
 
-        let artist_col = text_column(ctx, "Artist", true, &[], |t| t.artist_line());
+        let artist_col = text_column(ctx, "Artist", true, &["dim-label"], |t| t.artist_line());
         let album_col = text_column(ctx, "Album", true, &["dim-label"], |t| t.album.clone());
         let time_col = text_column(ctx, "Time", false, &["dim-label", "numeric"], |t| {
             fmt_time(t.duration_ms)
@@ -371,6 +378,25 @@ impl TrackTable {
         artist_col.set_id(Some("artist"));
         album_col.set_id(Some("album"));
         time_col.set_id(Some("time"));
+
+        // Time's heading stands over its numbers. GTK has no setting for
+        // it, so it's done on the heading itself.
+        let mut todo: Vec<gtk::Widget> = view.first_child().into_iter().collect();
+        while let Some(w) = todo.pop() {
+            if w.downcast_ref::<gtk::Label>()
+                .is_some_and(|l| l.label() == "Time")
+            {
+                if let Some(b) = w.parent() {
+                    b.set_halign(gtk::Align::End);
+                }
+                break;
+            }
+            let mut child = w.first_child();
+            while let Some(c) = child {
+                child = c.next_sibling();
+                todo.push(c);
+            }
+        }
 
         // The remembered sort, then remember changes.
         let saved = ctx.prefs.string(sort_key);
@@ -482,6 +508,71 @@ impl TrackTable {
             }
         });
         view.add_controller(click);
+        // Letters down the side when sorted by a name: worked out again once
+        // the songs or their order have changed (which comes in steps).
+        let (v, sm) = (view.downgrade(), sorted.downgrade());
+        let letters = super::letters::Letters::new(&root, move |at| {
+            let (Some(v), Some(m)) = (v.upgrade(), sm.upgrade()) else {
+                return;
+            };
+            if at < m.n_items() {
+                // From below, so it lands at the top.
+                if let Some(a) = v.vadjustment() {
+                    a.set_value(a.upper());
+                }
+                v.scroll_to(at, None, gtk::ListScrollFlags::NONE, None);
+            }
+        });
+        let soon: Rc<std::cell::Cell<bool>> = Rc::default();
+        let (lt, kt, v, sm) = (
+            Rc::downgrade(&letters),
+            keys.clone(),
+            view.downgrade(),
+            sorted.downgrade(),
+        );
+        let relabel: Rc<dyn Fn()> = Rc::new(move || {
+            if soon.replace(true) {
+                return;
+            }
+            let (lt, keys, v, sm, soon) =
+                (lt.clone(), kt.clone(), v.clone(), sm.clone(), soon.clone());
+            glib::idle_add_local_once(move || {
+                soon.set(false);
+                let (Some(letters), Some(v), Some(m)) = (lt.upgrade(), v.upgrade(), sm.upgrade())
+                else {
+                    return;
+                };
+                if m.pending() > 0 {
+                    return;
+                }
+                let name: Option<fn(&Keys) -> &String> = v
+                    .sorter()
+                    .and_downcast::<gtk::ColumnViewSorter>()
+                    .and_then(|s| s.primary_sort_column())
+                    .and_then(|c| match c.id().as_deref() {
+                        Some("title") => Some((|k: &Keys| &k.title) as fn(&Keys) -> &String),
+                        Some("artist") => Some(|k: &Keys| &k.artist),
+                        Some("album") => Some(|k: &Keys| &k.album),
+                        _ => None,
+                    });
+                let Some(name) = name else {
+                    return letters.set(std::iter::empty());
+                };
+                let keys = keys.borrow();
+                letters.set((0..m.n_items()).filter_map(|i| {
+                    let o = m.item(i).and_downcast::<glib::BoxedAnyObject>()?;
+                    let id = *o.borrow::<i64>();
+                    keys.get(&id).map(|k| name(k).clone())
+                }));
+            });
+        });
+        let r = relabel.clone();
+        sorted.connect_items_changed(move |_, _, _, _| r());
+        let r = relabel.clone();
+        sorted.connect_pending_notify(move |_| r());
+        if let Some(s) = view.sorter() {
+            s.connect_changed(move |_, _| relabel());
+        }
         let table = Rc::new(TrackTable {
             root,
             selection,
@@ -492,6 +583,7 @@ impl TrackTable {
             sorted,
             keys,
             album: album_col,
+            letters,
         });
 
         // Double-click or Enter: play from here, in the order shown.

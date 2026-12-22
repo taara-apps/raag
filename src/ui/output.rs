@@ -49,7 +49,7 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
     let head = gtk::Box::builder().spacing(12).build();
     let titles = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(2)
+        .spacing(0)
         .hexpand(true)
         .build();
     titles.append(&label("Audio Output", &["output-title"]));
@@ -59,7 +59,7 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
         let settings = gtk::Button::builder()
             .label("Sound Settings")
             .valign(gtk::Align::Start)
-            .css_classes(["output-settings"])
+            .css_classes(["text-button", "output-settings"])
             .build();
         let c = ctx.clone();
         settings.connect_clicked(move |_| open_sound_settings(&c));
@@ -72,12 +72,12 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
         .homogeneous(true)
         .min_children_per_line(2)
         .max_children_per_line(3)
-        .column_spacing(10)
-        .row_spacing(10)
+        .column_spacing(8)
+        .row_spacing(8)
         .css_classes(["output-cards"])
         .build();
     let looking = gtk::Box::builder()
-        .spacing(10)
+        .spacing(8)
         .halign(gtk::Align::Center)
         .margin_top(24)
         .margin_bottom(24)
@@ -90,35 +90,31 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
     // Channels: stereo/mono, meters, balance, volume.
     let channels = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(14)
+        .spacing(12)
         .css_classes(["channels-card"])
         .build();
     let chead = gtk::Box::builder().spacing(8).build();
     let ctitle = label("Channels", &["channels-title"]);
     ctitle.set_hexpand(true);
     chead.append(&ctitle);
-    let stereo = gtk::ToggleButton::builder()
-        .label("Stereo")
-        .css_classes(["chip"])
+    let modes = adw::ToggleGroup::builder()
+        .css_classes(["round"])
+        .valign(gtk::Align::Center)
         .build();
-    let mono = gtk::ToggleButton::builder()
-        .label("Mono")
-        .css_classes(["chip"])
-        .group(&stereo)
-        .build();
-    if ctx.pref_bool("audio.mono") {
-        mono.set_active(true)
-    } else {
-        stereo.set_active(true)
+    for (name, text) in [("stereo", "Stereo"), ("mono", "Mono")] {
+        modes.add(adw::Toggle::builder().name(name).label(text).build());
     }
+    let mono = ctx.pref_bool("audio.mono");
+    modes.set_active_name(Some(if mono { "mono" } else { "stereo" }));
     let c = ctx.clone();
-    mono.connect_toggled(move |b| c.set_mono(b.is_active()));
-    chead.append(&stereo);
-    chead.append(&mono);
+    modes.connect_active_name_notify(move |m| {
+        c.set_mono(m.active_name().as_deref() == Some("mono"));
+    });
+    chead.append(&modes);
     channels.append(&chead);
 
     let meters = gtk::Box::builder()
-        .spacing(26)
+        .spacing(24)
         .halign(gtk::Align::Center)
         .build();
     let meter = |name: &str| {
@@ -161,7 +157,6 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
     let balance = gtk::Scale::with_range(gtk::Orientation::Horizontal, -1.0, 1.0, 0.05);
     balance.set_hexpand(true);
     balance.set_value(ctx.prefs.double("audio-balance"));
-    balance.add_mark(0.0, gtk::PositionType::Bottom, None);
     balance.add_css_class("balance");
     balance.update_property(&[gtk::accessible::Property::Label("Balance")]);
     let c = ctx.clone();
@@ -202,6 +197,7 @@ pub fn show(ctx: &Rc<Ctx>, anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
     let pop = gtk::Popover::builder()
         .child(&root)
         .position(gtk::PositionType::Top)
+        .has_arrow(false)
         .css_classes(["output-popover"])
         .build();
     pop.set_parent(anchor);
@@ -311,8 +307,8 @@ fn show_cards(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, outputs: Vec<Output>) {
         let body = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
-            .margin_start(18)
-            .margin_end(14)
+            .margin_start(16)
+            .margin_end(12)
             .margin_top(16)
             .margin_bottom(16)
             .build();
@@ -322,7 +318,7 @@ fn show_cards(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, outputs: Vec<Output>) {
             .hexpand(false)
             .width_request(52)
             .height_request(52)
-            .margin_bottom(10)
+            .margin_bottom(8)
             .build();
         let i_ = icon(o.kind.icon(), 20);
         i_.set_hexpand(true);
@@ -384,7 +380,7 @@ fn show_cards(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, outputs: Vec<Output>) {
 fn connect_then_play(ctx: &Rc<Ctx>, cards: &gtk::FlowBox, path: String, name: String) {
     cards.remove_all();
     let waiting = gtk::Box::builder()
-        .spacing(10)
+        .spacing(8)
         .halign(gtk::Align::Center)
         .margin_top(24)
         .margin_bottom(24)

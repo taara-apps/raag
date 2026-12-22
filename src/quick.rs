@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::ops::ControlFlow;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -13,6 +14,18 @@ use crate::app::Ctx;
 
 const OPTION: &str = "do";
 const ACTION: &str = "quick";
+
+/// GNOME's leave to come to the front, given to whatever it starts.
+static TOKEN: OnceLock<Option<String>> = OnceLock::new();
+
+/// Keep it: GTK takes it out of the environment. Called first thing in main.
+pub fn keep_token() {
+    TOKEN.get_or_init(|| {
+        ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+            .iter()
+            .find_map(|name| std::env::var(name).ok().filter(|t| !t.is_empty()))
+    });
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Quick {
@@ -86,12 +99,13 @@ pub fn register(app: &adw::Application, start: Rc<dyn Fn() -> Option<Rc<Ctx>>>) 
             return ControlFlow::Break(glib::ExitCode::FAILURE);
         };
         if app.register(gio::Cancellable::NONE).is_ok() && app.is_remote() {
-            app.activate_action(ACTION, Some(&quick.name().to_variant()));
-            // Sent before this one goes.
-            if let Some(bus) = app.dbus_connection() {
-                let _ = bus.flush_sync(gio::Cancellable::NONE);
-            }
-            return ControlFlow::Break(glib::ExitCode::SUCCESS);
+            return ControlFlow::Break(match ask_open_raag(app, quick) {
+                Ok(()) => glib::ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("raag: the open Raag didn't answer: {e}");
+                    glib::ExitCode::FAILURE
+                }
+            });
         }
         w.set(Some(quick));
         ControlFlow::Continue(())
@@ -105,6 +119,42 @@ pub fn register(app: &adw::Application, start: Rc<dyn Fn() -> Option<Rc<Ctx>>>) 
         }
         None
     });
+}
+
+/// Have the Raag that's already open do it, and wait until it has it. Asked
+/// directly rather than with `activate_action`, which leaves the token out:
+/// without it the window may not come to the front.
+fn ask_open_raag(app: &adw::Application, quick: Quick) -> Result<(), glib::Error> {
+    let (Some(bus), Some(id), Some(path)) = (
+        app.dbus_connection(),
+        app.application_id(),
+        app.dbus_object_path(),
+    ) else {
+        return Err(glib::Error::new(gio::IOErrorEnum::NotConnected, "no D-Bus"));
+    };
+    let about = glib::VariantDict::new(None);
+    if let Some(Some(token)) = TOKEN.get() {
+        about.insert("activation-token", token.as_str());
+        about.insert("desktop-startup-id", token.as_str());
+    }
+    let with =
+        glib::Variant::array_from_iter::<glib::Variant>([quick.name().to_variant().to_variant()]);
+    bus.call_sync(
+        Some(&id),
+        &path,
+        "org.gtk.Actions",
+        "Activate",
+        Some(&glib::Variant::tuple_from_iter([
+            ACTION.to_variant(),
+            with,
+            about.end(),
+        ])),
+        None,
+        gio::DBusCallFlags::NONE,
+        5000,
+        gio::Cancellable::NONE,
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

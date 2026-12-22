@@ -30,6 +30,7 @@ fn main() -> glib::ExitCode {
     debug::mark_start();
     // Asked now: an update puts another file here while Raag runs.
     let exe = std::env::current_exe();
+    quick::keep_token();
     #[cfg(feature = "devtools")]
     devtools::maybe_make_library();
     #[cfg(feature = "devtools")]
@@ -113,13 +114,15 @@ fn main() -> glib::ExitCode {
     });
 
     // GNOME Shell search. Started only for it (no window), Raag stays a
-    // little while after the last search, then quits.
-    app.set_inactivity_timeout(10_000);
+    // little while after the last search, then quits. Once it has opened
+    // properly, closing it means closing it: a Raag without a window that
+    // still took calls would swallow the next click on its icon.
+    app.set_inactivity_timeout(SEARCH_LINGER_MS);
     let (c, a) = (ctx.clone(), app.downgrade());
     let start: Rc<dyn Fn() -> Option<Rc<app::Ctx>>> = Rc::new(move || {
         let app = a.upgrade()?;
         if c.borrow().is_none() {
-            c.replace(Some(app::Ctx::start(&app)));
+            c.replace(Some(open(&app)));
         }
         c.borrow().clone()
     });
@@ -135,13 +138,13 @@ fn main() -> glib::ExitCode {
             existing.raise();
             return;
         }
-        c.replace(Some(app::Ctx::start(app)));
+        c.replace(Some(open(app)));
     });
 
     let c = ctx.clone();
     app.connect_open(move |app, files, _| {
         if c.borrow().is_none() {
-            c.replace(Some(app::Ctx::start(app)));
+            c.replace(Some(open(app)));
         }
         if let Some(ctx) = c.borrow().as_ref() {
             ctx.raise();
@@ -167,6 +170,15 @@ fn main() -> glib::ExitCode {
         eprintln!("raag: can't open again: {e}");
     }
     code
+}
+
+/// How long a Raag started only to answer GNOME Shell search waits for more.
+const SEARCH_LINGER_MS: u32 = 10_000;
+
+/// Open Raag properly, with its window.
+fn open(app: &adw::Application) -> Rc<app::Ctx> {
+    app.set_inactivity_timeout(0);
+    app::Ctx::start(app)
 }
 
 /// Raag's icons are Taara's, with GNOME's own (Adwaita) for the rest.

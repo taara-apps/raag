@@ -6,12 +6,7 @@
 
 %global debug_package %{nil}
 %global _build_id_links none
-# Raag's own copies of Python packages stay private: they aren't offered to
-# other packages, and don't pull in the distro's versions of themselves.
-%global __requires_exclude_from ^/usr/lib/raag/python/.*$
 %global __provides_exclude_from ^/usr/lib/raag/.*$
-%global __brp_python_bytecompile %{nil}
-%global __brp_mangle_shebangs %{nil}
 
 Name:           raag
 Version:        %{raag_version}
@@ -26,20 +21,13 @@ Requires:       libadwaita >= 1.8
 Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugin-libav
-Requires:       libsoup3
-Requires:       glib-networking
 Requires:       dconf
 Requires:       adwaita-icon-theme
 Requires:       hicolor-icon-theme
-Requires:       python3 >= 3.10
-Requires:       python3-gobject-base
-Requires:       python3-pillow
-Requires:       libsecret
 Requires:       pulseaudio-utils
 Requires:       pipewire-utils
 Recommends:     xdg-desktop-portal-gnome
 Recommends:     pipewire-pulseaudio
-Suggests:       gnome-keyring
 
 %description
 Raag is a music player for the GNOME desktop. It plays the music files

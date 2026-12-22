@@ -71,7 +71,7 @@ if command -v podman >/dev/null 2>&1; then
   # Kept afterwards (raag-build), so the next release starts quicker.
   podman build -q -t raag-build - >/dev/null <<EOF
 FROM $image
-RUN dnf install -y -q gcc rust cargo blueprint-compiler gtk4-devel libadwaita-devel gstreamer1-devel glib2 cmake python3 rpm-build dpkg >/tmp/dnf.log 2>&1 || { tail -20 /tmp/dnf.log; exit 1; }
+RUN dnf install -y -q gcc rust cargo blueprint-compiler gtk4-devel libadwaita-devel gstreamer1-devel glib2 rpm-build dpkg >/tmp/dnf.log 2>&1 || { tail -20 /tmp/dnf.log; exit 1; }
 EOF
   podman run --rm --security-opt label=disable \
     -v "$out/raag-$version.tar.gz:/src.tar.gz:ro" -v "$stage/build:/out" \
@@ -79,8 +79,7 @@ EOF
       set -e
       mkdir /build && tar xzf /src.tar.gz -C /build --strip-components=1 && cd /build
       cargo build --release --locked --quiet
-      cp target/release/raag /out/raag
-      python3 build-aux/packages/youtube-tools.py /out/tools'
+      cp target/release/raag /out/raag'
   app="$stage/build/raag"
 else
   echo "podman isn't installed: building here. This build only runs on systems with" >&2
@@ -113,17 +112,15 @@ tarball "$stage" "$name" "$out/$name.tar.gz"
 
 sizes="\"release\": $(stat -c %s "$d/raag"), \"source\": $(stat -c %s "$d/raag")"
 
-if [ -d "$stage/build/tools" ]; then
+if [ -d "$stage/build" ]; then
   echo "Packing the RPM and the deb…"
   t="$stage/tree"
   install -Dm755 "$app" "$t/usr/bin/raag"
   mkdir -p "$t/usr/lib/raag"
-  cp -r "$stage/build/tools/." "$t/usr/lib/raag/"
   cp -r "$d/share" "$t/usr/share"
   sed -i "s|@BINDIR@|/usr/bin|g" "$t/usr/share/dbus-1/services/$id.service"
   chmod -R u=rwX,go=rX "$t"
-  chmod 755 "$t/usr/lib/raag/bin/qjs"
-  sizes="$sizes, \"package\": $(($(stat -c %s "$app") + $(find "$t/usr/lib/raag" -type f -printf '%s\n' | awk '{n += $1} END {print n}')))"
+  sizes="$sizes, \"package\": $(stat -c %s "$app")"
   mkdir "$stage/packages"
   podman run --rm --network none --security-opt label=disable \
     -v "$t:/tree:ro" -v "$PWD/build-aux/packages:/aux:ro" -v "$PWD/COPYING:/COPYING:ro" -v "$stage/packages:/out" \
@@ -136,8 +133,7 @@ if [ -d "$stage/build/tools" ]; then
 
       cp -r /tree /deb && echo deb > /deb/usr/lib/raag/package
       mkdir -p /deb/DEBIAN /deb/usr/share/doc/raag
-      { echo "Raag, https://github.com/taara-apps/raag"; echo; echo "GPL-3.0-or-later. The full text is in /usr/share/common-licenses/GPL-3."
-        echo "The licences of the tools in /usr/lib/raag are beside them."; } > /deb/usr/share/doc/raag/copyright
+      { echo "Raag, https://github.com/taara-apps/raag"; echo; echo "GPL-3.0-or-later. The full text is in /usr/share/common-licenses/GPL-3."; } > /deb/usr/share/doc/raag/copyright
       case $(uname -m) in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
       sed "s|@VERSION@|$VERSION|; s|@ARCH@|$arch|; s|@SIZE@|$(du -sk /deb/usr | cut -f1)|" /aux/control.in > /deb/DEBIAN/control
       (cd /deb && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
@@ -154,7 +150,6 @@ if command -v flatpak-builder >/dev/null 2>&1; then
   flatpak-builder --user --force-clean --disable-rofiles-fuse --state-dir="$cache/flatpak" \
     --repo="$stage/repo" "$stage/flatpak" "$stage/source/build-aux/$id.local.json" > "$stage/flatpak.log" 2>&1 \
     || { tail -40 "$stage/flatpak.log"; exit 1; }
-  scripts/check-flatpak.sh "$stage/flatpak"
   sizes="$sizes, \"flatpak\": $(find "$stage/flatpak/files" -type f -printf '%s\n' | awk '{n += $1} END {print n}')"
   # The runtime comes from Flathub, also where it isn't set up yet.
   flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \

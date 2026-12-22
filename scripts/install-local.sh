@@ -13,7 +13,6 @@
 #   scripts/install-local.sh --yes     take the default answer to every question:
 #                                      update Raag if it is installed, and never
 #                                      add a second copy
-#   scripts/install-local.sh --no-youtube   skip setting up the YouTube Music tools
 #
 # It never uses sudo: when something is missing it prints the command for
 # your distro and stops. A failed build keeps its output in a log file.
@@ -23,12 +22,11 @@ cd "$(dirname "$0")/.."
 
 check_only=0
 assume_yes=0
-want_youtube=1
 for arg in "$@"; do
   case "$arg" in
     --check) check_only=1 ;;
     -y | --yes) assume_yes=1 ;;
-    --no-youtube) want_youtube=0 ;;
+    --no-youtube) ;; # older versions of Raag ask for this when they update
     -h | --help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
@@ -163,7 +161,7 @@ if command -v gst-inspect-1.0 >/dev/null 2>&1; then
     gst-inspect-1.0 --exists "$el" || { missing+=("the GStreamer good plugins (no \"$el\")"); break; }
   done
   gst-inspect-1.0 --exists avdec_aac ||
-    warnings+=("the GStreamer libav plugin: without it .m4a songs (YouTube Music downloads) won't play")
+    warnings+=("the GStreamer libav plugin: without it .m4a songs won't play")
 fi
 command -v pw-dump >/dev/null 2>&1 || command -v pactl >/dev/null 2>&1 ||
   warnings+=("pw-dump or pactl: the Audio Output panel can't list your outputs")
@@ -330,28 +328,6 @@ fi
 gtk-update-icon-cache -q -t "$share/icons/hicolor" 2>/dev/null || true
 update-desktop-database -q "$share/applications" 2>/dev/null || true
 
-# YouTube Music tools: Raag's own private Python environment with ytmusicapi,
-# yt-dlp and a JavaScript engine (Deno), so YouTube Music works without any
-# further setup. Nothing outside ~/.local/share/raag is touched. Skipped with
-# --no-youtube; a failure here never stops the install.
-if [ "$want_youtube" = 1 ]; then
-  env_dir="${XDG_DATA_HOME:-$share}/raag/youtube-env"
-  echo "Setting up the YouTube Music tools (this downloads about 140 MB)…"
-  if ! command -v python3 >/dev/null 2>&1; then
-    note "python3 isn't installed, so YouTube Music is not set up. Install it (Fedora: sudo dnf install python3), then run this again."
-  elif ! { python3 -m venv --clear "$env_dir" >/dev/null 2>&1 && "$env_dir/bin/python3" -m pip --version >/dev/null 2>&1; }; then
-    note "Python can't make an environment here, so YouTube Music is not set up."
-    more "Fedora: sudo dnf install python3-pip   Debian and Ubuntu: sudo apt install python3-venv"
-    more "Then run this again."
-    [ -z "${env_dir:-}" ] || find "$env_dir" -maxdepth 0 -type d -empty -delete 2>/dev/null || true
-  elif "$env_dir/bin/python3" -m pip install --quiet --disable-pip-version-check ytmusicapi yt-dlp yt-dlp-ejs mutagen requests secretstorage deno \
-      && "$env_dir/bin/python3" -c "import yt_dlp, yt_dlp_ejs, ytmusicapi, mutagen.mp4, requests" 2>/dev/null; then
-    note "YouTube Music tools are ready. Turn YouTube Music on in Preferences, Online."
-  else
-    note "Couldn't download the YouTube Music tools (are you online?). Raag works without them; run this again to retry."
-  fi
-fi
-
 # Fix hints for the notes at the end.
 pk() { case "$family" in fedora) echo "$1" ;; debian) echo "$2" ;; arch) echo "$3" ;; suse) echo "$4" ;; esac; }
 soft() {
@@ -360,33 +336,6 @@ soft() {
   case "$family:$#" in *:0) ;; fedora:*) cmd="sudo dnf install $*" ;; debian:*) cmd="sudo apt install $*" ;; arch:*) cmd="sudo pacman -S --needed $*" ;; suse:*) cmd="sudo zypper install $*" ;; esac
   if [ -n "$cmd" ]; then notes+=("$msg"$'\n'"Fix: $cmd"); else notes+=("$msg"$'\n'"Fix: install your distro's package for it."); fi
 }
-
-# YouTube Music tools: Raag's own private Python environment with ytmusicapi,
-# yt-dlp and a JavaScript engine (Deno), so YouTube Music works without any
-# further setup. Nothing outside ~/.local/share/raag is touched. Skipped with
-# --no-youtube; a failure here never stops the install, but is listed at the end.
-if [ "$want_youtube" = 1 ]; then
-  step="setting up the YouTube Music tools"
-  env_dir="${XDG_DATA_HOME:-$share}/raag/youtube-env"
-  yt_log=$(mktemp)
-  echo "Setting up the YouTube Music tools (this downloads about 140 MB)…"
-  again="(After fixing it, run scripts/install-local.sh again.)"
-  if ! command -v python3 >/dev/null 2>&1; then
-    soft "YouTube Music isn't set up: Python 3 isn't installed. $again" $(pk python3 python3 python python3)
-  elif ! python3 -m venv --clear "$env_dir" >"$yt_log" 2>&1 || ! "$env_dir/bin/python3" -m pip --version >>"$yt_log" 2>&1; then
-    soft "YouTube Music isn't set up: Python can't make its own environment here ($(tail -1 "$yt_log" | cut -c1-120)). $again" $(pk "python3-pip" "python3-venv python3-pip" "python-pip" "python3-pip")
-  elif "$env_dir/bin/python3" -m pip install --quiet --disable-pip-version-check ytmusicapi yt-dlp yt-dlp-ejs mutagen requests secretstorage deno >"$yt_log" 2>&1; then
-    if "$env_dir/bin/python3" -c "import yt_dlp, yt_dlp_ejs, ytmusicapi, mutagen.mp4, requests" >"$yt_log" 2>&1; then
-      note "YouTube Music tools are ready. Turn YouTube Music on in Preferences, Online."
-    else
-      notes+=("YouTube Music tools were downloaded but don't start: $(tail -1 "$yt_log" | cut -c1-140)"$'\n'"Fix: run scripts/install-local.sh again; if it repeats, open an issue with that line.")
-    fi
-  else
-    reason=$(grep -iE "error|could not|failed|no matching|connection|resolve" "$yt_log" | tail -2 | cut -c1-160 || true)
-    notes+=("The YouTube Music tools couldn't be downloaded. Raag plays your own music fine without them."$'\n'"Why: ${reason:-see below}"$'\n'"Fix: check your internet connection, then run scripts/install-local.sh again to retry. (Or skip them with --no-youtube.)")
-  fi
-  rm -f "$yt_log"
-fi
 
 # So Raag's Check for Updates knows how to say to update this copy.
 mkdir -p "${XDG_DATA_HOME:-$share}/raag"

@@ -556,6 +556,11 @@ impl Ui {
         self.toasts.add_toast(toast)
     }
 
+    #[cfg(feature = "devtools")]
+    pub fn dismiss_toasts(&self) {
+        self.toasts.dismiss_all();
+    }
+
     /// A toast's Undo is also on Ctrl+Z, after the toast has gone too.
     pub fn remember_undo(&self, toast: &adw::Toast) {
         if toast.button_label().as_deref() != Some("Undo") {
@@ -1820,6 +1825,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     super::menus::hamburger(&menu_button);
     menu_button.set_menu_model(Some(&sidebar::main_menu()));
     if let Some(pop) = menu_button.popover().and_downcast::<gtk::PopoverMenu>() {
+        pop.add_css_class(super::menus::PLAIN);
         super::menus::dress(&pop);
     }
 
@@ -4757,6 +4763,18 @@ fn install_actions(ctx: &Rc<Ctx>) {
     });
     app.add_action(&repeat);
     set_mode_actions(ctx);
+    let sleep = gio::SimpleAction::new_stateful(
+        "sleep",
+        Some(glib::VariantTy::STRING),
+        &"off".to_variant(),
+    );
+    let c = ctx.clone();
+    sleep.connect_activate(move |_, p| {
+        if let Some(choice) = p.and_then(|v| v.str()) {
+            c.choose_sleep(choice);
+        }
+    });
+    app.add_action(&sleep);
     let album = gio::SimpleAction::new("album", Some(glib::VariantTy::STRING));
     let c = ctx.clone();
     album.connect_activate(move |_, p| {

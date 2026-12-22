@@ -730,6 +730,11 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
     ui.np.lyrics.set_track(ctx, bare.as_ref());
     wait(1800).await;
     cam.page("now-playing-no-lyrics").await;
+    ctx.choose_sleep("30");
+    wait(600).await;
+    cam.page("now-playing-sleep-timer").await;
+    ctx.choose_sleep("off");
+    ui.dismiss_toasts();
     // Online, Raag offers to look for them itself.
     ctx.set_pref_bool("offline", false);
     ui.np.lyrics.set_track(ctx, bare.as_ref());

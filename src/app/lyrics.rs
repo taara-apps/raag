@@ -78,7 +78,7 @@ impl Ctx {
     /// Whether a download is running or waiting.
     #[cfg(feature = "devtools")]
     pub fn downloading(&self) -> bool {
-        self.dl_running.get() || !self.dl_queue.borrow().is_empty()
+        self.dl.running.get() || !self.dl.queue.borrow().is_empty()
     }
 
     /// Queue songs to download (one, or an album's or playlist's).
@@ -95,8 +95,8 @@ impl Ctx {
         if ids.is_empty() {
             return;
         }
-        self.dl_pending.borrow_mut().extend(ids.iter().cloned());
-        self.dl_queue.borrow_mut().push_back(DownloadJob {
+        self.dl.pending.borrow_mut().extend(ids.iter().cloned());
+        self.dl.queue.borrow_mut().push_back(DownloadJob {
             label: label.clone(),
             video_ids: ids,
         });
@@ -106,17 +106,17 @@ impl Ctx {
     }
 
     pub(crate) fn run_downloads(self: &Rc<Self>) {
-        if self.dl_running.get() {
+        if self.dl.running.get() {
             return;
         }
-        let Some(job) = self.dl_queue.borrow_mut().pop_front() else {
+        let Some(job) = self.dl.queue.borrow_mut().pop_front() else {
             self.ui().set_download(None);
             return;
         };
         if self.ytm().is_none() {
             return;
         }
-        self.dl_running.set(true);
+        self.dl.running.set(true);
         let ctx = self.clone();
         glib::spawn_future_local(async move {
             let label = job.label.clone();
@@ -125,12 +125,12 @@ impl Ctx {
                 .set_download(Some((format!("Preparing “{label}”…"), 0.0)));
             let error = ctx.download_songs(&ids, &label).await;
             {
-                let mut pending = ctx.dl_pending.borrow_mut();
+                let mut pending = ctx.dl.pending.borrow_mut();
                 for id in &ids {
                     pending.remove(id);
                 }
             }
-            ctx.dl_running.set(false);
+            ctx.dl.running.set(false);
             match error {
                 None => ctx.ui().toast(&format!("Downloaded “{label}”")),
                 Some(e) => {

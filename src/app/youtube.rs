@@ -317,7 +317,7 @@ impl Ctx {
     pub fn dl_state(&self, video_id: &str) -> DlState {
         if self.lib.borrow().local_for_video(video_id).is_some() {
             DlState::InLibrary
-        } else if self.dl_pending.borrow().contains(video_id) {
+        } else if self.dl.pending.borrow().contains(video_id) {
             DlState::Queued
         } else {
             DlState::Available
@@ -332,13 +332,14 @@ impl Ctx {
     ) {
         let w = widget.upcast_ref::<gtk::Widget>();
         f(w, self.dl_state(video_id));
-        self.dl_watchers
+        self.dl
+            .watchers
             .borrow_mut()
             .push((w.downgrade(), video_id.to_string(), Box::new(f)));
     }
 
     pub(crate) fn emit_dl(&self) {
-        let watchers = std::mem::take(&mut *self.dl_watchers.borrow_mut());
+        let watchers = std::mem::take(&mut *self.dl.watchers.borrow_mut());
         let mut keep = Vec::with_capacity(watchers.len());
         for (w, vid, f) in watchers {
             if let Some(widget) = w.upgrade() {
@@ -346,7 +347,7 @@ impl Ctx {
                 keep.push((w, vid, f));
             }
         }
-        self.dl_watchers.borrow_mut().extend(keep);
+        self.dl.watchers.borrow_mut().extend(keep);
     }
 
     /// Where downloads go: next to the user's existing gytmdl downloads.

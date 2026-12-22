@@ -542,11 +542,12 @@ impl Db {
             .collect()
     }
 
-    /// Every remembered artist picture, by the artist's key.
+    /// Every remembered artist picture, by the artist's key, without the
+    /// person's own files (see `artist_image`): those can be large.
     pub fn artist_pictures(&self) -> Vec<(String, ArtistPicture)> {
         let Ok(mut st) = self
             .conn
-            .prepare("SELECT key, source, cover_key, at, image FROM artist_pictures")
+            .prepare("SELECT key, source, cover_key, at FROM artist_pictures")
         else {
             return Vec::new();
         };
@@ -557,12 +558,24 @@ impl Db {
                     source: r.get(1)?,
                     cover_key: r.get(2)?,
                     at: r.get(3)?,
-                    image: r.get(4)?,
+                    image: None,
                 },
             ))
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
+    }
+
+    /// The file the person chose as an artist's picture.
+    pub fn artist_image(&self, key: &str) -> Option<Vec<u8>> {
+        self.conn
+            .query_row(
+                "SELECT image FROM artist_pictures WHERE key = ?1",
+                [key],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten()
     }
 
     /// Remember an artist's picture, or forget it.
@@ -886,6 +899,33 @@ impl ArtistPicture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_the_file_chosen_for_an_artist() {
+        let path = std::env::temp_dir().join(format!("raag-photo-test-{}.db", std::process::id()));
+        let clean = || {
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+            }
+        };
+        clean();
+        let db = Db::open(&path).unwrap();
+        let p = ArtistPicture {
+            source: "file".into(),
+            cover_key: Some("abc".into()),
+            at: 1,
+            image: Some(vec![1, 2, 3]),
+        };
+        db.save_artist_picture("mira sol", Some(&p));
+        // The list leaves the file out; it's read on its own.
+        let all = db.artist_pictures();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].1.cover_key.as_deref(), Some("abc"));
+        assert!(all[0].1.image.is_none());
+        assert_eq!(db.artist_image("mira sol"), Some(vec![1, 2, 3]));
+        assert_eq!(db.artist_image("nobody"), None);
+        clean();
+    }
 
     #[test]
     fn remembers_which_songs_had_nothing_better() {

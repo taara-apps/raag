@@ -139,10 +139,7 @@ fn forget(ctx: &Rc<Ctx>, left: Vec<String>, said: &str, again: &Rc<dyn Fn()>) {
     let before = recent(ctx);
     save(ctx, &left);
     again();
-    let toast = adw::Toast::builder()
-        .title(gtk::glib::markup_escape_text(said))
-        .button_label("Undo")
-        .build();
+    let toast = crate::ui::common::undo_toast(said);
     let (c, again) = (ctx.clone(), again.clone());
     toast.connect_button_clicked(move |_| {
         save(&c, &before);

@@ -317,11 +317,7 @@ impl Ctx {
 
     /// A toast whose Undo puts playlist `id` back as it was (`before`).
     fn toast_undo_playlist(self: &Rc<Self>, id: i64, title: &str, before: Option<Vec<String>>) {
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(title))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(title);
         let ctx = self.clone();
         toast.connect_button_clicked(move |_| {
             let Some(before) = before.clone() else { return };
@@ -377,14 +373,10 @@ impl Ctx {
         };
         let n = before.len() - self.playlist(id).map_or(0, |p| p.paths.len());
         self.save_playlist(id);
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!(
-                "Removed {} from “{name}”",
-                crate::ui::widgets::plural(n, "song")
-            )))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(&format!(
+            "Removed {} from “{name}”",
+            crate::ui::widgets::plural(n, "song")
+        ));
         let ctx = self.clone();
         toast.connect_button_clicked(move |_| {
             if let Some(p) = ctx.playlists.borrow_mut().iter_mut().find(|p| p.id == id) {
@@ -409,11 +401,7 @@ impl Ctx {
             (p.name.clone(), at)
         };
         self.save_playlist(id);
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!("Removed from “{name}”")))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(&format!("Removed from “{name}”"));
         let (ctx, path) = (self.clone(), path.to_string());
         toast.connect_button_clicked(move |_| {
             if let Some(p) = ctx.playlists.borrow_mut().iter_mut().find(|p| p.id == id) {
@@ -485,14 +473,7 @@ impl Ctx {
         self.db.delete_playlist(id);
         self.ui().playlist_deleted(id);
         self.playlists_changed();
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!(
-                "Deleted “{}”",
-                gone.name
-            )))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(&format!("Deleted “{}”", gone.name));
         let ctx = self.clone();
         toast.connect_button_clicked(move |_| {
             if let Some(new_id) = ctx.db.create_playlist(&gone.name, now()) {
@@ -525,33 +506,52 @@ impl Ctx {
             .collect()
     }
 
+    /// Whether there's anything in Favourites.
+    pub fn has_favs(&self) -> bool {
+        let favs = self.favs.borrow();
+        !favs.is_empty()
+            && self
+                .lib
+                .borrow()
+                .visible()
+                .any(|t| t.path.to_str().is_some_and(|p| favs.contains(p)))
+    }
+
     pub fn toggle_fav(self: &Rc<Self>, id: i64) {
-        let Some(path) = self
-            .lib
-            .borrow()
-            .get(id)
-            .and_then(|t| t.path.to_str().map(str::to_string))
-        else {
-            return;
+        self.set_favs(&[id], !self.is_fav(id));
+    }
+
+    /// Make these songs favourites, or not any more: saved together, and
+    /// what lists favourites is told once.
+    pub fn set_favs(self: &Rc<Self>, ids: &[i64], on: bool) {
+        let songs: Vec<(i64, String)> = {
+            let lib = self.lib.borrow();
+            ids.iter()
+                .filter_map(|id| Some((*id, lib.get(*id)?.path.to_str()?.to_string())))
+                .collect()
         };
-        let on = !self.favs.borrow().contains(&path);
-        if on {
-            self.favs.borrow_mut().insert(path.clone());
-        } else {
-            self.favs.borrow_mut().remove(&path);
+        if songs.is_empty() {
+            return;
         }
-        self.db.set_fav(&path, on, now());
-        self.fav_watchers
-            .borrow_mut()
-            .retain(|(w, wid, f)| match w.upgrade() {
-                Some(w) => {
-                    if wid.is_none_or(|w| w == id) {
-                        f(&w, id, on);
-                    }
-                    true
+        let _ = self.db.begin();
+        for (_, path) in &songs {
+            if on {
+                self.favs.borrow_mut().insert(path.clone());
+            } else {
+                self.favs.borrow_mut().remove(path);
+            }
+            self.db.set_fav(path, on, now());
+        }
+        let _ = self.db.commit();
+        self.fav_watchers.borrow_mut().retain(|(w, wid, f)| {
+            let Some(w) = w.upgrade() else { return false };
+            for (id, _) in &songs {
+                if wid.is_none_or(|w| w == *id) {
+                    f(&w, *id, on);
                 }
-                None => false,
-            });
+            }
+            true
+        });
         self.ui().on_favs_changed(self);
     }
 }

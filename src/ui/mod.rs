@@ -37,7 +37,7 @@ thread_local! {
 
 /// The optional "Album Colours" look: accent and surfaces tinted from the
 /// playing album, a dark background with glows. Off, the app is plain
-/// libadwaita (system accent, light or dark as the system says), as Taara
+/// Taara (ink on grey, light or dark as the system says), as its design kit
 /// asks; everything that draws colour or glow checks this.
 pub fn album_colours() -> bool {
     ALBUM_COLOURS.with(|c| c.get())
@@ -58,4 +58,16 @@ pub fn apply_style(ctx: &crate::app::Ctx) {
         _ => adw::ColorScheme::Default,
     };
     adw::StyleManager::default().set_color_scheme(scheme);
+}
+
+/// Ink, Taara's accent, for what Raag draws itself: the same values as
+/// `--accent-color` in data/style.css.
+pub fn ink() -> gtk::gdk::RGBA {
+    let c = if adw::StyleManager::default().is_dark() {
+        [0xde, 0xdd, 0xda]
+    } else {
+        [0x24, 0x1f, 0x31]
+    };
+    let [r, g, b] = c.map(|v: u8| f32::from(v) / 255.0);
+    gtk::gdk::RGBA::new(r, g, b, 1.0)
 }

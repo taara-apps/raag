@@ -1,0 +1,75 @@
+/* The dark half of the tokens at the top of style.css, loaded over it while
+   the app's style is dark (src/main.rs). Same names, same order. */
+
+:root {
+  --accent-bg-color: #deddda;
+  --accent-fg-color: #241f31;
+  --accent-color: #deddda;
+  --window-bg-color: #1c1c1e;
+  --window-fg-color: #ffffff;
+  /* Nothing is black: the window, the player bar and pages share one dark
+     grey, and the sidebar is a step up. */
+  --view-bg-color: #1c1c1e;
+  --view-fg-color: #ffffff;
+  --headerbar-bg-color: #1c1c1e;
+  --headerbar-backdrop-color: #1c1c1e;
+  --headerbar-fg-color: #ffffff;
+  --sidebar-bg-color: #242426;
+  --sidebar-backdrop-color: #242426;
+  --sidebar-fg-color: #ffffff;
+  --card-bg-color: #1c1c1e;
+  --card-fg-color: #ffffff;
+  --dialog-bg-color: #1c1c1e;
+  --dialog-fg-color: #ffffff;
+  --popover-bg-color: #1c1c1e;
+  --popover-fg-color: #ffffff;
+  --destructive-bg-color: #c01c28;
+  --destructive-color: #ff453a;
+  --error-bg-color: #c01c28;
+  --error-color: #ff453a;
+  --success-color: #30d158;
+  --warning-color: #ffd60a;
+
+  --t-fill: #2c2c2e;
+  --t-text2: #98989f;
+  --t-separator: #38383a;
+  --t-hover: alpha(#deddda, 0.10);
+  --t-tint: alpha(#deddda, 0.28);
+  --t-track: #3a3a3c;
+  --t-field-edge: #636366;
+  --t-raised: #2c2c2e;
+  --t-knob: #1c1c1e;
+  --t-thumb: #636366;
+  --t-thumb-edge: #636366;
+  --t-inkline: #2c2c30;
+  /* A shadow doesn't show on black: raised surfaces get a light edge. */
+  --t-shadow-1: 0 0 0 1px alpha(white, 0.09), 0 1px 3px alpha(black, 0.18), 0 6px 18px alpha(black, 0.21);
+  --t-shadow-2: 0 0 0 1px alpha(white, 0.09), 0 4px 12px alpha(black, 0.24), 0 16px 40px alpha(black, 0.30);
+  --t-shadow-3: 0 0 0 1px alpha(white, 0.09), 0 8px 20px alpha(black, 0.30), 0 28px 64px alpha(black, 0.48);
+}
+
+/* Cards in a dialog are a step up from its page, and what's on them another. */
+window:not(.album-colours) dialog { --card-bg-color: var(--t-raised); --t-fill: var(--t-track); --t-track: #48484a; --t-separator: #48484a; --t-text2: #a8a8ae; --destructive-color: #ff6961; --error-color: #ff6961; }
+
+/* The song card on the player bar, and a phone's floating bars. */
+window:not(.album-colours):not(.small-window) .song-card,
+window:not(.album-colours).small-window .pbar,
+window:not(.album-colours) .orbit { background-color: var(--t-raised); }
+
+/* Now Playing has the fill's own colour, so fills on it go a step up. */
+window:not(.album-colours) .np { --t-fill: var(--t-track); --t-text2: #a8a8ae; }
+
+/* Album Colours, always dark: fills, cards and quiet text are see-through
+   white, so the album's tint shows through them. */
+window.album-colours {
+  --card-bg-color: alpha(white, 0.08);
+  --t-fill: alpha(white, 0.10);
+  --t-text2: alpha(white, 0.72);
+  --t-separator: alpha(white, 0.10);
+  --t-hover: alpha(white, 0.08);
+  --t-tint: alpha(white, 0.16);
+  --t-thumb: alpha(white, 0.22);
+  --t-thumb-edge: transparent;
+  --t-track: alpha(white, 0.16);
+  --t-field-edge: alpha(white, 0.45);
+}

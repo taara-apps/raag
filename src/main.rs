@@ -67,6 +67,7 @@ fn main() -> glib::ExitCode {
 
     app.connect_startup(|_| {
         debug::mark("startup signal");
+        ui::font::load();
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("../data/style.css"));
         if let Some(display) = gtk::gdk::Display::default() {
@@ -75,6 +76,28 @@ fn main() -> glib::ExitCode {
                 &css,
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
+            // I and O on every switch, so colour isn't the only sign.
+            let settings = gtk::Settings::for_display(&display);
+            if settings.find_property("gtk-show-status-shapes").is_some() {
+                settings.set_property("gtk-show-status-shapes", true);
+            }
+            // The dark colours, over the light ones while the style is dark.
+            let dark = gtk::CssProvider::new();
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &dark,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+            let apply = move |m: &adw::StyleManager| {
+                dark.load_from_string(if m.is_dark() {
+                    include_str!("../data/style-dark.css")
+                } else {
+                    ""
+                });
+            };
+            let manager = adw::StyleManager::default();
+            apply(&manager);
+            manager.connect_dark_notify(apply);
             // The app icon (About, notifications) even before it's installed:
             // also look in this build's own icon folder.
             let icons = concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons");
@@ -82,7 +105,7 @@ fn main() -> glib::ExitCode {
                 gtk::IconTheme::for_display(&display).add_search_path(icons);
             }
         }
-        keep_adwaita_icons();
+        keep_taara_icons();
         debug::mark("styles loaded");
     });
 
@@ -133,34 +156,45 @@ fn main() -> glib::ExitCode {
     app.run()
 }
 
-/// Raag's icons are GNOME's own (Adwaita). Third-party icon themes often
+/// Raag's icons are Taara's, with GNOME's own (Adwaita) for the rest.
+/// Third-party icon themes often
 /// miss some of them, or draw them differently, and a Flatpak can't reach
 /// the sets such themes lean on: gaps and half-drawn icons. So the icon
-/// theme stays Adwaita, even if the system one changes while Raag runs,
+/// theme stays Taara's, even if the system one changes while Raag runs,
 /// unless "Use System Icons" is turned on in Preferences.
-fn keep_adwaita_icons() {
+fn keep_taara_icons() {
     let Some(settings) = gtk::Settings::default() else {
         return;
     };
+    if let Some(display) = gtk::gdk::Display::default() {
+        // Read before Raag puts its own theme in place.
+        let system = settings.gtk_icon_theme_name();
+        if ui::icon_theme::install(&display, system.as_deref()) {
+            OWN_ICONS.with(|n| n.set(ui::icon_theme::NAME));
+        }
+    }
     apply_icon_theme(&settings, prefs::Prefs::open().bool("system-icons"));
     settings.connect_gtk_icon_theme_name_notify(|s| {
-        if !SYSTEM_ICONS.with(|f| f.get()) && s.gtk_icon_theme_name().as_deref() != Some("Adwaita")
-        {
-            s.set_gtk_icon_theme_name(Some("Adwaita"));
+        let own = OWN_ICONS.with(|n| n.get());
+        if !SYSTEM_ICONS.with(|f| f.get()) && s.gtk_icon_theme_name().as_deref() != Some(own) {
+            s.set_gtk_icon_theme_name(Some(own));
         }
     });
 }
 
 thread_local! {
     static SYSTEM_ICONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The theme Raag uses when it isn't the system's.
+    static OWN_ICONS: std::cell::Cell<&'static str> = const { std::cell::Cell::new("Adwaita") };
 }
 
-/// Adwaita, or the system's own icon theme.
+/// Taara's icons, or the system's own icon theme.
 pub fn apply_icon_theme(settings: &gtk::Settings, system: bool) {
     SYSTEM_ICONS.with(|f| f.set(system));
+    let own = OWN_ICONS.with(|n| n.get());
     if system {
         settings.reset_property("gtk-icon-theme-name");
-    } else if settings.gtk_icon_theme_name().as_deref() != Some("Adwaita") {
-        settings.set_gtk_icon_theme_name(Some("Adwaita"));
+    } else if settings.gtk_icon_theme_name().as_deref() != Some(own) {
+        settings.set_gtk_icon_theme_name(Some(own));
     }
 }

@@ -13,7 +13,7 @@ use super::widgets::*;
 use crate::app::Ctx;
 
 /// Scrolling page with the design's centered column.
-fn page(max: i32, top: i32, spacing: i32) -> (gtk::ScrolledWindow, gtk::Box) {
+pub fn page(max: i32, top: i32, spacing: i32) -> (gtk::ScrolledWindow, gtk::Box) {
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(spacing)

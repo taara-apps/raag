@@ -943,17 +943,9 @@ impl NowPlaying {
                     &["flat", "circular", "fb", "ract"],
                 );
                 rm.set_size_request(32, 32);
-                let (c, title) = (ctx.clone(), t.title.clone());
+                let (c, id) = (ctx.clone(), t.id);
                 rm.connect_clicked(move |_| {
-                    let Some(id) = c.player.remove(i) else { return };
-                    let toast = adw::Toast::builder()
-                        .title(glib::markup_escape_text(&format!("Removed “{title}”")))
-                        .button_label("Undo")
-                        .timeout(4)
-                        .build();
-                    let c2 = c.clone();
-                    toast.connect_button_clicked(move |_| c2.player.insert(i, id));
-                    c.ui().add_toast(toast);
+                    c.remove_from_queue(i, id);
                 });
                 row_box.append(&rm);
             }

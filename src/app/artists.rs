@@ -82,8 +82,7 @@ impl Ctx {
                     && p.source != "cover"
                     && !self.covers.path(c, 256).exists()
                 {
-                    let image = p.image.as_deref()?;
-                    cache_picture(image, &self.paths.covers)?;
+                    cache_picture(&self.db.artist_image(&key)?, &self.paths.covers)?;
                 }
                 Some((key, p))
             })
@@ -267,24 +266,29 @@ impl Ctx {
         {
             let mut known = self.artist_pictures.known.borrow_mut();
             match p {
-                Some(p) => known.insert(key.to_string(), p),
+                // The file itself stays in the database.
+                Some(p) => known.insert(key.to_string(), ArtistPicture { image: None, ..p }),
                 None => known.remove(key),
             };
         }
         self.redraw_artist(key);
     }
 
+    /// What's remembered for an artist, with the person's own file, so it
+    /// can be put back.
+    fn remembered_picture(&self, key: &str) -> Option<ArtistPicture> {
+        let p = self.artist_pictures.known.borrow().get(key).cloned()?;
+        let image = p.image.clone().or_else(|| self.db.artist_image(key));
+        Some(ArtistPicture { image, ..p })
+    }
+
     /// The person's own choice for an artist, with Undo.
     fn choose_artist_picture(self: &Rc<Self>, name: &str, p: Option<ArtistPicture>, done: &str) {
         let key = names::key(name);
-        let before = self.artist_pictures.known.borrow().get(&key).cloned();
+        let before = self.remembered_picture(&key);
         self.artist_pictures.tried.borrow_mut().remove(&key);
         self.set_artist_picture(&key, p);
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(done))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(done);
         let c = self.clone();
         toast.connect_button_clicked(move |_| c.set_artist_picture(&key, before.clone()));
         self.ui().add_toast(toast);
@@ -328,7 +332,9 @@ impl Ctx {
             // Asked for by hand: not put off by an earlier failure.
             pics.quiet_until.set(0);
             pics.tried.borrow_mut().remove(&key);
-            let before = pics.known.borrow_mut().remove(&key);
+            // With its file: looking again writes over the saved one.
+            let before = ctx.remembered_picture(&key);
+            pics.known.borrow_mut().remove(&key);
             if ctx.artist_pictures_online() {
                 ctx.ui().toast(&format!("Looking for a photo of “{name}”"));
             }

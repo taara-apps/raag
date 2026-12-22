@@ -841,9 +841,27 @@ fn arrow(icon_name: &str, tip: &str) -> gtk::Button {
     b
 }
 
+/// How long the pick showing has been there, for its dot to fill up.
+#[derive(Default)]
+struct Turn {
+    page: Cell<u32>,
+    /// From 0 to 1, when the next one comes.
+    gone: Cell<f64>,
+    /// No next one is coming by itself: the dot is simply full.
+    still: Cell<bool>,
+}
+
+impl Turn {
+    fn start(&self, page: u32) {
+        self.page.set(page);
+        self.gone.set(0.0);
+    }
+}
+
 /// The banner's page indicator: a dot for each pick, and the one showing
-/// stretched into a pill, so shape says it as well as colour.
-fn page_dots(carousel: &adw::Carousel) -> gtk::DrawingArea {
+/// stretched into a pill, so shape says it as well as colour. The pill fills
+/// until the next pick comes, then shrinks back to a dot.
+fn page_dots(carousel: &adw::Carousel, turn: &Rc<Turn>) -> gtk::DrawingArea {
     const DOT: f64 = 6.0;
     const GAP: f64 = 8.0;
     const STRETCH: f64 = 18.0;
@@ -854,28 +872,36 @@ fn page_dots(carousel: &adw::Carousel) -> gtk::DrawingArea {
         .content_width(width(carousel.n_pages()))
         .valign(gtk::Align::Center)
         .build();
-    let car = carousel.downgrade();
+    let (car, turn) = (carousel.downgrade(), turn.clone());
     area.set_draw_func(move |area, cr, _, _| {
         let Some(car) = car.upgrade() else { return };
         let (at, c) = (car.position(), area.color());
         let mut x = 0.0;
         for i in 0..car.n_pages() {
             let here = (1.0 - (at - i as f64).abs()).max(0.0);
-            let (w, r) = (DOT + STRETCH * here, DOT / 2.0);
-            cr.new_sub_path();
-            cr.arc(x + r, r, r, 0.5 * PI, 1.5 * PI);
-            cr.arc(x + w - r, r, r, 1.5 * PI, 0.5 * PI);
-            cr.close_path();
+            let w = DOT + STRETCH * here;
+            let pill = |w: f64, alpha: f64| {
+                let r = DOT / 2.0;
+                cr.new_sub_path();
+                cr.arc(x + r, r, r, 0.5 * PI, 1.5 * PI);
+                cr.arc(x + w - r, r, r, 1.5 * PI, 0.5 * PI);
+                cr.close_path();
+                let alpha = alpha * c.alpha() as f64;
+                cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, alpha);
+                let _ = cr.fill();
+            };
             // The control edge's grey, and ink for the page you're on.
             let rest = if c.red() > 0.5 { 0.32 } else { 0.5 };
-            let alpha = rest + (1.0 - rest) * here;
-            cr.set_source_rgba(
-                c.red() as f64,
-                c.green() as f64,
-                c.blue() as f64,
-                alpha * c.alpha() as f64,
-            );
-            let _ = cr.fill();
+            if turn.still.get() {
+                pill(w, rest + (1.0 - rest) * here);
+            } else {
+                pill(w, rest);
+                let gone = turn.gone.get();
+                if i == turn.page.get() && gone > 0.0 {
+                    // It comes in softly, and fades as the pill shrinks.
+                    pill(DOT + (w - DOT) * gone, (gone * 20.0).min(1.0) * here);
+                }
+            }
             x += w + GAP;
         }
     });
@@ -950,7 +976,7 @@ fn learn_from(
 }
 
 /// Seconds each "Right Now" pick stays before the next slides in.
-const BANNER_SECS: u32 = 8;
+const BANNER_SECS: f64 = 8.0;
 
 /// "Right Now": the picks as a banner that slides to the next one every
 /// few seconds (not while the pointer or keyboard is on it, nor while Home
@@ -1005,7 +1031,8 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
     let foot = gtk::Box::builder().spacing(8).build();
     let prev = arrow("go-previous-symbolic", "Previous Pick");
     let next = arrow("go-next-symbolic", "Next Pick");
-    let dots = page_dots(&carousel);
+    let turn = Rc::new(Turn::default());
+    let dots = page_dots(&carousel, &turn);
     // Nothing moves with motion reduced, so nothing to pause.
     let pause = arrow("media-playback-pause-symbolic", "Pause Picks");
     pause.set_visible(carousel.settings().is_gtk_enable_animations());
@@ -1053,8 +1080,9 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
     let car = carousel.clone();
     next.connect_clicked(move |_| step(&car, 1));
     // Pages removed (Show Less) or put back: dots only when there's a choice.
-    let f = foot.downgrade();
+    let (f, t) = (foot.downgrade(), turn.clone());
     carousel.connect_n_pages_notify(move |c| {
+        t.start(c.position().round() as u32);
         if let Some(f) = f.upgrade() {
             f.set_visible(c.n_pages() > 1);
         }
@@ -1062,7 +1090,6 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
 
     // Held still while you're on it; once you've moved it, left where it is.
     let held = Rc::new(Cell::new(false));
-    let since = Rc::new(Cell::new(0u32));
     let paused = Rc::new(Cell::new(
         ctx.db.setting("home.banner-paused").as_deref() == Some("yes"),
     ));
@@ -1084,12 +1111,12 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
     paint();
     {
         let (c, paused, by_hand) = (ctx.clone(), paused.clone(), by_hand.clone());
-        let (since, paint) = (since.clone(), paint.clone());
+        let (turn, paint) = (turn.clone(), paint.clone());
         pause.connect_clicked(move |_| {
             let stop = !(paused.get() || by_hand.get());
             paused.set(stop);
             by_hand.set(false);
-            since.set(0);
+            turn.gone.set(0.0);
             c.db.set_setting("home.banner-paused", if stop { "yes" } else { "no" });
             paint();
         });
@@ -1099,13 +1126,9 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
     hover.connect_enter(move |_, _, _| h1.set(true));
     hover.connect_leave(move |_| h2.set(false));
     root.add_controller(hover);
-    let focus = gtk::EventControllerFocus::new();
-    let s = since.clone();
-    focus.connect_enter(move |_| s.set(0));
-    root.add_controller(focus);
     // The page Raag itself asked for; arriving anywhere else was by hand.
     let expected = Rc::new(Cell::new(None::<u32>));
-    let s = since.clone();
+    let t = turn.clone();
     let (e, hand, paint2) = (expected.clone(), by_hand.clone(), paint.clone());
     let (me, c) = (Rc::downgrade(home), ctx.clone());
     // The first pick is seen with the banner; the others as they come.
@@ -1113,7 +1136,7 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
         home.unseen.borrow_mut().push((page, key, kind));
     }
     carousel.connect_page_changed(move |car, page| {
-        s.set(0);
+        t.start(page);
         if e.take() != Some(page) {
             hand.set(true);
             paint2();
@@ -1130,34 +1153,57 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
             }
         }
     });
-    let car = carousel.downgrade();
-    let r = root.downgrade();
-    glib::timeout_add_seconds_local(1, move || {
-        let (Some(car), Some(root)) = (car.upgrade(), r.upgrade()) else {
-            return glib::ControlFlow::Break;
-        };
-        let focused = root
-            .root()
-            .and_then(|w| w.focus())
-            .is_some_and(|f| f.is_ancestor(&root));
-        let window = root.root().and_downcast::<gtk::Window>();
-        let away = !window.as_ref().is_some_and(|w| w.is_active());
-        let reduced = !root.settings().is_gtk_enable_animations();
-        let stopped = paused.get() || by_hand.get();
-        if stopped || !car.is_mapped() || held.get() || focused || away || reduced {
-            since.set(0);
-            return glib::ControlFlow::Continue;
-        }
-        since.set(since.get() + 1);
-        if since.get() >= BANNER_SECS {
-            since.set(0);
+    let (car, r, d) = (carousel.downgrade(), root.downgrade(), dots.downgrade());
+    glib::spawn_future_local(async move {
+        let mut before = std::time::Instant::now();
+        let mut sliding = 0.0;
+        // Often enough for the dot to fill smoothly; seldom while nothing
+        // moves.
+        let mut pause_ms = 50;
+        loop {
+            glib::timeout_future(std::time::Duration::from_millis(pause_ms)).await;
+            let (Some(car), Some(root), Some(dots)) = (car.upgrade(), r.upgrade(), d.upgrade())
+            else {
+                break;
+            };
+            let past = before.elapsed().as_secs_f64().min(0.25);
+            before = std::time::Instant::now();
+            let reduced = !root.settings().is_gtk_enable_animations();
+            let focused = root
+                .root()
+                .and_then(|w| w.focus())
+                .is_some_and(|f| f.is_ancestor(&root));
+            let window = root.root().and_downcast::<gtk::Window>();
+            let away = !window.as_ref().is_some_and(|w| w.is_active());
+            let still = paused.get() || by_hand.get() || reduced || focused || away;
+            if turn.still.replace(still) != still {
+                dots.queue_draw();
+            }
             let n = car.n_pages();
-            if n > 1 {
+            if still || !car.is_mapped() || held.get() || n < 2 {
+                pause_ms = 250;
+                continue;
+            }
+            pause_ms = 50;
+            // The next one is sliding in.
+            if expected.get().is_some() {
+                sliding += past;
+                if sliding > 2.0 {
+                    // It never arrived (Home was left meanwhile).
+                    expected.set(None);
+                    turn.start(car.position().round() as u32);
+                }
+                continue;
+            }
+            turn.gone
+                .set((turn.gone.get() + past / BANNER_SECS).min(1.0));
+            dots.queue_draw();
+            if turn.gone.get() >= 1.0 {
+                sliding = 0.0;
                 expected.set(Some((car.position().round() as u32 + 1) % n));
                 step(&car, 1);
             }
         }
-        glib::ControlFlow::Continue
     });
     Some(root.upcast())
 }

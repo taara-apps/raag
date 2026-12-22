@@ -191,6 +191,23 @@ impl Ctx {
         .unwrap_or_default()
     }
 
+    /// Look the library over (see `library::checkup`).
+    pub async fn checkup(&self) -> crate::library::checkup::Checkup {
+        let tracks = crate::debug::timed("check-up: songs", || self.lib.borrow().tracks.clone());
+        let db = self.paths.db.clone();
+        gio::spawn_blocking(move || {
+            let found = Db::open(&db)
+                .map(|db| db.all_cached_lyrics().into_keys().collect())
+                .unwrap_or_default();
+            let result = crate::library::checkup::check(&tracks, &rows_of(&db), &found);
+            drop((tracks, found));
+            release_memory();
+            result
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     /// Stop looking for lyrics; what was found stays.
     pub fn stop_lyrics(&self) {
         self.lyrics_stop

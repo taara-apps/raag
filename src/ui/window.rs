@@ -3318,6 +3318,23 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     page.add(&library);
 
     let tools = adw::PreferencesGroup::builder().title("Tidy up").build();
+    let checkup = adw::ActionRow::builder()
+        .title("Library check-up")
+        .subtitle("See which songs you have twice, and which miss tags, a cover or lyrics")
+        .build();
+    let look = gtk::Button::builder()
+        .label("Check…")
+        .valign(gtk::Align::Center)
+        .build();
+    let (c, d) = (ctx.clone(), dialog.downgrade());
+    look.connect_clicked(move |_| {
+        if let Some(d) = d.upgrade() {
+            super::checkup::open(&c, &d);
+        }
+    });
+    checkup.add_suffix(&look);
+    checkup.set_activatable_widget(Some(&look));
+    tools.add(&checkup);
     let organize = adw::ActionRow::builder()
         .title("Organize library")
         .subtitle("Sort songs into Artist / Album / 01 Title folders using their tags. Lyrics files, covers, plays and favourites come along.")

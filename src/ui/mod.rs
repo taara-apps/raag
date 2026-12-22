@@ -1,5 +1,6 @@
 pub mod backdrop;
 pub mod bigtitle;
+pub mod checkup;
 pub mod common;
 pub mod covers;
 pub mod drop;

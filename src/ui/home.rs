@@ -14,7 +14,9 @@ use super::common::{CoverThumb, clear, fmt_length, label};
 use super::ground::Ground;
 use super::widgets::*;
 use crate::app::{Ctx, now};
+use crate::smart::days::Days;
 use crate::smart::home::{Card, Hero, Plan, Shelf};
+use crate::ui::heatmap::Heatmap;
 
 /// Back to the window after this long: a new visit.
 const AWAY_SECS: i64 = 15 * 60;
@@ -36,6 +38,8 @@ pub struct HomePage {
     /// page it was found for.
     render: Cell<u32>,
     line: RefCell<Option<crate::app::home::Line>>,
+    /// The calendar at the end, as last seen.
+    days: RefCell<Option<Days>>,
     /// The parts that change while you look.
     live: RefCell<Option<Live>>,
     /// The clock and the now-playing watcher are set up.
@@ -88,6 +92,7 @@ impl HomePage {
             seen_at: Cell::new(0),
             render: Cell::new(0),
             line: RefCell::default(),
+            days: RefCell::default(),
             live: RefCell::default(),
             hooked: Cell::new(false),
             visit_no: Cell::new(0),
@@ -399,6 +404,7 @@ impl HomePage {
             for shelf in shelves.by_ref() {
                 self.add_shelf(ctx, &shelf);
             }
+            self.add_days(ctx);
         }
         let rest = RefCell::new(shelves);
         let generation = self.render.get();
@@ -408,6 +414,9 @@ impl HomePage {
                 return glib::ControlFlow::Break;
             };
             let Some(shelf) = rest.borrow_mut().next() else {
+                if progressive {
+                    me.add_days(&c);
+                }
                 me.look_soon(&c);
                 return glib::ControlFlow::Break;
             };
@@ -426,6 +435,47 @@ impl HomePage {
             format!("shelf:{}", shelf.kind),
             shelf.kind,
         ));
+    }
+
+    /// Last of all: a calendar of the days you listened, once there are a
+    /// few.
+    fn add_days(self: &Rc<Self>, ctx: &Rc<Ctx>) {
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        let titles = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let title = label("Your listening", &["section-title"]);
+        title.set_accessible_role(gtk::AccessibleRole::Heading);
+        titles.append(&title);
+        let line = label("", &["dim-label", "caption"]);
+        line.set_wrap(true);
+        line.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        titles.append(&line);
+        sec.append(&titles);
+        let map = Heatmap::new(&line);
+        let card = gtk::Box::builder().css_classes(["card", "days"]).build();
+        map.set_hexpand(true);
+        card.append(&map);
+        sec.append(&card);
+        self.content.append(&sec);
+        let show = move |days: Days| {
+            sec.set_visible(days.listened() >= 3);
+            map.show(days);
+        };
+        // As it was a moment ago, so a refresh doesn't make the page jump.
+        show(
+            self.days
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| Days::new([], 0)),
+        );
+        let (me, c) = (Rc::downgrade(self), ctx.clone());
+        glib::spawn_future_local(async move {
+            if let Some(days) = c.days_listened().await {
+                if let Some(me) = me.upgrade() {
+                    me.days.replace(Some(days.clone()));
+                }
+                show(days);
+            }
+        });
     }
 
     /// Test tour: Right Now's carousel.

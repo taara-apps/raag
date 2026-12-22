@@ -18,6 +18,7 @@ pub mod orbit;
 pub mod steps;
 
 pub mod fresh;
+pub mod heatmap;
 pub mod icons;
 pub mod logview;
 pub mod lyrics;

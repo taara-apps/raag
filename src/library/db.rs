@@ -472,6 +472,17 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// When songs were played since `since`, without the skipped ones.
+    pub fn heard_since(&self, since: i64) -> Vec<i64> {
+        let st = self
+            .conn
+            .prepare("SELECT ts FROM plays WHERE ts >= ?1 AND skipped = 0");
+        let Ok(mut st) = st else { return vec![] };
+        st.query_map([since], |r| r.get(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
     /// One song's plays, oldest first.
     pub fn plays_of(&self, track_id: i64) -> Vec<PlayRow> {
         let st = self.conn.prepare_cached(

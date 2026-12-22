@@ -607,6 +607,11 @@ listview.song-page { padding: 0 var(--page-x) calc(48px + var(--bars) + var(--ac
 listview.song-page > header { padding: 0; margin: 0; background: none; border: none; box-shadow: none; font: inherit; color: inherit; }
 gridview.card-gridview > child { padding: 0 12px 32px; border-radius: 16px; }
 
+/* The days you listened, at the end of Home. */
+.card.days { padding: 16px; border-radius: 16px; animation: appear 350ms cubic-bezier(.2,0,.2,1); }
+@keyframes appear { from { opacity: 0; } to { opacity: 1; } }
+heatmap:focus-visible { outline: none; }
+
 /* A song in a list. */
 .song-line { padding: 8px 0; }
 

@@ -109,6 +109,11 @@ impl Covers {
             .map(|u| u.to_string())
     }
 
+    /// Look again for covers that weren't there: a scan may have made them.
+    pub fn forget_missing(&self) {
+        self.thumbs.borrow_mut().retain(|_, (tex, _)| tex.is_some());
+    }
+
     fn lookup(&self, cache_key: &str) -> Option<Option<gdk::Texture>> {
         self.uses.set(self.uses.get() + 1);
         let mut cache = self.thumbs.borrow_mut();

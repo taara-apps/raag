@@ -134,6 +134,14 @@ fn run(
 ) -> Result<ScanSummary> {
     let db = Db::open(db_path)?;
     let known = db.file_index()?;
+    // Covers are kept in the cache folder, which people and cleaning tools
+    // empty: songs whose cover has gone are read again for it.
+    let coverless: HashSet<String> = db
+        .songs_by_cover()?
+        .into_iter()
+        .filter(|(key, _)| !has_cover(cover_dir, key))
+        .flat_map(|(_, paths)| paths)
+        .collect();
     let files = collect_files(roots);
     let now = unix(SystemTime::now());
     let total = files.len();
@@ -181,6 +189,7 @@ fn run(
         if let Some(&(_, k_mtime, k_size)) = known.get(&path_str)
             && k_mtime == mtime
             && k_size == size
+            && !coverless.contains(&path_str)
         {
             seen.insert(path_str);
             continue;
@@ -352,12 +361,13 @@ fn read_track(
             None => {
                 let p = db
                     .palette_for_cover(&key)
+                    .filter(|_| has_cover(cover_dir, &key))
                     .or_else(|| cache_cover(&bytes, &key, cover_dir));
                 palettes.insert(key.clone(), p.clone());
                 p
             }
         };
-        if palette.is_some() || cover_dir.join(format!("{key}-256.jpg")).exists() {
+        if palette.is_some() || has_cover(cover_dir, &key) {
             row.cover_key = Some(key);
             row.palette = palette;
         }
@@ -416,8 +426,13 @@ fn sidecar_cover(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// Writes 256px and 512px thumbnails, returns the encoded palette.
+fn has_cover(cover_dir: &Path, key: &str) -> bool {
+    cover_dir.join(format!("{key}-256.jpg")).exists()
+}
+
 pub fn cache_cover(bytes: &[u8], key: &str, cover_dir: &Path) -> Option<String> {
     let img = image::load_from_memory(bytes).ok()?;
+    let _ = std::fs::create_dir_all(cover_dir);
     for size in [256u32, 512] {
         let path = cover_dir.join(format!("{key}-{size}.jpg"));
         if !path.exists() {
@@ -560,6 +575,42 @@ mod tests {
 
     /// Details written by the TagEditor reach the index at once (though
     /// the file was only just changed), keeping the song's id; Undo too.
+    #[test]
+    fn covers_come_back_after_the_cache_is_emptied() {
+        let base = std::env::temp_dir().join(format!("raag-cover-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (music, covers) = (base.join("Music"), base.join("covers"));
+        let db_path = base.join("library.db");
+        let album = music.join("Artist/Album");
+        for n in 1..3 {
+            make_song(
+                &album.join(format!("0{n} Song.wav")),
+                "Song",
+                "Artist",
+                "Album",
+                n,
+            )
+            .unwrap();
+        }
+        image::RgbImage::from_pixel(300, 300, image::Rgb([200, 80, 40]))
+            .save(album.join("cover.jpg"))
+            .unwrap();
+        let roots = [music];
+        scan(&db_path, &roots, &covers);
+        let key = Db::open(&db_path).unwrap().load_tracks().unwrap()[0]
+            .cover_key
+            .clone()
+            .unwrap();
+        assert!(has_cover(&covers, &key));
+        assert_eq!(scan(&db_path, &roots, &covers).updated, 0);
+
+        std::fs::remove_dir_all(&covers).unwrap();
+        assert_eq!(scan(&db_path, &roots, &covers).updated, 2);
+        assert!(has_cover(&covers, &key));
+        assert_eq!(scan(&db_path, &roots, &covers).updated, 0);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     #[test]
     fn edited_songs_are_read_again_at_once() {
         use crate::library::tags::{self, Changes, Field};

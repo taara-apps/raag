@@ -20,6 +20,7 @@ pub mod steps;
 pub mod fresh;
 pub mod heatmap;
 pub mod icons;
+pub mod lift;
 pub mod logview;
 pub mod lyrics;
 pub mod menus;

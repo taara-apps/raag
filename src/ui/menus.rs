@@ -396,12 +396,17 @@ pub fn artist(name: &str, ids: &[i64], first: Option<&Track>) -> gio::Menu {
     menu
 }
 
+/// Icons for its items, and what its playlist list needs.
+pub fn ready(pop: &gtk::PopoverMenu) {
+    install_picker(pop);
+    dress(pop);
+}
+
 /// Open `menu` from `widget` at (x, y).
 pub fn pop_up(widget: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
     use gtk::prelude::*;
     let pop = gtk::PopoverMenu::from_model(Some(menu));
-    install_picker(&pop);
-    dress(&pop);
+    ready(&pop);
     pop.set_parent(widget);
     pop.set_has_arrow(false);
     pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -415,7 +420,7 @@ pub fn pop_up(widget: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
 
 /// GTK may open a menu shorter than its items, with a scroll bar. One that
 /// fits on the screen is shown whole.
-fn show_whole(pop: &gtk::PopoverMenu) {
+pub fn show_whole(pop: &gtk::PopoverMenu) {
     use gtk::prelude::*;
     let screen = pop
         .parent()
@@ -458,9 +463,13 @@ pub fn attach(
     }
     let show = {
         let widget = widget.as_ref().downgrade();
-        move |x: f64, y: f64| {
+        move |x: f64, y: f64, held: bool| {
             if let (Some(w), Some(menu)) = (widget.upgrade(), make()) {
-                pop_up(&w, &menu, x, y);
+                // Phones: held down, it lifts off the page.
+                let lifts = held && !super::widgets::is_wide();
+                if !(lifts && super::lift::lift(&w, &menu)) {
+                    pop_up(&w, &menu, x, y);
+                }
             }
         }
     };
@@ -468,17 +477,28 @@ pub fn attach(
     let s = show.clone();
     click.connect_pressed(move |g, _, x, y| {
         g.set_state(gtk::EventSequenceState::Claimed);
-        s(x, y);
+        s(x, y, false);
     });
     widget.add_controller(click);
     let press = gtk::GestureLongPress::new();
-    press.connect_pressed(move |_, x, y| show(x, y));
+    press.connect_pressed(move |g, x, y| {
+        // Letting go isn't a click on it.
+        g.set_state(gtk::EventSequenceState::Claimed);
+        show(x, y, true);
+    });
     widget.add_controller(press);
 }
 
-type MakeMenu = std::rc::Rc<dyn Fn() -> Option<gio::Menu>>;
+pub type MakeMenu = std::rc::Rc<dyn Fn() -> Option<gio::Menu>>;
 
 const MENU_KEY: &str = "raag-menu";
+
+/// What makes `w`'s own menu, if it has one.
+pub fn menu_of(w: &gtk::Widget) -> Option<MakeMenu> {
+    use gtk::prelude::*;
+    // SAFETY: set only by `attach`, always as a `MakeMenu`.
+    unsafe { w.data::<MakeMenu>(MENU_KEY).map(|m| m.as_ref().clone()) }
+}
 
 /// Shift+F10 or the Menu key: open the menu of what has the keyboard
 /// focus (the focused row's song, say), as right-click would.
@@ -486,10 +506,6 @@ pub fn open_for_focus(window: &gtk::Window) -> bool {
     use gtk::prelude::*;
     let Some(focus) = gtk::prelude::GtkWindowExt::focus(window) else {
         return false;
-    };
-    let menu_of = |w: &gtk::Widget| -> Option<MakeMenu> {
-        // SAFETY: set only by `attach`, always as a `MakeMenu`.
-        unsafe { w.data::<MakeMenu>(MENU_KEY).map(|m| m.as_ref().clone()) }
     };
     // The focused widget, what's inside it (a row's cells), then what
     // holds it.

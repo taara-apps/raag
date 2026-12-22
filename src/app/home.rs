@@ -10,6 +10,7 @@ use super::{Ctx, now};
 use crate::library::Track;
 use crate::library::db::Db;
 use crate::library::lyrics::{Lyrics, Online};
+use crate::smart::days::Days;
 use crate::smart::home::{self, Memory, Plan};
 
 /// Today's line: a hook from a song you love, and where it's sung.
@@ -127,6 +128,19 @@ impl Ctx {
             memory.seen(kind);
         }
         self.save_home_memory(&memory);
+    }
+
+    /// The days you listened, over the last year.
+    pub async fn days_listened(&self) -> Option<Days> {
+        let path = self.paths.db.clone();
+        let now = now();
+        gio::spawn_blocking(move || {
+            let db = Db::open(&path).ok()?;
+            Some(Days::new(db.heard_since(now - 372 * 86_400), now))
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// "Show Less Like This" on a shelf or Right Now, and its Undo.

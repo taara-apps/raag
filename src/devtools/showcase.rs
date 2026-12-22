@@ -403,9 +403,9 @@ impl Camera {
     }
 
     /// The page, then the rest of it further down.
-    async fn scrolled(&self, name: &str) {
-        self.page(name).await;
-        let area = on_screen(&self.window())
+    /// The biggest area on screen that scrolls down.
+    fn scroller(&self) -> Option<gtk::ScrolledWindow> {
+        on_screen(&self.window())
             .into_iter()
             .filter_map(|w| w.downcast::<gtk::ScrolledWindow>().ok())
             .filter(|s| {
@@ -416,8 +416,23 @@ impl Camera {
                 AdwApplicationWindowExt::visible_dialog(&self.ctx.ui().window)
                     .is_none_or(|d| s.is_ancestor(&d))
             })
-            .max_by_key(|s| s.width() * s.height());
-        let Some(area) = area else { return };
+            .max_by_key(|s| s.width() * s.height())
+    }
+
+    /// The page's end.
+    async fn end(&self, name: &str) {
+        let Some(area) = self.scroller() else { return };
+        let a = area.vadjustment();
+        a.set_value(a.upper());
+        wait(900).await;
+        self.page(name).await;
+        a.set_value(0.0);
+        wait(300).await;
+    }
+
+    async fn scrolled(&self, name: &str) {
+        self.page(name).await;
+        let Some(area) = self.scroller() else { return };
         let a = area.vadjustment();
         for n in 2..=4 {
             let before = a.value();
@@ -556,6 +571,7 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
         wait(1500).await;
     }
     cam.scrolled("home").await;
+    cam.end("home-listening").await;
     for (page, name) in [
         ("mixes", "mixes"),
         ("all", "songs"),

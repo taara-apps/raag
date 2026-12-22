@@ -1,3 +1,4 @@
+pub mod days;
 pub mod home;
 pub mod mixes;
 pub mod names;

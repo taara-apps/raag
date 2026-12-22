@@ -6,6 +6,9 @@ use gtk::glib;
 
 use super::logview::{timeline, timeline_row};
 
+/// As many releases as are told in full.
+const RECENT: usize = 2;
+
 #[derive(Debug, PartialEq)]
 struct Release {
     version: String,
@@ -20,53 +23,66 @@ struct Release {
 pub fn page(metainfo: &str) -> gtk::Widget {
     let list = timeline("What’s New");
     let releases = releases(metainfo);
-    let last = releases.len().saturating_sub(1);
+    let older = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
     for (i, r) in releases.iter().enumerate() {
+        // The latest are told in full, the rest when asked.
+        if i >= RECENT {
+            let row = adw::ExpanderRow::builder()
+                .title(format!("Version {} · {}", r.version, long_date(&r.date)))
+                .subtitle(glib::markup_escape_text(&r.summary))
+                .build();
+            let all = changes(r);
+            all.set_margin_top(12);
+            all.set_margin_bottom(12);
+            all.set_margin_start(16);
+            all.set_margin_end(16);
+            row.add_row(
+                &gtk::ListBoxRow::builder()
+                    .activatable(false)
+                    .child(&all)
+                    .build(),
+            );
+            older.append(&row);
+            continue;
+        }
         let words = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
             .build();
-        let label = |text: &str, classes: &[&str]| {
-            gtk::Label::builder()
-                .label(text)
-                .xalign(0.0)
-                .wrap(true)
-                .wrap_mode(gtk::pango::WrapMode::WordChar)
-                .css_classes(classes.to_vec())
-                .build()
-        };
         let head = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(1)
+            .spacing(4)
             .build();
-        head.append(&label(
-            &format!("Version {}", r.version),
-            &["timeline-title"],
-        ));
-        head.append(&label(&long_date(&r.date), &["timeline-time"]));
+        head.append(&line(&format!("Version {}", r.version), &["title-4"]));
+        head.append(&line(&long_date(&r.date), &["timeline-time"]));
         words.append(&head);
         if !r.summary.is_empty() {
-            words.append(&label(&r.summary, &[]));
+            words.append(&line(&r.summary, &["heading"]));
         }
-        for change in &r.changes {
-            let line = gtk::Box::builder().spacing(8).build();
-            let dot = label("•", &["dim-label", "release-change"]);
-            dot.set_valign(gtk::Align::Start);
-            dot.set_accessible_role(gtk::AccessibleRole::Presentation);
-            line.append(&dot);
-            let text = label(change, &["dim-label", "release-change"]);
-            text.set_hexpand(true);
-            line.append(&text);
-            words.append(&line);
-        }
+        words.append(&changes(r));
         let icon = if i == 0 {
             "starred-symbolic"
         } else {
             "object-select-symbolic"
         };
         let row = timeline_row(icon, &words);
-        row.line.set_visible(i < last);
+        if i == 0 {
+            row.row.add_css_class("now");
+        }
+        row.line.set_visible(i + 1 < releases.len().min(RECENT));
         list.append(&row.row);
+    }
+    let column = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .build();
+    column.append(&list);
+    if releases.len() > RECENT {
+        column.append(&line("Earlier versions", &["caption-heading", "dim-label"]));
+        column.append(&older);
     }
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
@@ -75,9 +91,9 @@ pub fn page(metainfo: &str) -> gtk::Widget {
                 .maximum_size(560)
                 .margin_top(8)
                 .margin_bottom(24)
-                .margin_start(12)
-                .margin_end(12)
-                .child(&list)
+                .margin_start(24)
+                .margin_end(24)
+                .child(&column)
                 .build(),
         )
         .build();
@@ -85,6 +101,36 @@ pub fn page(metainfo: &str) -> gtk::Widget {
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&scroll));
     view.upcast()
+}
+
+fn line(text: &str, classes: &[&str]) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .css_classes(classes.to_vec())
+        .build()
+}
+
+/// What a release changed, one point each.
+fn changes(r: &Release) -> gtk::Box {
+    let all = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .build();
+    for change in &r.changes {
+        let row = gtk::Box::builder().spacing(8).build();
+        let dot = line("•", &["dim-label", "release-change"]);
+        dot.set_valign(gtk::Align::Start);
+        dot.set_accessible_role(gtk::AccessibleRole::Presentation);
+        row.append(&dot);
+        let text = line(change, &["dim-label", "release-change"]);
+        text.set_hexpand(true);
+        row.append(&text);
+        all.append(&row);
+    }
+    all
 }
 
 /// "2026-12-06" → "6 December 2026".

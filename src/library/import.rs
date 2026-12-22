@@ -133,8 +133,7 @@ pub fn place(files: &[PathBuf], root: &Path, copy: bool) -> Placed {
             if copy {
                 std::fs::copy(from, to).map(|_| ())
             } else {
-                std::fs::rename(from, to)
-                    .or_else(|_| std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from)))
+                super::organize::move_file(from, to)
             }
         };
         match std::fs::create_dir_all(&dir).and_then(|_| carry(f, &target)) {
@@ -193,7 +192,7 @@ mod tests {
 
         let placed = place(std::slice::from_ref(&song), &root, true);
         let target = root.join("Artist/Album/song.wav");
-        assert_eq!(placed.songs, [target.clone()]);
+        assert_eq!(placed.songs, std::slice::from_ref(&target));
         assert_eq!(placed.extras, [root.join("Artist/Album/song.lrc")]);
         assert!(song.exists() && from.join("song.lrc").exists());
         assert_eq!(

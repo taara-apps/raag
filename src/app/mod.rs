@@ -852,8 +852,12 @@ fn file_download(
     {
         Ok(mut out) => std::fs::File::open(&d.path)
             .and_then(|mut src| std::io::copy(&mut src, &mut out))
-            .map(|_| Some(target))
-            .map_err(|e| e.to_string()),
+            .map(|_| Some(target.clone()))
+            .map_err(|e| {
+                // Half a song is no song.
+                let _ = std::fs::remove_file(&target);
+                e.to_string()
+            }),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
         Err(e) => Err(e.to_string()),
     };

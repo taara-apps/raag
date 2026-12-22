@@ -253,6 +253,12 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
         let tmp = m.from.with_file_name(format!(".raag-move-{}", m.id));
         if !tmp.exists() && std::fs::rename(&m.from, &tmp).is_ok() {
             let _ = db.move_track(m.id, &m.from.to_string_lossy(), &tmp.to_string_lossy());
+            // Its lyrics step aside too, or two songs trading places would
+            // leave one of them with the other's.
+            let lrc = m.from.with_extension("lrc");
+            if lrc.exists() {
+                let _ = std::fs::rename(&lrc, lyrics_aside(&tmp));
+            }
             staged.insert(m.id, tmp);
         }
     }
@@ -273,6 +279,10 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
         if let Err(e) = result {
             if src != &m.from && std::fs::rename(src, &m.from).is_ok() {
                 let _ = db.move_track(m.id, &src.to_string_lossy(), &m.from.to_string_lossy());
+                let (aside, home) = (lyrics_aside(src), m.from.with_extension("lrc"));
+                if aside.exists() && !home.exists() {
+                    let _ = std::fs::rename(aside, home);
+                }
             }
             errors.push(format!("{}: {e}", file_name(&m.from)));
             continue;
@@ -282,9 +292,18 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
         if let Err(e) = db.move_track(m.id, &old, &new) {
             errors.push(format!("{}: {e}", file_name(&m.to)));
         }
-        let lrc = m.from.with_extension("lrc");
-        if lrc.exists() {
-            let _ = move_file(&lrc, &m.to.with_extension("lrc"));
+        let lrc = if src == &m.from {
+            m.from.with_extension("lrc")
+        } else {
+            lyrics_aside(src)
+        };
+        // Never over lyrics that are already there.
+        let lrc_to = m.to.with_extension("lrc");
+        if lrc.exists() && !lrc_to.exists() {
+            let _ = move_file(&lrc, &lrc_to);
+        } else if src != &m.from && !m.from.with_extension("lrc").exists() {
+            // Somebody else's are there: leave these where they were.
+            let _ = std::fs::rename(&lrc, m.from.with_extension("lrc"));
         }
         if let (Some(a), Some(b)) = (m.from.parent(), m.to.parent()) {
             old_dirs
@@ -321,9 +340,24 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
     });
 }
 
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::rename(from, to)
-        .or_else(|_| std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from)))
+/// Where a song's lyrics wait while it does, next to `tmp`.
+fn lyrics_aside(tmp: &Path) -> PathBuf {
+    let mut name = tmp.as_os_str().to_owned();
+    name.push(".lrc");
+    name.into()
+}
+
+/// Move a file to where there is none, to another disk too. When that
+/// fails, the file is still where it was and there's no half of it at `to`.
+pub(super) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    let moved = std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from));
+    if moved.is_err() && from.exists() {
+        let _ = std::fs::remove_file(to);
+    }
+    moved
 }
 
 fn has_audio(dir: &Path) -> bool {
@@ -473,6 +507,50 @@ mod tests {
         assert_eq!(
             path_of(id_arriving),
             base.join("Y/Two/01 One.m4a").to_string_lossy()
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn songs_trading_places_keep_their_own_lyrics() {
+        let base = std::env::temp_dir().join(format!("raag-organize-lrc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let (a, b) = (base.join("a.m4a"), base.join("b.m4a"));
+        let db_path = base.join("test.db");
+        let db = Db::open(&db_path).unwrap();
+        let mut moves = Vec::new();
+        for (from, to, who) in [(&a, &b, "a"), (&b, &a, "b")] {
+            std::fs::write(from, who).unwrap();
+            std::fs::write(from.with_extension("lrc"), who).unwrap();
+            let path = from.to_string_lossy();
+            let id = db.upsert(&row(0, &path, who, "X", "Y", 1)).unwrap();
+            moves.push(Move {
+                id,
+                from: from.clone(),
+                to: to.clone(),
+            });
+        }
+        let plan = Plan {
+            base: base.clone(),
+            moves,
+            fixes: vec![],
+            in_place: 0,
+        };
+        let (tx, _rx) = async_channel::unbounded();
+        apply(plan, false, db_path, tx);
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        for (at, who) in [(&b, "a"), (&a, "b")] {
+            assert_eq!(read(at), who);
+            assert_eq!(read(&at.with_extension("lrc")), who, "its own lyrics");
+        }
+        assert_eq!(
+            std::fs::read_dir(&base)
+                .unwrap()
+                .flatten()
+                .filter(|e| { e.file_name().to_string_lossy().starts_with(".raag") })
+                .count(),
+            0
         );
         let _ = std::fs::remove_dir_all(&base);
     }

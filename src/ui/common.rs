@@ -389,6 +389,30 @@ impl CoverThumb {
         ctx.covers.with_thumb(t, self.px, later);
     }
 
+    /// This cover later on, if it's still there and shows the same thing.
+    pub fn still(&self) -> impl Fn() -> Option<CoverThumb> + 'static {
+        let mine = self.ticket.get();
+        let (frame, image, px, ticket, fader) = (
+            self.frame.downgrade(),
+            self.image.downgrade(),
+            self.px,
+            self.ticket.clone(),
+            self.fader.clone(),
+        );
+        move || {
+            if ticket.get() != mine {
+                return None;
+            }
+            Some(CoverThumb {
+                frame: frame.upgrade()?,
+                image: image.upgrade()?,
+                px,
+                ticket: ticket.clone(),
+                fader: fader.clone(),
+            })
+        }
+    }
+
     /// Starts a new load: shows the cover when it arrives, unless another
     /// load started since.
     fn later(&self) -> impl FnOnce(Option<&gdk::Texture>) + 'static {
@@ -446,6 +470,18 @@ impl CoverThumb {
 pub fn fmt_time(ms: u64) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// How long songs take together: "2 min 53 s", "38 min", "2 h 5 min".
+pub fn fmt_length(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..60 => format!("{s} s"),
+        60..600 if !s.is_multiple_of(60) => format!("{} min {} s", s / 60, s % 60),
+        60..3600 => format!("{} min", s / 60),
+        _ if (s % 3600) / 60 == 0 => format!("{} h", s / 3600),
+        _ => format!("{} h {} min", s / 3600, (s % 3600) / 60),
+    }
 }
 
 pub fn label(text: &str, classes: &[&str]) -> gtk::Label {

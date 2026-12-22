@@ -50,11 +50,7 @@ impl Ctx {
                 ctx.ui().toast(&title);
                 return;
             }
-            let toast = adw::Toast::builder()
-                .title(glib::markup_escape_text(&title))
-                .button_label("Undo")
-                .timeout(5)
-                .build();
+            let toast = crate::ui::common::undo_toast(&title);
             let c = ctx.clone();
             let done = RefCell::new(Some(done));
             toast.connect_button_clicked(move |_| {

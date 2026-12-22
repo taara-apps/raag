@@ -439,11 +439,7 @@ impl Ctx {
             Some(into) => format!("“{name}” now shows under “{into}”"),
             None => format!("“{name}” now shows under their singers"),
         };
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&text))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(&text);
         let (c, n) = (self.clone(), name.to_string());
         toast.connect_button_clicked(move |_| c.separate_artist(&n));
         let (name, into) = (name.to_string(), into.map(str::to_string));
@@ -458,14 +454,11 @@ impl Ctx {
         for n in &names {
             self.db.merge_artist(n, None);
         }
-        let toast = adw::Toast::builder()
-            .title(match names.len() {
-                1 => "Merged 1 artist".to_string(),
-                n => format!("Merged {n} artists"),
-            })
-            .button_label("Undo")
-            .timeout(8)
-            .build();
+        let toast = crate::ui::common::undo_toast(&match names.len() {
+            1 => "Merged 1 artist".to_string(),
+            n => format!("Merged {n} artists"),
+        });
+        toast.set_timeout(8);
         let c = self.clone();
         toast.connect_button_clicked(move |_| {
             for n in &names {
@@ -491,11 +484,7 @@ impl Ctx {
         self.save_folders();
         self.ui().folders_changed(self);
         let label = folder_label(&dir);
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!("Removed {label}")))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(&format!("Removed {label}"));
         let undone = Rc::new(Cell::new(false));
         let (c, u, d) = (self.clone(), undone.clone(), dir.clone());
         toast.connect_button_clicked(move |_| {
@@ -693,11 +682,7 @@ impl Ctx {
             if !placed.errors.is_empty() {
                 title = format!("{title} · {} already there", placed.errors.len());
             }
-            let toast = adw::Toast::builder()
-                .title(glib::markup_escape_text(&title))
-                .button_label("Undo")
-                .timeout(5)
-                .build();
+            let toast = crate::ui::common::undo_toast(&title);
             let c = ctx.clone();
             let placed = RefCell::new(Some(placed));
             toast.connect_button_clicked(move |_| {

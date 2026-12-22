@@ -7,15 +7,12 @@ use std::time::Instant;
 /// The last bit before it stops, getting quieter all the way.
 const FADE: Duration = Duration::from_secs(30);
 
-/// The choices, as the `app.sleep` action and the menus know them.
-pub const CHOICES: [(&str, &str); 6] = [
-    ("Off", "off"),
-    ("15 Minutes", "15"),
-    ("30 Minutes", "30"),
-    ("45 Minutes", "45"),
-    ("1 Hour", "60"),
-    ("End of This Song", "song"),
-];
+/// The times to pick from; any other can be set by hand.
+pub const CHOICES: [u32; 4] = [15, 30, 45, 60];
+/// The longest a timer can be: half a day.
+pub const MOST: u32 = 12 * 60;
+/// Where the last time set by hand is kept.
+const OWN: &str = "sleep.minutes";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum When {
@@ -28,9 +25,11 @@ pub(crate) enum When {
 #[derive(Default)]
 pub(crate) struct Sleep {
     when: Cell<When>,
-    /// The choice that's on ("off" when it's empty).
-    choice: Cell<&'static str>,
+    /// What was asked for, in minutes.
+    minutes: Cell<u32>,
     ticking: RefCell<Option<glib::SourceId>>,
+    /// The player's timer buttons, which show that it's on.
+    pub(crate) buttons: RefCell<Vec<glib::WeakRef<gtk::Button>>>,
 }
 
 /// How loud with `left` to go.
@@ -42,6 +41,15 @@ fn fade(left: Duration) -> f64 {
         .powi(2)
 }
 
+/// "45 min", "1 h 30 min".
+pub fn minutes(n: u32) -> String {
+    match (n / 60, n % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 /// "Music stops in 12 min".
 fn say(when: When, now: Instant) -> Option<String> {
     match when {
@@ -51,7 +59,7 @@ fn say(when: When, now: Instant) -> Option<String> {
             let left = at.saturating_duration_since(now).as_secs();
             Some(match left {
                 0..60 => "Music stops in under a minute".into(),
-                _ => format!("Music stops in {} min", left.div_ceil(60)),
+                _ => format!("Music stops in {}", minutes(left.div_ceil(60) as u32)),
             })
         }
     }
@@ -63,35 +71,69 @@ impl Ctx {
         say(self.sleep.when.get(), Instant::now())
     }
 
-    /// One of `CHOICES`, with Undo.
-    pub fn choose_sleep(self: &Rc<Self>, choice: &str) {
-        let Some((_, choice)) = CHOICES.iter().find(|(_, c)| *c == choice) else {
-            return;
-        };
-        let (before, was) = (self.sleep.when.get(), self.sleep.choice.get());
-        let when = match *choice {
-            "off" => When::Never,
-            "song" => When::SongEnds,
-            minutes => {
-                let minutes: u64 = minutes.parse().unwrap_or(30);
-                When::At(Instant::now() + Duration::from_secs(minutes * 60))
-            }
-        };
-        self.set_sleep(when, choice);
-        if when == When::Never && before == When::Never {
-            return;
-        }
-        let toast = crate::ui::common::undo_toast(
-            &say(when, Instant::now()).unwrap_or_else(|| "Sleep timer off".into()),
-        );
-        let ctx = self.clone();
-        toast.connect_button_clicked(move |_| ctx.set_sleep(before, was));
-        self.ui().add_toast(toast);
+    /// The minutes asked for, while a timer of minutes is on.
+    pub fn sleep_minutes(&self) -> Option<u32> {
+        matches!(self.sleep.when.get(), When::At(_)).then(|| self.sleep.minutes.get())
     }
 
-    fn set_sleep(self: &Rc<Self>, when: When, choice: &'static str) {
+    /// Whether the music stops after this song.
+    pub fn sleeps_after_song(&self) -> bool {
+        self.sleep.when.get() == When::SongEnds
+    }
+
+    /// How long until the music stops, and how much of the wait that is
+    /// (1 is all of it).
+    pub fn sleep_left(&self) -> Option<(Duration, f64)> {
+        let (left, all) = match self.sleep.when.get() {
+            When::Never => return None,
+            When::At(at) => (
+                at.saturating_duration_since(Instant::now()),
+                Duration::from_secs(self.sleep.minutes.get() as u64 * 60),
+            ),
+            When::SongEnds => {
+                let all = self.player.duration_ms();
+                let left = all.saturating_sub(self.player.position_ms());
+                (Duration::from_millis(left), Duration::from_millis(all))
+            }
+        };
+        let part = left.as_secs_f64() / all.as_secs_f64().max(1.0);
+        Some((left, part.clamp(0.0, 1.0)))
+    }
+
+    /// Stop the music in so many minutes.
+    pub fn sleep_in(self: &Rc<Self>, minutes: u32) {
+        let minutes = minutes.clamp(1, MOST);
+        self.sleep.minutes.set(minutes);
+        self.set_sleep(When::At(
+            Instant::now() + Duration::from_secs(minutes as u64 * 60),
+        ));
+    }
+
+    pub fn sleep_after_song(self: &Rc<Self>) {
+        self.set_sleep(When::SongEnds);
+    }
+
+    pub fn sleep_off(self: &Rc<Self>) {
+        self.set_sleep(When::Never);
+    }
+
+    /// The time last set by hand.
+    pub fn own_sleep(&self) -> u32 {
+        self.db
+            .setting(OWN)
+            .and_then(|m| m.parse().ok())
+            .unwrap_or(20)
+            .clamp(1, MOST)
+    }
+
+    /// A time set by hand: also there the next time.
+    pub fn sleep_own(self: &Rc<Self>, minutes: u32) {
+        self.db.set_setting(OWN, &minutes.to_string());
+        self.sleep_in(minutes);
+    }
+
+    fn set_sleep(self: &Rc<Self>, when: When) {
         self.sleep.when.set(when);
-        self.sleep.choice.set(choice);
         self.player.set_last_song(when == When::SongEnds);
         self.player.set_fade(1.0);
         if let Some(id) = self.sleep.ticking.take() {
@@ -106,21 +148,17 @@ impl Ctx {
     /// The music has stopped, or the timer was turned off.
     pub(crate) fn slept(self: &Rc<Self>) {
         crate::log::info("sleep timer: stopped the music");
-        self.set_sleep(When::Never, "off");
+        self.sleep_off();
     }
 
+    /// The player's buttons and its line over the title say so.
     fn sleep_changed(&self) {
-        let choice = match self.sleep.choice.get() {
-            "" => "off",
-            c => c,
-        };
-        if let Some(a) = self
-            .app
-            .lookup_action("sleep")
-            .and_downcast::<gio::SimpleAction>()
-        {
-            a.set_state(&choice.to_variant());
-        }
+        let line = self.sleep_line();
+        self.sleep.buttons.borrow_mut().retain(|b| {
+            let Some(b) = b.upgrade() else { return false };
+            crate::ui::sleep::show_state(&b, line.as_deref());
+            true
+        });
         self.ui().np.show_from(self);
     }
 
@@ -146,7 +184,7 @@ impl Ctx {
             self.player.set_fade(fade(left));
             Duration::from_millis(200)
         } else {
-            self.ui().np.show_from(self);
+            self.sleep_changed();
             let minute = left.as_secs() % 60;
             Duration::from_secs(minute.max(1)).min(left - FADE)
         };
@@ -181,6 +219,8 @@ mod tests {
         assert_eq!(after(900), "Music stops in 15 min");
         assert_eq!(after(841), "Music stops in 15 min");
         assert_eq!(after(60), "Music stops in 1 min");
+        assert_eq!(after(3600), "Music stops in 1 h");
+        assert_eq!(after(5400), "Music stops in 1 h 30 min");
         assert_eq!(after(20), "Music stops in under a minute");
         assert_eq!(say(When::Never, now), None);
         assert!(say(When::SongEnds, now).unwrap().contains("this song"));

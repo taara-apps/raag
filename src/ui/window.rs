@@ -1830,7 +1830,6 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     super::menus::hamburger(&menu_button);
     menu_button.set_menu_model(Some(&sidebar::main_menu()));
     if let Some(pop) = menu_button.popover().and_downcast::<gtk::PopoverMenu>() {
-        pop.add_css_class(super::menus::PLAIN);
         super::menus::dress(&pop);
     }
 
@@ -4832,18 +4831,6 @@ fn install_actions(ctx: &Rc<Ctx>) {
     });
     app.add_action(&repeat);
     set_mode_actions(ctx);
-    let sleep = gio::SimpleAction::new_stateful(
-        "sleep",
-        Some(glib::VariantTy::STRING),
-        &"off".to_variant(),
-    );
-    let c = ctx.clone();
-    sleep.connect_activate(move |_, p| {
-        if let Some(choice) = p.and_then(|v| v.str()) {
-            c.choose_sleep(choice);
-        }
-    });
-    app.add_action(&sleep);
     let album = gio::SimpleAction::new("album", Some(glib::VariantTy::STRING));
     let c = ctx.clone();
     album.connect_activate(move |_, p| {

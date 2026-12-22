@@ -34,6 +34,7 @@ pub mod search;
 pub mod seek;
 pub mod selection;
 pub mod sidebar;
+pub mod sleep;
 pub mod tageditor;
 pub mod tracktable;
 pub mod updates;

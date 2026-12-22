@@ -26,6 +26,7 @@ const PLAY: &str =
 /// The others below are Raag's own, on a 16-unit grid.
 fn taara(name: &str) -> Option<&'static str> {
     Some(match name {
+        "sleep" => "M12 7.5V12l3 2M20.5 12A8.5 8.5 0 1 1 12 3.5M16 3.5h4l-4 4.5h4",
         "home" => "M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z",
         "artist" => "M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4.5 20.5a7.5 7.5 0 0 1 15 0",
         "song" => {

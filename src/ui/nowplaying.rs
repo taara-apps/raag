@@ -177,6 +177,11 @@ impl NowPlaying {
         starts.append(&buttons(gtk::PackType::Start));
         starts.append(&down);
         let ends = gtk::Box::builder().valign(gtk::Align::Center).build();
+        ends.append(&super::sleep::button(
+            ctx,
+            gtk::PositionType::Bottom,
+            &["flat", "circular", "fb"],
+        ));
         ends.append(&more);
         ends.append(&buttons(gtk::PackType::End));
         head.set_start_widget(Some(&starts));

@@ -204,6 +204,8 @@ pub struct Ctx {
     rng: RefCell<fastrand::Rng>,
     company: companion::Company,
     pub(crate) sleep: sleep::Sleep,
+    /// What came with an update and hasn't been used yet.
+    pub(crate) fresh: crate::ui::fresh::Fresh,
     lyrics_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     roots: RefCell<Vec<PathBuf>>,
     scanning: Cell<bool>,
@@ -322,6 +324,7 @@ impl Ctx {
                 app: app.clone(),
                 library_was_empty: Cell::new(lib.tracks.is_empty()),
                 lib: RefCell::new(lib),
+                fresh: crate::ui::fresh::Fresh::load(&db, stats.total() == 0),
                 stats: RefCell::new(stats),
                 mixes: RefCell::default(),
                 paths,

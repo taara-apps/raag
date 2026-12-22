@@ -24,6 +24,8 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 lofty = "0.25.5"
 mpris-server = "0.11.0"
 notify = "8.2.1"
+# Already here through gtk; named for add_font_file (src/ui/font.rs).
+pango = { version = "0.21", features = ["v1_56"] }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 serde_json = "1.0.154"
 ureq = "3.5.0"

@@ -67,6 +67,19 @@ impl Ctx {
     /// The playing song, the queue or a setting changed: hear what's
     /// playing and what's next, if not heard yet.
     pub(crate) fn hear_shapes(self: &Rc<Self>) {
+        if self.hear() {
+            // Lyrics without times can be placed now.
+            let t = self
+                .player
+                .current()
+                .and_then(|id| self.lib.borrow().get(id).cloned());
+            self.ui().bar.set_lyrics(self, t.as_ref());
+        }
+    }
+
+    /// `hear_shapes` for a song that just started, whose lyrics are about to
+    /// be loaded anyway. True when the playing song's shape is news.
+    pub(crate) fn hear(self: &Rc<Self>) -> bool {
         let wanted: Vec<i64> = self
             .around()
             .into_iter()
@@ -108,24 +121,23 @@ impl Ctx {
                 });
             }
         }
-        self.show_shape();
+        self.show_shape()
     }
 
-    /// Give everyone the playing song's shape, as far as it's known.
-    fn show_shape(self: &Rc<Self>) {
+    /// Give everyone the playing song's shape, as far as it's known. True
+    /// when it's another one than before.
+    fn show_shape(&self) -> bool {
         let current = self.player.current();
         let shape = current.and_then(|id| self.shape(id));
         self.set_trims();
         let now = current.zip(shape.as_ref().map(Rc::as_ptr));
         if self.shape_shown.replace(now) == now {
-            return;
+            return false;
         }
         self.vibe.set_shape(shape.clone());
         self.ui().bar.set_shape(shape.clone());
         self.ui().np.set_shape(shape);
-        // Lyrics without times can be placed now.
-        let t = current.and_then(|id| self.lib.borrow().get(id).cloned());
-        self.ui().bar.set_lyrics(self, t.as_ref());
+        true
     }
 
     /// Tell the player what silence to skip.

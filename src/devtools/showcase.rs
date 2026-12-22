@@ -623,6 +623,12 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
                 eprintln!("showcase: put back {}", !left);
             }
         }
+        ui.go_root(ctx, "all");
+        ui.pull.debug_pull(170.0);
+        cam.page("pulled-down").await;
+        ui.pull.let_go(ctx);
+        wait(2500).await;
+        cam.page("looked-for-music").await;
     }
     // Compact mode, which phones leave alone.
     ctx.set_pref_bool("compact", true);

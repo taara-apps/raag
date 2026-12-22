@@ -616,6 +616,8 @@ heatmap:focus-visible { outline: none; }
 .lift-page { background-color: var(--window-bg-color); animation: appear 200ms cubic-bezier(.2,0,.2,1); }
 .lift-card { padding: 12px; border-radius: 16px; background-color: var(--t-raised); box-shadow: var(--t-shadow-3); animation: lift 350ms cubic-bezier(.2,0,.2,1); }
 @keyframes lift { from { transform: scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
+/* Pulled down from the top: looking for new music. */
+.pull { min-width: 20px; min-height: 20px; padding: 8px; border-radius: 9999px; background-color: var(--t-raised); box-shadow: var(--t-shadow-2); }
 
 /* A song in a list. */
 .song-line { padding: 8px 0; }

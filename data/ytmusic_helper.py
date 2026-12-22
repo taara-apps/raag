@@ -23,6 +23,13 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
+# In the RPM and the deb: the folder with the packages Raag brings along
+# (yt-dlp, ytmusicapi and theirs). Before the system's own, which may be
+# older or missing.
+BUNDLE = os.environ.get("RAAG_BUNDLE_DIR")
+if BUNDLE:
+    sys.path.insert(0, BUNDLE)
+
 # Where a yt-dlp the user downloaded is kept: one folder per version, and a
 # "current" file naming the one to use.
 TOOLS = os.environ.get("RAAG_TOOLS_DIR")
@@ -82,8 +89,8 @@ from yt_dlp.cookies import extract_cookies_from_browser  # noqa: E402
 from ytmusicapi import YTMusic  # noqa: E402
 
 ACCOUNT = os.environ.get("RAAG_ACCOUNT") == "1"
-# Inside the Flatpak: the JavaScript engine for YouTube's challenges
-# ("quickjs" and its path); elsewhere yt-dlp's default (Deno).
+# In the Flatpak and the packages: the JavaScript engine for YouTube's
+# challenges ("quickjs" and its path); elsewhere yt-dlp's default (Deno).
 JS_RUNTIME = os.environ.get("RAAG_JS_RUNTIME")
 JS_PATH = os.environ.get("RAAG_JS_PATH")
 BROWSER = os.environ.get("RAAG_BROWSER", "brave")
@@ -133,8 +140,8 @@ PLAYER_SCRIPT = "tv"
 def youtube_args(**more):
     """yt-dlp's YouTube settings. The player script is chosen only for the
     app's own copy: a downloaded one is newer, and may have a better pick."""
-    # Only the yt-dlp that came in the Flatpak (the one that runs with its
-    # bundled JavaScript engine) is told which player script to use. Any
+    # Only the yt-dlp that came with Raag (in the Flatpak or a package, the
+    # one that runs with a bundled JavaScript engine) is told which player script to use. Any
     # other yt-dlp (the install script's, gytmdl's) is newer or unknown, and
     # some versions don't have this choice at all: they pick for themselves.
     if TOOLS_IN_USE is None and JS_RUNTIME == "quickjs":

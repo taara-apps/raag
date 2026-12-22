@@ -32,6 +32,10 @@ pub enum Kind {
     Source,
     /// In `~/.local`, but not known which of the two.
     Local,
+    /// The `.rpm` from the release page.
+    Rpm,
+    /// The `.deb` from the release page.
+    Deb,
     /// The distro's own package.
     System,
     /// A development build or a `cargo run`: not something that updates.
@@ -39,7 +43,9 @@ pub enum Kind {
 }
 
 /// Which kind of install this is, from where the program is. `marker` is
-/// what the install scripts wrote in `~/.local/share/raag/install-kind`.
+/// what the install scripts wrote in `~/.local/share/raag/install-kind`, or
+/// for a program outside the home folder what its package says it is, in
+/// `/usr/lib/raag/package`.
 pub fn classify(exe: &Path, home: &Path, flatpak: bool, devel: bool, marker: Option<&str>) -> Kind {
     if devel {
         Kind::Development
@@ -52,7 +58,11 @@ pub fn classify(exe: &Path, home: &Path, flatpak: bool, devel: bool, marker: Opt
             _ => Kind::Local,
         }
     } else if exe.starts_with("/usr") || exe.starts_with("/opt") {
-        Kind::System
+        match marker.map(str::trim) {
+            Some("rpm") => Kind::Rpm,
+            Some("deb") => Kind::Deb,
+            _ => Kind::System,
+        }
     } else {
         Kind::Development
     }
@@ -62,7 +72,14 @@ pub fn classify(exe: &Path, home: &Path, flatpak: bool, devel: bool, marker: Opt
 pub fn kind() -> Kind {
     let home = gtk::glib::home_dir();
     let exe = std::env::current_exe().unwrap_or_default();
-    let marker = std::fs::read_to_string(gtk::glib::user_data_dir().join("raag/install-kind")).ok();
+    let marker = if exe.starts_with(&home) {
+        gtk::glib::user_data_dir().join("raag/install-kind")
+    } else {
+        crate::host::own_folder(&exe)
+            .unwrap_or_default()
+            .join("package")
+    };
+    let marker = std::fs::read_to_string(marker).ok();
     classify(
         &exe,
         &home,
@@ -181,6 +198,19 @@ struct Assets {
     install: Option<InstallFiles>,
 }
 
+/// The release's file for a kind of install; names as in
+/// `scripts/make-release.sh`.
+fn file_for(kind: Kind, version: &str, arch: &str) -> String {
+    match kind {
+        Kind::Flatpak => format!("raag-{version}.flatpak"),
+        Kind::Release | Kind::Local => format!("raag-{version}-{arch}-linux.tar.gz"),
+        Kind::Source => format!("raag-{version}.tar.gz"),
+        Kind::Rpm => format!("raag-{version}-{arch}.rpm"),
+        Kind::Deb => format!("raag-{version}-{arch}.deb"),
+        Kind::System | Kind::Development => String::new(),
+    }
+}
+
 /// The file to download for `kind` among the release's assets, with its
 /// size, and the sizes file if the release has one.
 fn pick_assets(release: &Value, kind: Kind, version: &str, arch: &str) -> Assets {
@@ -189,12 +219,7 @@ fn pick_assets(release: &Value, kind: Kind, version: &str, arch: &str) -> Assets
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let wanted = match kind {
-        Kind::Flatpak => format!("raag-{version}.flatpak"),
-        Kind::Release | Kind::Local => format!("raag-{version}-{arch}-linux.tar.gz"),
-        Kind::Source => format!("raag-{version}.tar.gz"),
-        Kind::System | Kind::Development => String::new(),
-    };
+    let wanted = file_for(kind, version, arch);
     let find = |name: &str| {
         assets
             .iter()
@@ -226,6 +251,7 @@ pub fn installed_from(sizes: &Value, kind: Kind) -> Option<u64> {
         Kind::Flatpak => "flatpak",
         Kind::Release | Kind::Local => "release",
         Kind::Source => "source",
+        Kind::Rpm | Kind::Deb => "package",
         _ => return None,
     };
     sizes.get(key)?.as_u64()
@@ -306,24 +332,28 @@ pub fn check(kind: Kind) -> Result<Found, String> {
 }
 
 /// What this copy takes on disk now, measured the way the release's sizes
-/// file measures a new one: the program file, or for a Flatpak all of the
-/// app's files.
+/// file measures a new one: the program file; for a Flatpak all of the
+/// app's files; for a package the program and what's in its own folder.
 pub fn installed_now(kind: Kind) -> Option<u64> {
+    let all_of = |dir: &Path| -> u64 {
+        walkdir::WalkDir::new(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum()
+    };
+    let program = || {
+        let exe = std::env::current_exe().ok()?;
+        let size = std::fs::metadata(&exe).ok()?.len();
+        Some((exe, size))
+    };
     match kind {
-        Kind::Flatpak => Some(
-            walkdir::WalkDir::new("/app")
-                .into_iter()
-                .flatten()
-                .filter_map(|e| e.metadata().ok())
-                .filter(|m| m.is_file())
-                .map(|m| m.len())
-                .sum(),
-        ),
-        Kind::Release | Kind::Local | Kind::Source => {
-            std::fs::metadata(std::env::current_exe().ok()?)
-                .ok()
-                .map(|m| m.len())
-        }
+        Kind::Flatpak => Some(all_of(Path::new("/app"))),
+        Kind::Release | Kind::Local | Kind::Source => program().map(|(_, size)| size),
+        Kind::Rpm | Kind::Deb => program()
+            .map(|(exe, size)| size + crate::host::own_folder(&exe).map_or(0, |d| all_of(&d))),
         Kind::System | Kind::Development => None,
     }
 }
@@ -699,11 +729,11 @@ pub struct HowTo {
 
 /// How to update, in the way this copy was installed.
 pub fn how_to(kind: Kind, update: &Update) -> HowTo {
-    let download = format!(
-        "raag-{}-{}-linux.tar.gz",
-        update.version,
-        std::env::consts::ARCH
-    );
+    let arch = std::env::consts::ARCH;
+    let file = match kind {
+        Kind::Rpm | Kind::Deb => file_for(kind, &update.version, arch),
+        _ => file_for(Kind::Release, &update.version, arch),
+    };
     match kind {
         Kind::Flatpak => HowTo {
             from: "Installed with Flatpak",
@@ -727,7 +757,7 @@ pub fn how_to(kind: Kind, update: &Update) -> HowTo {
         },
         Kind::Release => HowTo {
             from: "Installed from the download",
-            about: format!("This release has no file Raag can install by itself. If {download} is on the release page, you can install it by hand."),
+            about: format!("This release has no file Raag can install by itself. If {file} is on the release page, you can install it by hand."),
             steps: vec![
                 "Download it from the release page and unpack it",
                 "Run its install.sh, which offers to update this copy",
@@ -737,9 +767,22 @@ pub fn how_to(kind: Kind, update: &Update) -> HowTo {
         },
         Kind::Local => HowTo {
             from: "Installed in your home folder",
-            about: format!("If you built Raag yourself, run the command below in your Raag folder. If you installed the download, get {download} from the release page and run its install.sh."),
+            about: format!("If you built Raag yourself, run the command below in your Raag folder. If you installed the download, get {file} from the release page and run its install.sh."),
             steps: vec![],
             command: Some("git pull && ./scripts/install-local.sh".into()),
+        },
+        Kind::Rpm | Kind::Deb => HowTo {
+            from: "Installed from a package",
+            about: format!("Download {file} from the release page. Installing it updates this copy; your library and settings stay."),
+            steps: vec![
+                "Download it from the release page",
+                "Open it and choose Install, or use the command in your Downloads folder",
+                "Restart Raag when it’s done",
+            ],
+            command: Some(match kind {
+                Kind::Rpm => format!("sudo dnf install ./{file}"),
+                _ => format!("sudo apt install ./{file}"),
+            }),
         },
         Kind::System | Kind::Development => HowTo {
             from: "Installed by your distribution",
@@ -804,6 +847,15 @@ mod tests {
         assert_eq!(found(Kind::Release).download, Some(6_000_000));
         assert_eq!(found(Kind::Source).download, Some(1_300_000));
         assert_eq!(found(Kind::Source).installed, Some(21_000_000));
+        // The packages from the release page say how to install them.
+        for (kind, command) in [
+            (Kind::Rpm, "sudo dnf install ./raag-1.2.3-"),
+            (Kind::Deb, "sudo apt install ./raag-1.2.3-"),
+        ] {
+            let mut u = found(kind);
+            u.version = "1.2.3".into();
+            assert!(how_to(kind, &u).command.unwrap().starts_with(command));
+        }
         // A distro package is the distro's to download.
         assert_eq!(found(Kind::System).download, None);
         assert_eq!(found(Kind::System).installed, None);
@@ -907,6 +959,10 @@ mod tests {
             classify(Path::new("/usr/bin/raag"), home, false, false, None),
             Kind::System
         );
+        for (says, kind) in [("rpm\n", Kind::Rpm), ("deb\n", Kind::Deb)] {
+            let exe = Path::new("/usr/bin/raag");
+            assert_eq!(classify(exe, home, false, false, Some(says)), kind);
+        }
         assert_eq!(
             classify(
                 Path::new("/home/me/code/raag/target/release/raag"),

@@ -1,4 +1,4 @@
-//! The Orbit bar: on phones, the way around Raag floats at the bottom of
+//! The Orbit bar: on phones, the way around Raag is along the bottom of
 //! the window. Home, Search, Library and Playlists.
 
 use std::rc::Rc;
@@ -37,6 +37,7 @@ impl Orbit {
         .map(|(place, name, icon)| {
             let image = gtk::Image::from_icon_name(icon);
             image.set_pixel_size(20);
+            image.set_halign(gtk::Align::Center);
             let b = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .spacing(4)

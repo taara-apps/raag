@@ -2,6 +2,7 @@ pub mod backdrop;
 pub mod common;
 pub mod drop;
 pub mod eq;
+pub mod font;
 pub mod gestures;
 pub mod home;
 

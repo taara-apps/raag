@@ -203,7 +203,7 @@ pub struct Ctx {
     pub importing: Cell<bool>,
     rng: RefCell<fastrand::Rng>,
     company: companion::Company,
-    sleep: sleep::Sleep,
+    pub(crate) sleep: sleep::Sleep,
     lyrics_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     roots: RefCell<Vec<PathBuf>>,
     scanning: Cell<bool>,

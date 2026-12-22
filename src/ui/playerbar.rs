@@ -200,6 +200,11 @@ impl PlayerBar {
             .spacing(8)
             .valign(gtk::Align::Center)
             .build();
+        right.append(&super::sleep::button(
+            ctx,
+            gtk::PositionType::Top,
+            &["flat", "circular", "fb"],
+        ));
         right.append(&queue);
         right.append(&vol_btn);
 

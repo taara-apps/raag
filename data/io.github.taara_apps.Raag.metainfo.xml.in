@@ -90,6 +90,21 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.0" date="2026-12-22">
+      <description>
+        <p>A new look, an ear for music, and packages for Fedora, Ubuntu and Debian.</p>
+        <ul>
+          <li>The whole app is redrawn in Taara's own style, light and dark, with its own typeface and icons</li>
+          <li>Raag listens to your songs: it places lyrics that have no times, finds the chorus (Ctrl+J) and passes over long silence</li>
+          <li>The queue shows what's playing, what you added and what comes after</li>
+          <li>Artists have photos, and two spellings of one artist can be merged</li>
+          <li>New: playback speed, a compact mode, a sleep timer with your own times, a check-up for your library, and a calendar of the days you listened</li>
+          <li>Right-click Raag in the dock for Play or Pause, Next Song, Search and Shuffle All Songs</li>
+          <li>An RPM and a deb that bring everything Raag needs, YouTube Music's tools included</li>
+          <li>Fixed GNOME search finding nothing while Raag was closed, a freeze when the computer has no sound output, and a Raag without a window when it was opened again right after closing</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-12-06">
       <description>
         <p>Check for Updates can now install the update for you.</p>

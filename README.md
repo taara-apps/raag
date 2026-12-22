@@ -81,6 +81,8 @@ free and open source under the GNU General Public License, version 3 or later
 - Search, stream and download from YouTube Music without an account, or sign
   in through your browser for your likes, playlists and Premium quality. See
   [YouTube Music](#youtube-music).
+- Unofficial, and against YouTube's Terms of Service. Read the
+  [disclaimer](#disclaimer) before you turn it on.
 
 ## Install and run
 
@@ -479,7 +481,33 @@ Add `--no-youtube` to skip it. If you'd rather, a
   Outside the Flatpak, Chromium-based browsers also need `secretstorage`; the
   install scripts include it (with gytmdl: `pipx inject gytmdl secretstorage`).
 - Downloads go to `~/Music/Music Download/YouTube Music/`.
-- This is unofficial, and using it goes against YouTube's Terms of Service.
+
+### Disclaimer
+
+> [!IMPORTANT]
+> **Raag is not affiliated with YouTube.** It is an independent project, not
+> made, endorsed or supported by YouTube or Google. "YouTube" and "YouTube
+> Music" are trademarks of Google LLC, named here only to say what the feature
+> connects to.
+
+- **It goes against YouTube's Terms of Service.** They don't allow downloading,
+  or playing through unofficial apps like this one, without YouTube's
+  permission. If you sign in, YouTube could limit or close your account.
+- **The music belongs to the people who made it.** Raag gives you no rights to
+  any song. Only download what you're allowed to, such as your own uploads,
+  music in the public domain, or songs whose licence or owner permits it. Don't
+  share or sell the files.
+- **The law depends on where you live.** Streaming or downloading this way may
+  be against it. Checking that, and what you do with the feature, is up to you.
+- **Raag hosts no music.** It has no server. Your computer connects to YouTube
+  directly.
+- **It may stop working at any time,** whenever YouTube changes something. Like
+  the rest of Raag, it comes with [no warranty](#license).
+
+It's off until you turn it on, and Raag is a complete music player without it.
+If you enjoy an artist, buy their music or go and see them play.
+
+This is a plain explanation, not legal advice.
 
 ## Development
 

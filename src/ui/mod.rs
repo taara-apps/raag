@@ -8,6 +8,7 @@ pub mod eq;
 pub mod font;
 pub mod fullsheet;
 pub mod gestures;
+pub mod ground;
 pub mod home;
 pub mod icon_theme;
 pub mod letters;

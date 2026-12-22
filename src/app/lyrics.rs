@@ -203,12 +203,24 @@ impl Ctx {
         {
             return false;
         }
+        self.find_lyrics(t)
+    }
+
+    /// Look up this one song's lyrics now, because the person asked: also
+    /// with automatic lookups off or after one that failed, but never while
+    /// working offline. Returns whether a lookup is running.
+    pub fn find_lyrics(self: &Rc<Self>, t: &Track) -> bool {
+        if self.offline() {
+            return false;
+        }
         if !self.lyrics_pending.borrow_mut().insert(t.id) {
             return true;
         }
         let Some(path) = t.path.to_str().map(str::to_string) else {
+            self.lyrics_pending.borrow_mut().remove(&t.id);
             return false;
         };
+        self.lyrics_failed.borrow_mut().remove(&t.id);
         let q = lrc_query(t);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {

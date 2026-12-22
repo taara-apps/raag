@@ -34,8 +34,9 @@ free and open source under the GNU General Public License, version 3 or later
   tags, or found online: on lrclib.net, and on YouTube Music when it's on
   (songs downloaded from there get theirs straight away). Timed lyrics found
   online are saved beside the song as a `.lrc` file. When only plain lyrics
-  exist, Raag shows them with estimated timing.
-- Karaoke-style lyrics that move with the beat, and the line being sung in the
+  exist, Raag listens for the singing and places each line by ear (roughly:
+  expect a line to be a few seconds off).
+- Karaoke-style lyrics that move with the voice, and the line being sung in the
   player bar.
 - **Punjabi and Hindi in Latin letters.** Gurmukhi and Devanagari lyrics can be
   shown as "Hinglish" for people who speak the language but don't read the
@@ -56,7 +57,8 @@ free and open source under the GNU General Public License, version 3 or later
 - Learns from the songs you finish and skip with Next, by time of day, and
   fades old habits out over two weeks. Favourites count for a little more, and
   a song just played takes a few days' rest. That builds the Mixes, a smart
-  shuffle that avoids back-to-back artists, and "Keep the Music Going" radio
+  shuffle that avoids back-to-back artists and lets speed and energy flow
+  from song to song, and "Keep the Music Going" radio
   when the queue ends, with room in it for songs you rarely play.
 - Prefer your shuffle without opinions? Preferences → Playback → Plain Random
   Shuffle.
@@ -68,8 +70,11 @@ free and open source under the GNU General Public License, version 3 or later
 - Gapless playback, media keys and GNOME's media controls (MPRIS).
 - Audio Output panel: choose the output (PipeWire, including Bluetooth devices
   with their battery level), stereo or mono, balance and live level meters.
-- Seek bar styles: Line, Squiggle, Live bars (the real audio spectrum) and
-  Comet.
+- Seek bar styles: Line, Squiggle, Live bars (the real audio spectrum), Comet
+  and Song Shape (quiet and loud parts, with a dot at each chorus).
+- Ctrl+J jumps to the chorus, if the song has lyrics and repeats itself. Most
+  do.
+- Skips long silence where songs begin and end, but leaves albums alone.
 
 **YouTube Music (optional, off by default)**
 
@@ -267,16 +272,17 @@ Taara (तारा) is Hindi for "star": each app is one star, small on its own
 part of something bigger together. Raag (राग) is the melodic framework of
 Indian classical music.
 
-The brand is quiet on purpose. Inside the app, GNOME's own design language does
-the talking: Raag follows your accent colour, font and light or dark style, and
-uses libadwaita widgets as they come. Taara shows up in the app icon, the
+The brand is quiet on purpose. Raag is built from libadwaita widgets and wears
+Taara UI over them: ink instead of an accent colour, the Lexend typeface (it
+comes with Raag), round controls, and light or dark as your system says. Taara
+also shows up in the app icon, the
 developer name, the About dialog and the colours GNOME Software uses for the
 app's banner.
 
 The principles every Taara app follows:
 
-- **GNOME first.** The GNOME Human Interface Guidelines and libadwaita as it
-  comes. The brand never overrides the user's accent colour, fonts or style.
+- **GNOME first.** The GNOME Human Interface Guidelines and libadwaita's
+  widgets, in Taara's own colours and type. Light or dark is still yours.
 - **One job per app.** Raag plays your music completely, and nothing else.
 - **Yours, on your machine.** Data stays local by default. Smart features run
   on your computer, and the app says plainly when something goes online.
@@ -300,7 +306,7 @@ Raag differs from the kit in three ways, by the app owner's choice:
 
 - **Album Colours** (Preferences → General, off by default) tints the window
   from the playing album's cover and draws glowing backgrounds. With it off,
-  Raag looks like plain libadwaita.
+  Raag is ink on grey.
 - **The player bar** keeps the song card with the line being sung, the full
   set of controls, a seek line with times, the queue and volume.
 - **The sidebar** lists Songs, Albums, Artists and Favourites, then your
@@ -369,12 +375,13 @@ That keeps the window responsive without locks around shared state.
 
 - The window is `data/ui/window.blp`: toasts over everything, an
   `AdwBottomSheet` that holds the player bar and slides Now Playing up, and an
-  `AdwNavigationSplitView` with the sidebar and an `AdwNavigationView` of
+  `AdwOverlaySplitView` with the sidebar and an `AdwNavigationView` of
   pages. The top page has the round All/Mixes/Albums/Artists switch; album,
   artist and playlist pages push on top with their own header and Back.
-- Breakpoints at 860, 550 and 400sp: the player goes compact, the sidebar
-  collapses into a page and the switch shows icons, and the bar keeps only
-  play and pause. Raag works down to 360 × 294.
+- Breakpoints at 900, 600 and 400sp: below 900 the sidebar slides over the
+  page and the full player shows one thing at a time; below 600 there's a mini
+  player with the Orbit bar (Home, Search, Library, Playlists) under it; below
+  400 the mini player drops Next. Raag works down to 360 × 294.
 - Long lists (all songs, mixes, an artist's songs) are virtual `GtkListView`s
   and `GtkGridView`s, so only the rows on screen exist.
 - The animated parts (lyrics, seek bar styles, backgrounds) are drawn by hand

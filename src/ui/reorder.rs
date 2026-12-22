@@ -1,12 +1,11 @@
 //! Reordering a list by dragging (QueuePanel; playlists use it too): the row you hold lifts off
-//! as a tilted card that follows the pointer, the rows around it slide
-//! aside to open a slot where it would land, and letting go glides it into
-//! that slot. Holding it near the top or bottom scrolls the list. Alt+Up
+//! as a tilted card that follows the pointer, an ink line shows where it
+//! will land, and letting go glides it there. Holding it near the top or bottom scrolls the list. Alt+Up
 //! and Alt+Down move the focused row for keyboard users.
 //!
 //! The card is a picture of the row in a `GtkFixed` over the list, moved
-//! with a transform each frame; the rows make room with CSS transforms and
-//! a transition. Nothing is rebuilt until you let go.
+//! with a transform each frame, and so is the line. Nothing is rebuilt
+//! until you let go.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -26,9 +25,10 @@ struct Drag {
     /// Position (in the list) of the row being moved, and where it would go.
     from: usize,
     to: Cell<usize>,
-    /// Row height, and the list's first row's top in the scrolled content.
+    /// Row height, and each row's top in the scrolled content (they don't
+    /// follow on evenly: the queue has headings in between).
     h: f64,
-    top: f64,
+    tops: Vec<f64>,
     /// How far down the scrolled content the list starts (below a header).
     offset: f64,
     /// Where the pointer was, relative to the visible part of the list.
@@ -40,6 +40,8 @@ struct Drag {
     tick: RefCell<Option<gtk::TickCallbackId>>,
     /// The card, and how it sits: x, tilt, size, recent vertical speed.
     card: RefCell<Option<gtk::Picture>>,
+    /// Where it would land.
+    line: gtk::Box,
     x: Cell<f64>,
     w: Cell<f64>,
     angle: Cell<f64>,
@@ -99,20 +101,25 @@ impl Reorder {
     pub fn clear(self: &Rc<Self>) {
         // Rebuilt while showing (after a move, a song ending, a removal):
         // the new rows appear in place. Only a list appearing slides in.
-        let showing = !self.rows.borrow().is_empty() && self.list.is_mapped();
+        let showing = self.list.is_mapped();
         self.rebuilt_rows_settled.set(showing);
         self.end_drag(false);
         self.rows.borrow_mut().clear();
         self.keys.borrow_mut().clear();
     }
 
+    /// A row rebuilt in place shouldn't slide in again.
+    pub fn settle_row(&self, row: &gtk::ListBoxRow) {
+        if self.rebuilt_rows_settled.get() {
+            row.add_css_class("settled");
+        }
+    }
+
     /// Make `row` (just appended to the list) movable; `key` is its place
     /// in the underlying list, passed to `on_move`.
     pub fn add(self: &Rc<Self>, row: &gtk::ListBoxRow, key: usize) {
         let pos = self.rows.borrow().len();
-        if self.rebuilt_rows_settled.get() {
-            row.add_css_class("settled");
-        }
+        self.settle_row(row);
         self.rows.borrow_mut().push(row.clone());
         self.keys.borrow_mut().push(key);
 
@@ -123,7 +130,9 @@ impl Reorder {
             let touch = g
                 .device()
                 .is_some_and(|d| d.source() == gdk::InputSource::Touchscreen);
-            if touch && x > 44.0 {
+            // It sits at the row's right end.
+            let width = g.widget().map_or(0.0, |w| w.width() as f64);
+            if touch && x < width - 44.0 {
                 g.set_state(gtk::EventSequenceState::Denied);
                 return;
             }
@@ -177,9 +186,7 @@ impl Reorder {
 
     fn begin(&self, pos: usize, y: f64) {
         let rows = self.rows.borrow();
-        let (Some(row), Some(first)) = (rows.get(pos), rows.first()) else {
-            return;
-        };
+        let Some(row) = rows.get(pos) else { return };
         let top_of = |r: &gtk::ListBoxRow| {
             r.compute_point(&self.list, &graphene::Point::new(0.0, 0.0))
                 .map_or(0.0, |p| p.y() as f64)
@@ -196,13 +203,14 @@ impl Reorder {
             from: pos,
             to: Cell::new(pos),
             h,
-            top: offset + top_of(first),
+            tops: rows.iter().map(|r| offset + top_of(r)).collect(),
             offset,
             view_y: Cell::new(view_y),
             grab: y,
             lifted: Cell::new(false),
             tick: RefCell::default(),
             card: RefCell::default(),
+            line: drop_line(),
             x: Cell::new(0.0),
             w: Cell::new(row.width() as f64),
             angle: Cell::new(0.0),
@@ -241,31 +249,10 @@ impl Reorder {
         self.run();
     }
 
-    /// Lift the held row and write the moves for this row height.
+    /// Lift the held row: its place stays, faded, and the card floats.
     fn lift(&self) {
         let drag = self.drag.borrow();
         let Some(d) = drag.as_ref() else { return };
-        let n = self.rows.borrow().len() as i64;
-        // The rows ease aside; the held row's place becomes an empty slot
-        // that moves (quicker) to where the card would land.
-        let mut css = format!(
-            ".reordering > row {{ transition: transform 240ms cubic-bezier(.25,.8,.25,1); animation: none; }}\n\
-             .reordering > row.shift-up {{ transform: translateY(-{h}px); }}\n\
-             .reordering > row.shift-down {{ transform: translateY({h}px); }}\n\
-             .reordering > row.lifted {{ transition: transform 200ms cubic-bezier(.25,.8,.25,1); \
-               background-color: alpha(currentColor, 0.07); }}\n\
-             .reordering > row.lifted > * {{ opacity: 0; }}\n",
-            h = d.h
-        );
-        for k in -n..=n {
-            css.push_str(&format!(
-                ".reordering > row.lifted.at{}{} {{ transform: translateY({}px); }}\n",
-                if k < 0 { "m" } else { "p" },
-                k.abs(),
-                k as f64 * d.h
-            ));
-        }
-        self.css.load_from_string(&css);
         self.list.add_css_class("reordering");
         let rows = self.rows.borrow();
         let Some(r) = rows.get(d.from) else { return };
@@ -283,10 +270,14 @@ impl Reorder {
             .map_or(0.0, |p| p.x() as f64);
         d.x.set(x);
         d.w.set(r.width() as f64);
+        d.line
+            .set_size_request((r.width() - 16).max(8), LINE as i32);
+        d.line.set_visible(false);
         self.layer.put(&card, 0.0, 0.0);
+        // Over the card, or it would hide the line it's about to land on.
+        self.layer.put(&d.line, 0.0, 0.0);
         d.card.replace(Some(card));
         r.add_css_class("lifted");
-        r.add_css_class("atp0");
         drop(rows);
         drop(drag);
         self.draw_card();
@@ -309,6 +300,12 @@ impl Reorder {
             d.angle.get(),
             d.scale.get(),
         );
+        // The line sits on the edge the row would land at.
+        let (from, to) = (d.from, d.to.get());
+        d.line.set_visible(to != from);
+        let edge = d.tops[to] + if to > from { d.h } else { 0.0 };
+        let y = edge - self.scroller.vadjustment().value();
+        self.layer.move_(&d.line, d.x.get() + 8.0, y - LINE / 2.0);
     }
 
     /// Each frame while held: ease the tilt and size, scroll at the edges.
@@ -353,32 +350,12 @@ impl Reorder {
         d.tick.replace(Some(id));
     }
 
-    /// Snap the held row to the slot under the pointer and make room there.
+    /// Pick the slot under the card.
     fn place(&self) {
         let drag = self.drag.borrow();
         let Some(d) = drag.as_ref() else { return };
-        let rows = self.rows.borrow();
-        // The slot under the card's middle.
-        let list_y = d.view_y.get() - d.grab + d.h / 2.0 + self.scroller.vadjustment().value();
-        let slot = ((list_y - d.top) / d.h).floor().max(0.0) as usize;
-        let to = slot.min(rows.len().saturating_sub(1));
-        let old = d.to.replace(to);
-        if old == to {
-            return;
-        }
-        let from = d.from;
-        for (i, r) in rows.iter().enumerate() {
-            if i == from {
-                let class = |k: i64| format!("at{}{}", if k < 0 { "m" } else { "p" }, k.abs());
-                r.remove_css_class(&class(old as i64 - from as i64));
-                r.add_css_class(&class(to as i64 - from as i64));
-                continue;
-            }
-            let up = from < to && i > from && i <= to;
-            let down = to < from && i >= to && i < from;
-            set_class(r, "shift-up", up);
-            set_class(r, "shift-down", down);
-        }
+        let y = d.view_y.get() - d.grab + self.scroller.vadjustment().value();
+        d.to.set(nearest(&d.tops, y));
     }
 
     fn end_drag(self: &Rc<Self>, drop: bool) {
@@ -390,13 +367,16 @@ impl Reorder {
             return;
         }
         let to = if drop { d.to.get() } else { d.from };
+        if d.line.parent().is_some() {
+            self.layer.remove(&d.line);
+        }
         let Some(card) = d.card.take() else {
             self.settle(d.from, to, None);
             return;
         };
         // Glide into the slot and straighten, then settle.
         let from_y = d.view_y.get() - d.grab;
-        let slot_y = d.top + to as f64 * d.h - self.scroller.vadjustment().value();
+        let slot_y = d.tops[to] - self.scroller.vadjustment().value();
         let (x, w, h, angle, scale) = (d.x.get(), d.w.get(), d.h, d.angle.get(), d.scale.get());
         let layer = self.layer.clone();
         let c2 = card.clone();
@@ -423,9 +403,8 @@ impl Reorder {
         anim.play();
     }
 
-    /// Back to rest. On a move, everything stays exactly as it looks
-    /// (card in its slot, rows aside) until the list is rebuilt in the new
-    /// order, so nothing jumps back for a frame.
+    /// Back to rest. On a move, the card stays in its slot until the list is
+    /// rebuilt in the new order, so nothing jumps back for a frame.
     fn settle(&self, from: usize, to: usize, card: Option<gtk::Picture>) {
         let keys = self.keys.borrow().clone();
         let moved = (to != from)
@@ -438,7 +417,6 @@ impl Reorder {
         let on_move = self.on_move.clone();
         let (list, layer) = (self.list.clone(), self.layer.clone());
         let rows: Vec<gtk::ListBoxRow> = self.rows.borrow().clone();
-        let css = self.css.clone();
         // After this drag's handlers return: the move rebuilds the list.
         glib::idle_add_local_once(move || {
             on_move(f, t);
@@ -449,9 +427,8 @@ impl Reorder {
             // If the list wasn't rebuilt (Up Next out of sight), the old
             // rows come back to rest.
             for r in rows.iter().filter(|r| r.parent().is_some()) {
-                clear_moves(r);
+                r.remove_css_class("lifted");
             }
-            css.load_from_string("");
         });
     }
 
@@ -459,12 +436,11 @@ impl Reorder {
     fn rest(&self, card: Option<gtk::Picture>) {
         self.list.remove_css_class("reordering");
         for r in self.rows.borrow().iter() {
-            clear_moves(r);
+            r.remove_css_class("lifted");
         }
         if let Some(c) = card {
             self.layer.remove(&c);
         }
-        self.css.load_from_string("");
     }
 
     /// Alt+Up / Alt+Down: the row and its neighbour trade places (an
@@ -524,13 +500,18 @@ impl Reorder {
         let keys = self.keys.borrow().clone();
         if let (Some(f), Some(t)) = (keys.get(from), keys.get(to)) {
             let (f, t) = (*f, *t);
+            // Nothing moves under the focus, so say it.
+            self.list.announce(
+                &format!("Moved to {} of {}", to + 1, keys.len()),
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
             let on_move = self.on_move.clone();
             glib::idle_add_local_once(move || on_move(f, t));
         }
     }
 }
 
-/// The styles that move rows aside. One for every list (only one drag runs at
+/// The styles that swap two rows. One for every list (only one move runs at
 /// a time), emptied after each so nothing carries over to the next list.
 fn moves_css() -> gtk::CssProvider {
     thread_local! {
@@ -549,12 +530,37 @@ fn moves_css() -> gtk::CssProvider {
     CSS.with(Clone::clone)
 }
 
-fn clear_moves(r: &gtk::ListBoxRow) {
-    for c in r.css_classes() {
-        if c.starts_with("at") || c == "lifted" || c == "shift-up" || c == "shift-down" {
-            r.remove_css_class(&c);
-        }
+/// The place in `tops` (in order, top to bottom) nearest to `y`.
+fn nearest(tops: &[f64], y: f64) -> usize {
+    let after = tops.partition_point(|t| *t < y);
+    match after {
+        0 => 0,
+        n if n == tops.len() => n - 1,
+        n if y - tops[n - 1] <= tops[n] - y => n - 1,
+        n => n,
     }
+}
+
+/// How tall the drop line's box is (its dot; the line itself is 2 px).
+const LINE: f64 = 8.0;
+
+/// Where the row will land: a 2 px ink line with a dot at its start.
+fn drop_line() -> gtk::Box {
+    let line = gtk::Box::builder().css_classes(["drop-line"]).build();
+    line.append(
+        &gtk::Box::builder()
+            .css_classes(["start"])
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    line.append(
+        &gtk::Box::builder()
+            .css_classes(["line"])
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    line
 }
 
 #[cfg(feature = "devtools")]
@@ -601,10 +607,19 @@ fn place_card(
     layer.set_child_transform(card, Some(&t));
 }
 
-fn set_class(w: &impl IsA<gtk::Widget>, class: &str, on: bool) {
-    if on {
-        w.add_css_class(class);
-    } else {
-        w.remove_css_class(class);
+#[cfg(test)]
+mod tests {
+    use super::nearest;
+
+    #[test]
+    fn a_heading_between_rows_is_jumped_over() {
+        // Two rows, a heading, two more.
+        let tops = [0.0, 56.0, 140.0, 196.0];
+        assert_eq!(nearest(&tops, -50.0), 0);
+        assert_eq!(nearest(&tops, 20.0), 0);
+        assert_eq!(nearest(&tops, 40.0), 1);
+        assert_eq!(nearest(&tops, 97.0), 1);
+        assert_eq!(nearest(&tops, 99.0), 2);
+        assert_eq!(nearest(&tops, 900.0), 3);
     }
 }

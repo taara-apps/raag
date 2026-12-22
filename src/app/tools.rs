@@ -14,15 +14,26 @@ impl Ctx {
     }
 
     /// `by_main_artist`: one folder per artist, collaborations included,
-    /// using the library's spelling of each name.
-    pub fn organize_plan(&self, by_main_artist: bool) -> organize::Plan {
-        let rows = self.db.load_tracks().unwrap_or_default();
+    /// using the library's spelling of each name. Worked out off the main
+    /// thread: it looks at every file.
+    pub async fn organize_plan(&self, by_main_artist: bool) -> organize::Plan {
         let main = if by_main_artist {
-            organize::main_artists(&self.lib.borrow())
+            crate::debug::timed("organize: main artists", || {
+                organize::main_artists(&self.lib.borrow())
+            })
         } else {
             Default::default()
         };
-        organize::plan(&rows, &self.organize_base(), &self.roots.borrow(), &main)
+        let (db, base) = (self.paths.db.clone(), self.organize_base());
+        let roots = self.roots.borrow().clone();
+        gio::spawn_blocking(move || organize::plan(&rows_of(&db), &base, &roots, &main))
+            .await
+            .unwrap_or_else(|_| organize::Plan {
+                base: PathBuf::new(),
+                moves: Vec::new(),
+                fixes: Vec::new(),
+                in_place: 0,
+            })
     }
 
     /// Before a tool touches files: nothing else may be moving them.
@@ -41,22 +52,71 @@ impl Ctx {
     }
 
     pub fn organize(self: &Rc<Self>, plan: organize::Plan, fix_tags: bool) {
-        if !self.start_tool() {
-            return;
+        if self.start_tool() {
+            self.move_songs(plan, fix_tags, false);
         }
+    }
+
+    /// Where the songs were before Organize Library last moved them.
+    fn organized_file(&self) -> PathBuf {
+        self.paths.db.with_file_name("organized.json")
+    }
+
+    /// How many songs Undo would put back, when there's anything to undo.
+    pub fn organized(&self) -> Option<usize> {
+        Some(read_moved(&self.organized_file())?.1.len())
+    }
+
+    /// Put the songs Organize Library last moved back where they were. Tags
+    /// it filled in stay.
+    pub fn undo_organize(self: &Rc<Self>) {
+        let ctx = self.clone();
+        glib::spawn_future_local(async move {
+            // It looks through the folders right after moving; that's soon
+            // over.
+            while ctx.scanning.get() {
+                glib::timeout_future(Duration::from_millis(200)).await;
+            }
+            if !ctx.start_tool() {
+                return;
+            }
+            let (db, file) = (ctx.paths.db.clone(), ctx.organized_file());
+            let plan = gio::spawn_blocking(move || {
+                let (base, moved) = read_moved(&file)?;
+                Some(organize::plan_back(&rows_of(&db), &base, &moved))
+            })
+            .await
+            .ok()
+            .flatten();
+            match plan {
+                Some(plan) => ctx.move_songs(plan, false, true),
+                None => {
+                    ctx.end_tool();
+                    ctx.ui().toast("There’s nothing to put back");
+                }
+            }
+        });
+    }
+
+    /// Move songs as planned, once `start_tool` said yes. `back` when this
+    /// is the undoing.
+    fn move_songs(self: &Rc<Self>, plan: organize::Plan, fix_tags: bool, back: bool) {
         // Our own moves would trigger rescans halfway through.
         self.watcher.replace(None);
-        self.ui()
-            .set_task(Some(("Organizing your library…".into(), 0.0)));
+        let doing = if back { "Putting back" } else { "Organizing" };
+        self.ui().set_task(Some((format!("{doing} songs…"), 0.0)));
         let (tx, rx) = async_channel::unbounded();
         let db = self.paths.db.clone();
+        let base = plan.base.clone();
         std::thread::spawn(move || organize::apply(plan, fix_tags, db, tx));
         let ctx = self.clone();
         glib::spawn_future_local(async move {
+            let mut undo = false;
+            let mut msg = String::new();
             while let Ok(ev) = rx.recv().await {
                 match ev {
                     organize::Event::Progress { done, total } => {
-                        let text = format!("Organizing {done} of {total}");
+                        let text = format!("{doing} {done} of {total}");
                         ctx.ui()
                             .set_task(Some((text, done as f64 / total.max(1) as f64)));
                     }
@@ -65,21 +125,30 @@ impl Ctx {
                         tagged,
                         errors,
                     } => {
-                        let mut msg = match (moved, tagged) {
+                        let songs = crate::ui::widgets::plural(moved.len(), "song");
+                        msg = match (moved.len(), tagged) {
+                            (0, _) if back => "No songs could be put back".to_string(),
+                            (_, _) if back => format!("Put {songs} back"),
                             (0, 0) => "Nothing needed tidying".to_string(),
-                            (m, 0) => {
-                                format!("Organized {}", crate::ui::widgets::plural(m, "song"))
-                            }
-                            (m, t) => format!(
-                                "Organized {} · filled in tags for {t}",
-                                crate::ui::widgets::plural(m, "song")
-                            ),
+                            (_, 0) => format!("Organized {songs}"),
+                            (_, t) => format!("Organized {songs} · filled in tags for {t}"),
                         };
                         if let Some(e) = errors.first() {
                             crate::log::warn(&format!("organize: {}", errors.join("\n")));
                             msg = format!("{msg} · {} couldn’t be moved ({e})", errors.len());
                         }
-                        ctx.ui().toast(&msg);
+                        let file = ctx.organized_file();
+                        if back {
+                            // Some couldn't go back (their disk is away, say):
+                            // they can be tried again.
+                            if errors.is_empty() {
+                                let _ = std::fs::remove_file(&file);
+                            }
+                        } else if !moved.is_empty() {
+                            undo = write_moved(&file, &base, &moved)
+                                .inspect_err(|e| crate::log::warn(&format!("organize: {e}")))
+                                .is_ok();
+                        }
                         break;
                     }
                 }
@@ -90,6 +159,16 @@ impl Ctx {
             }
             ctx.reload_library();
             ctx.scan();
+            if undo {
+                let toast = crate::ui::common::undo_toast(&msg);
+                // Many songs have moved: time to take that in.
+                toast.set_timeout(15);
+                let c = ctx.clone();
+                toast.connect_button_clicked(move |_| c.undo_organize());
+                ctx.ui().add_toast(toast);
+            } else {
+                ctx.ui().toast(&msg);
+            }
         });
     }
 
@@ -349,5 +428,55 @@ impl Ctx {
                 ctx.ui().bar.set_lyrics(&ctx, cur.as_ref());
             }
         });
+    }
+}
+
+/// The library's songs, read on another thread.
+fn rows_of(db: &std::path::Path) -> Vec<crate::library::db::TrackRow> {
+    Db::open(db)
+        .and_then(|db| db.load_tracks())
+        .unwrap_or_default()
+}
+
+type Moved = Vec<(PathBuf, PathBuf)>;
+
+fn write_moved(
+    file: &std::path::Path,
+    base: &std::path::Path,
+    moved: &Moved,
+) -> std::io::Result<()> {
+    let json = serde_json::json!({ "base": base, "moved": moved });
+    let half = file.with_extension("part");
+    std::fs::write(&half, json.to_string())?;
+    std::fs::rename(half, file)
+}
+
+fn read_moved(file: &std::path::Path) -> Option<(PathBuf, Moved)> {
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let path = |v: &serde_json::Value| Some(PathBuf::from(v.as_str()?));
+    let moved: Moved = json["moved"]
+        .as_array()?
+        .iter()
+        .filter_map(|m| Some((path(&m[0])?, path(&m[1])?)))
+        .collect();
+    (!moved.is_empty()).then_some((path(&json["base"])?, moved))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moves_are_remembered() {
+        let file = std::env::temp_dir().join(format!("raag-moved-{}.json", std::process::id()));
+        let moved = vec![(
+            PathBuf::from("/m/a “b”\n.m4a"),
+            PathBuf::from("/m/ਗੀਤ/01 b.m4a"),
+        )];
+        write_moved(&file, std::path::Path::new("/m"), &moved).unwrap();
+        assert_eq!(read_moved(&file), Some((PathBuf::from("/m"), moved)));
+        std::fs::write(&file, "{half").unwrap();
+        assert_eq!(read_moved(&file), None);
+        std::fs::remove_file(&file).unwrap();
     }
 }

@@ -37,7 +37,8 @@ pub enum Event {
         total: usize,
     },
     Done {
-        moved: usize,
+        /// Where each song was, and where it is now.
+        moved: Vec<(PathBuf, PathBuf)>,
         tagged: usize,
         errors: Vec<String>,
     },
@@ -179,6 +180,27 @@ pub fn plan(
     }
 }
 
+/// Everything `moved` back to where it was. Songs that have since gone
+/// somewhere else stay there.
+pub fn plan_back(rows: &[TrackRow], base: &Path, moved: &[(PathBuf, PathBuf)]) -> Plan {
+    let ids: HashMap<&str, i64> = rows.iter().map(|r| (r.path.as_str(), r.id)).collect();
+    Plan {
+        base: base.to_path_buf(),
+        moves: moved
+            .iter()
+            .filter_map(|(was, is)| {
+                Some(Move {
+                    id: *ids.get(is.to_str()?)?,
+                    from: is.clone(),
+                    to: was.clone(),
+                })
+            })
+            .collect(),
+        fixes: Vec::new(),
+        in_place: 0,
+    }
+}
+
 /// Track id → the artist whose folder it belongs in: the first album artist,
 /// spelled the way the library spells them, so "Billa Sonipat Ala & Deepty"
 /// and "Billa Sonipat Aala" both land in "Billa Sonipat Ala".
@@ -225,7 +247,7 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
         Ok(db) => db,
         Err(e) => {
             let _ = tx.send_blocking(Event::Done {
-                moved: 0,
+                moved: Vec::new(),
                 tagged: 0,
                 errors: vec![e.to_string()],
             });
@@ -262,7 +284,7 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
             staged.insert(m.id, tmp);
         }
     }
-    let mut moved = 0;
+    let mut moved = Vec::new();
     let mut old_dirs: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
     for m in &plan.moves {
         let src = staged.get(&m.id).unwrap_or(&m.from);
@@ -287,7 +309,7 @@ pub fn apply(plan: Plan, fix_tags: bool, db_path: PathBuf, tx: async_channel::Se
             errors.push(format!("{}: {e}", file_name(&m.from)));
             continue;
         }
-        moved += 1;
+        moved.push((m.from.clone(), m.to.clone()));
         let (old, new) = (src.to_string_lossy(), m.to.to_string_lossy());
         if let Err(e) = db.move_track(m.id, &old, &new) {
             errors.push(format!("{}: {e}", file_name(&m.to)));
@@ -438,8 +460,9 @@ mod tests {
                 done = Some((moved, errors));
             }
         }
-        assert_eq!(done, Some((1, vec![])));
         let new = base.join("Artist/Album/03 Song.m4a");
+        let moved = vec![(PathBuf::from(&a), new.clone())];
+        assert_eq!(done, Some((moved.clone(), vec![])));
         assert_eq!(std::fs::read_to_string(&new).unwrap(), "a.m4a");
         assert!(new.with_extension("lrc").exists());
         assert!(base.join("Artist/Album/cover.jpg").exists());
@@ -450,6 +473,57 @@ mod tests {
             (id, new.to_str().unwrap())
         );
         assert_eq!(db.load_favs(), vec![new.to_string_lossy().into_owned()]);
+
+        // Undo: all of it back, folders too.
+        let gone = (base.join("was.m4a"), base.join("somewhere else.m4a"));
+        let p = plan_back(&rows, &base, &[moved[0].clone(), gone]);
+        assert_eq!(p.moves.len(), 1);
+        let (tx, rx) = async_channel::unbounded();
+        apply(p, false, db_path, tx);
+        while rx.try_recv().is_ok() {}
+        for f in ["a.m4a", "a.lrc", "cover.jpg"] {
+            assert_eq!(std::fs::read_to_string(messy.join(f)).unwrap(), f);
+        }
+        assert!(!base.join("Artist").exists());
+        assert_eq!(db.load_favs(), vec![a.clone()]);
+        assert_eq!(db.load_tracks().unwrap()[0].path, a);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_song_that_could_not_go_back_can_later() {
+        let base = std::env::temp_dir().join(format!("raag-organize-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("new")).unwrap();
+        let db_path = base.join("test.db");
+        let db = Db::open(&db_path).unwrap();
+        let mut moved = Vec::new();
+        for n in ["1.m4a", "2.m4a"] {
+            let (was, is) = (base.join(n), base.join("new").join(n));
+            std::fs::write(&is, n).unwrap();
+            db.upsert(&row(0, is.to_str().unwrap(), n, "Artist", "Album", 1))
+                .unwrap();
+            moved.push((was, is));
+        }
+        let undo = || {
+            let p = plan_back(&db.load_tracks().unwrap(), &base, &moved);
+            let (tx, rx) = async_channel::unbounded();
+            apply(p, false, db_path.clone(), tx);
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .find_map(|ev| match ev {
+                    Event::Done { moved, errors, .. } => Some((moved.len(), errors.len())),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // Somebody put a file where the first one was.
+        std::fs::write(&moved[0].0, "theirs").unwrap();
+        assert_eq!(undo(), (1, 1));
+        assert_eq!(std::fs::read_to_string(&moved[0].0).unwrap(), "theirs");
+        assert_eq!(std::fs::read_to_string(&moved[0].1).unwrap(), "1.m4a");
+        std::fs::remove_file(&moved[0].0).unwrap();
+        assert_eq!(undo(), (1, 0), "only the one that was left");
+        assert_eq!(std::fs::read_to_string(&moved[0].0).unwrap(), "1.m4a");
         let _ = std::fs::remove_dir_all(&base);
     }
 

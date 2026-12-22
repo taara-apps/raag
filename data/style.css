@@ -13,7 +13,8 @@
   --accent-color: #241f31;
   --window-bg-color: #f1f3f5;
   --window-fg-color: #182431;
-  --view-bg-color: #ffffff;
+  /* What a page lies on, and what cards on it are. */
+  --view-bg-color: #f1f3f5;
   --view-fg-color: #182431;
   --headerbar-bg-color: #f1f3f5;
   --headerbar-backdrop-color: #f1f3f5;
@@ -48,8 +49,12 @@
   /* Now Playing's ground, and the knob of a switch that's off. */
   --t-raised: #ffffff;
   --t-knob: #ffffff;
+  /* The hairline round a card made of rows, where a shadow can't go. */
+  --t-edge: alpha(#182431, 0.05);
   --t-thumb: #ffffff;
   --t-thumb-edge: #8a939c;
+  /* Behind a dialog. */
+  --t-scrim: alpha(#182431, 0.32);
   --t-inkline: #2b2833;
   --t-shadow-1: 0 1px 3px alpha(#182431, 0.06), 0 6px 18px alpha(#182431, 0.07);
   --t-shadow-2: 0 4px 12px alpha(#182431, 0.08), 0 16px 40px alpha(#182431, 0.10);
@@ -65,7 +70,7 @@ window, tooltip, popover, popover.background { font-family: "Lexend", sans-serif
 window, popover, popover.background { font-size: 14px; }
 .monospace, textview.monospace { font-family: monospace; }
 .title-1 { font-size: 32px; font-weight: 400; }
-.title-2, .title-3, .title-4, .heading { font-size: 16px; font-weight: 700; }
+.title-2, .title-3, .title-4, .heading { font-size: 16px; font-weight: 600; }
 .caption, .caption-heading { font-size: 12px; }
 /* A real grey that stays readable (4.5:1 or more), not see-through text. */
 .dimmed, .dim-label, .subtitle, row label.subtitle { opacity: 1; color: var(--t-text2); }
@@ -79,19 +84,29 @@ button.image-text-button, button.text-button.image-button { padding-left: 12px; 
 button.image-text-button > box { border-spacing: 0; }
 button.image-text-button > box > label { padding: 0; }
 button.pill { padding: 12px 24px; }
+/* An ordinary button is a quiet fill. */
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action), button.image-text-button:not(.flat):not(.suggested-action):not(.destructive-action), button.lg.circular:not(.suggested-action),
+.dhead button.circular:not(.flat):not(.suggested-action), .dhead menubutton.circular:not(.flat) > button,
+.select-bar menubutton:not(.flat) > button { background-color: var(--t-fill); }
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):hover, button.image-text-button:not(.flat):not(.suggested-action):not(.destructive-action):hover, button.lg.circular:not(.suggested-action):hover,
+.dhead button.circular:not(.flat):not(.suggested-action):hover, .dhead menubutton.circular:not(.flat) > button:hover,
+.select-bar menubutton:not(.flat) > button:hover { background-color: var(--t-tint); }
 .linked > button { border-radius: 0; }
 .linked > button:first-child { border-radius: 9999px 0 0 9999px; }
 .linked > button:last-child { border-radius: 0 9999px 9999px 0; }
 row button.flat:hover, headerbar button.flat:hover { background-color: var(--t-hover); }
-/* Back is a filled circle, so the way out is easy to find. */
-headerbar button.back { border-radius: 9999px; background-color: var(--t-fill); }
+headerbar button.back { border-radius: 9999px; }
 /* 20 px icons in bars, 16 in rows and buttons. */
 headerbar button:not(.text-button) > image, headerbar menubutton image { -gtk-icon-size: 20px; }
-headerbar windowcontrols image { -gtk-icon-size: 16px; }
-/* 34 px like the other buttons, so every header bar is as tall. */
-headerbar windowcontrols > button { min-width: 28px; min-height: 28px; padding: 3px; }
-/* The one main action of a page, like Play All. */
-button.lg { min-height: 48px; padding: 0 24px; }
+/* 24 px circles, 12 px apart. */
+headerbar windowcontrols, .np-head windowcontrols { border-spacing: 12px; margin: 0 4px 0 8px; }
+headerbar windowcontrols > button, .np-head windowcontrols > button { min-width: 24px; min-height: 24px; padding: 0; background: none; box-shadow: none; }
+headerbar windowcontrols image, .np-head windowcontrols image { -gtk-icon-size: 16px; }
+headerbar windowcontrols > button > image, .np-head windowcontrols > button > image { min-width: 24px; min-height: 24px; padding: 0; border-radius: 9999px; background-color: var(--t-fill); }
+headerbar windowcontrols > button:hover > image, .np-head windowcontrols > button:hover > image { background-color: var(--t-tint); }
+/* A page's main actions, like Play All: bigger on phones. */
+.small-window button.lg { min-height: 44px; padding: 0 16px; }
+.small-window button.lg.circular { padding: 0; }
 headerbar button.back:hover { background-color: var(--t-hover); }
 
 entry, searchbar entry { border-radius: 9999px; padding-left: 16px; padding-right: 16px; }
@@ -102,14 +117,14 @@ entry:focus-within { outline: none; box-shadow: inset 0 0 0 2px var(--accent-col
 /* Selected text is ink too, like everything selected. */
 selection, entry > text > selection, label > selection, textview > text > selection { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 
-/* Segmented controls: the chosen segment is a raised thumb. */
+/* Segmented controls: the chosen segment is ink. */
 toggle-group, toggle-group.round { border-radius: 9999px; background-color: var(--t-fill); box-shadow: none; padding: 4px; }
-toggle-group > toggle, toggle-group.round > toggle { border-radius: 9999px; min-height: 28px; font-size: 14px; font-weight: 600; color: var(--t-text2); }
-toggle-group > toggle:hover { color: var(--window-fg-color); background-color: var(--t-hover); }
+toggle-group > toggle, toggle-group.round > toggle { border-radius: 9999px; min-height: 26px; padding-top: 0; padding-bottom: 0; font-size: 14px; font-weight: 600; color: var(--window-fg-color); }
+toggle-group > toggle:hover { background-color: var(--t-hover); }
 toggle-group > toggle:checked, toggle-group > toggle:checked:hover {
-  color: var(--window-fg-color);
-  background-color: var(--t-thumb);
-  box-shadow: inset 0 0 0 1px var(--t-thumb-edge), 0 1px 3px alpha(black, 0.16);
+  color: var(--accent-fg-color);
+  background-color: var(--accent-bg-color);
+  box-shadow: none;
 }
 toggle-group > separator { opacity: 0; }
 
@@ -151,8 +166,6 @@ list.boxed-list > row:first-child, list.content > row:first-child { border-top-l
 list.boxed-list > row:last-child, list.content > row:last-child { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
 list.boxed-list > row, list.content > row, .queue-list > row { padding: 0; }
 dialog.shortcuts list.boxed-list > row { padding: 4px 12px 4px 16px; min-height: 36px; }
-dialog.shortcuts headerbar { padding-top: 12px; padding-bottom: 8px; }
-dialog.shortcuts preferencesgroup .heading { font-size: 11px; color: var(--t-text2); }
 /* A tick box and its words. */
 checkbutton { border-spacing: 8px; }
 /* Settings rows: 16 px before the words, 12 after the control, 46 tall. */
@@ -164,27 +177,51 @@ row.entry > box.header { margin-left: 16px; margin-right: 12px; border-spacing: 
 row.entry > box.header > .editable-area { padding: 0; }
 row.button > box { margin-left: 16px; margin-right: 16px; border-spacing: 8px; min-height: 46px; }
 /* Groups of them: 24 px apart, 8 from a group's title to its rows. */
-preferencespage > scrolledwindow > viewport > clamp > box { margin: 16px 24px 24px; border-spacing: 24px; }
+preferencespage > scrolledwindow > viewport > clamp > box { margin: 4px 32px 32px; border-spacing: 24px; }
 preferencesgroup > box { border-spacing: 8px; }
 preferencesgroup > box > box.header:not(.single-line) { margin-bottom: 0; }
 preferencesgroup > box > box.single-line { min-height: 0; }
 preferencesgroup > box box.labels { border-spacing: 4px; }
-preferencesgroup .heading { font-size: 14px; font-weight: 700; }
+preferencesgroup .heading { font-size: 16px; font-weight: 600; }
 preferencesgroup .body { font-size: 12px; }
 row .title { font-size: 14px; }
 row .subtitle { font-size: 12px; }
 /* About: the name, who made it, and the version in a pill. */
-dialog.about .title-1 { font-size: 16px; font-weight: 700; }
-dialog.about .app-version { font-size: 11px; font-weight: 700; padding: 2px 12px; min-height: 20px; }
+dialog.about .title-1 { font-size: 20px; font-weight: 600; }
+dialog.about .app-version { font-size: 12px; font-weight: 600; padding: 2px 12px; min-height: 20px; }
 .notice .heading { font-size: 14px; }
-.notice { margin: 12px; padding: 12px 12px 12px 16px; border-radius: 16px; background-color: var(--popover-bg-color); box-shadow: var(--t-shadow-2); }
+.notice { margin-top: 24px; padding: 8px 12px 8px 16px; border-radius: 16px; background-color: var(--card-bg-color); box-shadow: var(--t-shadow-1); }
+.notice .warning { color: var(--warning-color); }
 /* Dialogs look like the main window: the page's colour, the same sidebar,
    and cards that stand out from it. */
 dialog sheet, dialog navigation-view, .prefs-page { background-color: var(--dialog-bg-color); }
+/* Preferences: cards on a page, not on a sheet. */
+dialog.prefs sheet, dialog.prefs navigation-view, .prefs-page { background-color: var(--window-bg-color); }
+/* Title bars 60 px tall, a round close button, and what to do at the end. */
+dialog headerbar { min-height: 60px; padding: 0 12px; }
+dialog headerbar .title { font-size: 16px; font-weight: 600; }
+dialog headerbar windowcontrols { margin: 0; }
+dialog headerbar windowcontrols > button, dialog headerbar windowcontrols > button > image { min-width: 34px; min-height: 34px; }
+.dialog-foot { padding: 16px 24px; border-top: 1px solid var(--t-separator); }
+.small-window .dialog-foot { padding: 12px 16px 16px; }
+.small-window .dialog-foot > button { min-height: 44px; }
+.dialog-search { padding: 8px 24px 16px; }
+/* Behind a dialog. */
+floating-sheet > dimming, bottom-sheet > dimming { background-color: var(--t-scrim); }
+/* An artist's picture: ways to get one, and their covers in circles. */
+image.way { min-width: 48px; min-height: 48px; border-radius: 9999px; background-color: var(--t-fill); color: var(--t-text2); }
+.picture-grid > flowboxchild { padding: 4px; border-radius: 16px; background: none; }
+.picture-grid > flowboxchild:hover .cover { box-shadow: var(--t-shadow-2); }
+.picture-grid > flowboxchild:selected { background: none; color: inherit; }
+.picture-grid > flowboxchild:selected .cover { outline: 3px solid var(--accent-color); outline-offset: 3px; }
+menubutton.edit-cover > button { min-width: 34px; min-height: 34px; padding: 0; background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 /* A page and its title bar are one piece. */
 window:not(.album-colours) .cad-root navigation-view toolbarview > .top-bar { background-color: var(--view-bg-color); }
 /* Timeline: an icon in a circle for each event, joined by a line. */
 list.timeline { padding: 24px 24px 0; border-radius: 16px; background-color: var(--card-bg-color); box-shadow: var(--t-shadow-1); }
+/* What's New: on the dialog itself, the latest in ink. */
+dialog.about list.timeline { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+row.now .timeline-icon { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 list.timeline > row { padding: 0; border-radius: 8px; background: none; }
 list.timeline > row.activatable:hover { background-color: var(--t-hover); }
 .timeline-icon { min-width: 28px; min-height: 28px; border-radius: 9999px; background-color: var(--t-track); color: var(--window-fg-color); -gtk-icon-size: 14px; }
@@ -202,6 +239,9 @@ list.timeline > row.activatable:hover { background-color: var(--t-hover); }
   animation: sweep 1.6s ease-in-out infinite;
 }
 @keyframes sweep { from { background-position: -200px 0; } to { background-position: 400px 0; } }
+.skeleton-card { border-radius: 16px; background-color: var(--card-bg-color); box-shadow: var(--t-shadow-1); }
+.skeleton-card > box { padding: 12px 16px; }
+.skeleton-card > box:not(:first-child) { border-top: 1px solid var(--t-separator); }
 /* Alphabet index: a letter for every 24 px, the one you're at in ink. */
 .letters { border-radius: 9999px; }
 /* Readable over chosen songs too. */
@@ -212,18 +252,19 @@ window.selecting .letters { background-color: var(--view-bg-color); }
 .letters > label.here { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 /* The letter under the finger, in Inkline. */
 .letter-bubble { min-width: 32px; min-height: 32px; padding: 0 8px; border-radius: 9999px; font-size: 14px; font-weight: 700; background-color: var(--t-inkline); color: white; box-shadow: var(--t-shadow-2); }
-scrolledwindow.with-letters > gridview.card-gridview { padding-right: 40px; }
-scrolledwindow.with-letters > .track-table > listview > row > cell:last-child, scrolledwindow.with-letters > .track-table > header > button:last-child { padding-right: 48px; }
+scrolledwindow.with-letters > .track-table { margin-right: 32px; }
 /* Phones: a page's name, until it scrolls. */
-.big-title { font-size: 32px; font-weight: 700; }
+.big-title { font-size: 32px; font-weight: 400; margin-top: 8px; }
 /* Navigation rail (600 to 900 px): icons with short names. */
 .rail { min-width: 80px; background-color: var(--sidebar-bg-color); }
 .rail > viewport > box { padding: 12px 4px; }
-.rail button { padding: 0; border-radius: 12px; font-size: 11px; font-weight: 400; color: var(--t-text2); }
+.rail button { padding: 0; border-radius: 12px; font-size: 11px; font-weight: 400; }
 .rail button:hover { background: none; }
-.rail-icon { min-width: 40px; min-height: 28px; border-radius: 9999px; }
+.rail button.whole { min-width: 44px; min-height: 44px; border-radius: 9999px; }
+.rail button.whole:hover { background-color: var(--t-hover); }
+.rail-icon { min-width: 56px; min-height: 32px; border-radius: 9999px; }
 .rail button:hover .rail-icon { background-color: var(--t-hover); }
-.rail button.here { color: var(--window-fg-color); font-weight: 700; }
+.rail button.here { font-weight: 600; }
 .rail button.here .rail-icon { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 /* Pages run on under what floats at the bottom of the window: the bars on
    phones (--bars, set by src/ui/window.rs) and the actions for chosen
@@ -234,13 +275,13 @@ window.selecting { --actions: 72px; }
 /* First steps on an empty page. */
 .step-number { min-width: 24px; min-height: 24px; border-radius: 9999px; font-size: 12px; font-weight: 700; background-color: var(--t-fill); color: var(--t-text2); }
 .step-number.now { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.steps-about { font-size: 16px; }
 .field-label { font-size: 14px; font-weight: 600; }
 
 .drop-title { font-size: 14px; font-weight: 600; }
 row.entry .edit-icon { -gtk-icon-size: 14px; color: var(--t-text2); }
 
 /* Choosing songs: the actions float in a pill, with the one ink button. */
-window.selecting button.suggested-action.lg { background-color: var(--t-fill); color: inherit; }
 actionbar.select-bar > revealer > box {
   margin: 8px 12px calc(12px + var(--bars));
   padding: 8px;
@@ -256,8 +297,12 @@ toast { border-radius: 9999px; background-color: var(--t-inkline); color: white;
 .has-player toast { margin-bottom: 100px; }
 .small-window toast, .small-window.has-player toast { margin-bottom: calc(8px + var(--bars)); }
 toast .heading { font-size: 14px; font-weight: 400; }
-toast button.text-button { background-color: alpha(white, 0.18); color: white; }
-toast button.text-button:hover { background-color: alpha(white, 0.28); }
+toast button.text-button:not(.flat):not(.suggested-action):not(.destructive-action) { background-color: alpha(white, 0.18); color: white; }
+toast button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):hover { background-color: alpha(white, 0.28); }
+listview.add-songs { background: none; }
+listview.add-songs.separators > row:not(.separator) { border-bottom: 1px solid var(--t-separator); }
+/* The volume line ends where the seek line does. */
+scale.np-volume { padding-right: 0; }
 tooltip.background { border-radius: 9999px; border-color: transparent; background-color: var(--t-inkline); color: white; padding: 8px 12px; font-size: 14px; }
 
 /* One selection style: ink, and everything on it follows. */
@@ -325,20 +370,38 @@ window.raag.tiled-right .cad-root {
 
 /* The sidebar and header share the window's colour; content is the view's. */
 .cad-root navigation-view { background-color: var(--view-bg-color); }
+/* A hairline under the title bar. */
+.cad-root navigation-view toolbarview > .top-bar { box-shadow: inset 0 -1px var(--t-separator); }
+.small-window .cad-root navigation-view toolbarview > .top-bar { box-shadow: none; }
+headerbar { min-height: 52px; }
 
 .cad-sidebar {
   background-color: var(--sidebar-bg-color);
   transition: background-color 1.4s ease;
 }
 .cad-sidebar headerbar { background: none; box-shadow: none; }
+.sidebar-name { font-size: 16px; font-weight: 600; margin-left: 12px; }
 .sidebar-heading {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--t-text2);
-  margin: 16px 16px 8px 16px;
+  margin: 16px 24px 8px 24px;
 }
-.navigation-sidebar > row { min-height: 36px; margin: 0 8px 2px; padding: 0 8px; border-radius: 8px; font-size: 14px; }
+.navigation-sidebar > row { min-height: 36px; margin: 0 12px 4px; padding: 0 12px; border-radius: 8px; font-size: 14px; }
+.navigation-sidebar > row:selected { font-weight: 600; }
 .navigation-sidebar > row:hover:not(:selected) { background-color: var(--t-hover); }
+
+/* Phones: the ways into the library, a card of rows that go somewhere. */
+.small-window .places .navigation-sidebar { margin: 0 16px 24px; border-radius: 16px; background-color: var(--card-bg-color); box-shadow: var(--t-shadow-1); }
+.small-window .places .navigation-sidebar > row, .small-window .places .navigation-sidebar > row:selected { min-height: 48px; margin: 0; padding: 0 12px 0 16px; border-radius: 0; background: none; color: inherit; font-weight: 400; }
+.small-window .places .navigation-sidebar > row:selected label, .small-window .places .navigation-sidebar > row:selected image { color: inherit; }
+.small-window .places .navigation-sidebar > row:selected .dim-label { color: var(--t-text2); }
+.small-window .places .navigation-sidebar > row:not(:first-child) { border-top: 1px solid var(--t-separator); }
+.small-window .places .navigation-sidebar > row:active { background-color: var(--t-hover); }
+
+/* Searches from before: plain rows. */
+.recent-list { background: none; }
+.recent-list > row { min-height: 36px; border-radius: 9999px; }
 
 /* Audio Output panel */
 popover.output-popover > contents { padding: 16px; }
@@ -393,7 +456,8 @@ levelbar.meter block.empty { background: none; }
 }
 .link-btn:hover { text-decoration: underline; }
 
-.heart.on, .fb.heart.on { color: var(--destructive-color); background-color: transparent; }
+.heart.on, .fb.heart.on { color: inherit; }
+.fb.heart.on { background-color: transparent; }
 .heart.on image { animation: pop 350ms cubic-bezier(.2,0,.2,1); }
 @keyframes pop {
   from { -gtk-icon-transform: scale(0.5); }
@@ -402,17 +466,19 @@ levelbar.meter block.empty { background: none; }
 
 /* ------------------------------------------------------------ type */
 
-.section-title, .section-title-17 { font-size: 16px; font-weight: 700; }
+.section-title, .section-title-17 { font-size: 20px; font-weight: 600; }
 .section-title-17 { margin-top: 8px; }
-/* A heading belongs to what's under it: 12 px away, not a page's 24. */
-.group-head, .section-title-17 { margin-bottom: -12px; }
+/* A heading belongs to what's under it: 12 px away, not a page's 32. */
+.group-head, .section-title-17 { margin-bottom: -20px; }
 .detail-title { font-size: 32px; font-weight: 400; }
-.kicker { font-size: 11px; font-weight: 700; }
+.detail-title.small { font-size: 20px; font-weight: 600; }
+.kicker { font-size: 12px; font-weight: 600; }
 .caption-13, .caption-12 { font-size: 12px; }
 .seek-bar:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; border-radius: 9999px; }
-.body-17 { font-size: 16px; }
-.card-title { font-weight: 700; font-size: 14px; }
-.row-title { font-size: 14px; font-weight: 500; }
+.body-17 { font-size: 16px; font-weight: 600; }
+.card-title { font-weight: 600; font-size: 14px; }
+.row-title { font-size: 14px; font-weight: 400; }
+.current .row-title, .table-title.current { font-weight: 600; }
 /* Key caps. */
 .keycap { border-radius: 4px; border: none; box-shadow: none; background-color: var(--t-fill); font-size: 12px; font-weight: 600; line-height: 20px; padding: 2px 8px; min-height: 20px; min-width: 8px; }
 
@@ -422,7 +488,10 @@ levelbar.meter block.empty { background: none; }
 .cover.small { border-radius: 8px; }
 .cover.mcov { border-radius: 8px; box-shadow: 0 3px 10px -3px rgba(0,0,0,.45); }
 .cover.round { border-radius: 9999px; }
-.cover.hero-cover, .mosaic.hero-cover { border-radius: 16px; box-shadow: var(--t-shadow-2); }
+/* The picture is the whole button. */
+button.hero-art, button.hero-art:hover { min-width: 0; min-height: 0; padding: 0; background: none; border-radius: 16px; }
+.cover.hero-cover, .mosaic.hero-cover { border-radius: 16px; box-shadow: var(--t-shadow-1); }
+.cover.round.hero-cover { box-shadow: var(--t-shadow-2); }
 .cover.round.hero-cover { border-radius: 9999px; }
 .cover.empty {
   background-image: -gtk-icontheme("folder-music-symbolic");
@@ -451,15 +520,22 @@ levelbar.meter block.empty { background: none; }
 }
 
 .hp {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 34px;
+  min-height: 34px;
   padding: 0;
-  box-shadow: 0 6px 16px -4px rgba(0,0,0,.5);
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+  box-shadow: var(--t-shadow-1);
   opacity: 0;
   transform: translateY(10px) scale(0.6);
   transition: opacity 350ms cubic-bezier(.2,0,.2,1), transform 350ms cubic-bezier(.2,0,.2,1), background-color 1.4s ease;
 }
 .card:hover .hp, .hp.live, .hp:focus-visible { opacity: 1; transform: none; }
+
+.hp.live image { opacity: 0; }
+.card:hover .hp.live image, .hp.live:focus-visible image { opacity: 1; }
+.card:hover .hp.live overlay > :not(image), .hp.live:focus-visible overlay > :not(image) { opacity: 0; }
+.playing-badge { min-width: 34px; min-height: 34px; border-radius: 9999px; background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 
 .artist-card { padding: 8px; border-radius: 24px; }
 .artist-card:hover { background-color: var(--t-hover); }
@@ -492,24 +568,26 @@ scrolledwindow.shelf undershoot.left, scrolledwindow.shelf undershoot.right { ba
 
 /* ------------------------------------------------------------ track lists */
 
-/* Every song list looks the same: plain rows (Taara: long content lists
-   are plain, cards are for settings), a soft highlight under the pointer. */
-.track-list { background: none; }
-.track-list > row { padding: 0; border-radius: 12px; transition: background-color 350ms cubic-bezier(.2,0,.2,1); }
-.track-list > row:hover { background-color: var(--t-hover); }
-.track-list .ract { opacity: 0; transition: opacity 350ms cubic-bezier(.2,0,.2,1); }
-.track-list > row:hover .ract, .track-list .ract.on, .track-list .ract:focus-visible { opacity: 1; }
-.narrow .track-list .ract { opacity: 1; }
-
+/* Every song list looks the same: a card, with a line between its songs. */
+list.track-list { border-radius: 16px; background-color: var(--card-bg-color); box-shadow: var(--t-shadow-1); }
+.track-list > row { padding: 0; border-radius: 0; border-top: 1px solid var(--t-separator); transition: background-color 350ms cubic-bezier(.2,0,.2,1); }
+list.track-list > row:first-child { border-top-color: transparent; border-top-left-radius: 16px; border-top-right-radius: 16px; }
+list.track-list > row:last-child { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+/* A long list only has the rows on screen, so they draw the card. */
+listview.track-list { background: none; }
+listview.track-list > row { border-left: 1px solid var(--t-edge); border-right: 1px solid var(--t-edge); }
+listview.track-list > row:not(:selected) { background-color: var(--card-bg-color); }
+listview.track-list > row.first { border-top-color: var(--t-edge); border-top-left-radius: 16px; border-top-right-radius: 16px; }
+listview.track-list > row.last { border-bottom: 1px solid var(--t-edge); border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+.track-list > row:hover:not(:selected) { background-image: linear-gradient(var(--t-hover), var(--t-hover)); }
 
 /* GTK grids have no gaps of their own: each card brings half of one. */
-gridview.card-gridview { background: none; padding: 24px 16px calc(48px + var(--bars) + var(--actions)); }
+gridview.card-gridview { background: none; padding: 24px calc(var(--page-x) - 12px) calc(24px + var(--bars) + var(--actions)); }
 
 /* Song pages (mixes, artists, Favourites): the page's top is the list's header. */
-listview.song-page { padding: 0 24px calc(48px + var(--bars) + var(--actions)); }
-.track-table > listview { padding-bottom: var(--actions); }
+listview.song-page { padding: 0 var(--page-x) calc(48px + var(--bars) + var(--actions)); }
 listview.song-page > header { padding: 0; margin: 0; background: none; border: none; box-shadow: none; font: inherit; color: inherit; }
-gridview.card-gridview > child { padding: 0 8px 24px; border-radius: 16px; }
+gridview.card-gridview > child { padding: 0 12px 32px; border-radius: 16px; }
 
 .version-chip {
   font-size: 0.78em;
@@ -521,15 +599,13 @@ gridview.card-gridview > child { padding: 0 8px 24px; border-radius: 16px; }
 
 /* The little equalizer (drawn in src/ui/eq.rs; colour comes from here). */
 .accent-eq { color: var(--accent-color); }
-.white-eq { color: white; }
 
 /* ------------------------------------------------------------ favourites hero */
 
 .fav-hero {
   border-radius: 16px;
-  box-shadow: var(--t-shadow-2);
-  color: white;
-  background-color: var(--destructive-bg-color);
+  color: var(--window-fg-color);
+  background-color: var(--t-fill);
 }
 
 /* ------------------------------------------------------------ player bar */
@@ -538,25 +614,25 @@ gridview.card-gridview > child { padding: 0 8px 24px; border-radius: 16px; }
   background-color: var(--headerbar-bg-color);
   border-top: 1px solid var(--t-separator);
 }
-.pbar-row { min-height: 80px; padding: 0 16px; }
+.pbar-row { min-height: 80px; padding: 0 16px 0 12px; }
 /* The song card: song, a divider, the line being sung. */
 .song-card {
-  min-height: 64px;
+  min-height: 56px;
   padding: 0 4px;
-  border-radius: 24px;
-  background-color: var(--popover-bg-color);
+  border-radius: 16px;
+  background-color: var(--t-fill);
   box-shadow: none;
 }
 .card-sep { margin: 12px 4px; background-color: var(--t-separator); min-width: 1px; }
-.bar-title { font-size: 14px; font-weight: 700; }
+.bar-title { font-size: 14px; font-weight: 600; }
 .bar-artist { font-size: 12px; }
 .bar-time { font-size: 12px; }
-.lyric-btn { padding: 0 12px; min-height: 52px; border-radius: 16px; background: none; }
+.lyric-btn { padding: 0 12px; min-height: 48px; border-radius: 12px; background: none; }
 .lyric-btn:hover { background-color: var(--t-hover); }
-.bar-lyric { font-size: 14px; font-weight: 700; }
+.bar-lyric { font-size: 14px; font-weight: 600; }
 .bar-lyric.dim { color: var(--t-text2); }
-.mini { padding: 4px 12px 4px 4px; border-radius: 18px; }
-.mini .mcov { border-radius: 12px; box-shadow: none; }
+.mini { padding: 4px 12px 4px 4px; border-radius: 12px; }
+.mini .mcov { border-radius: 8px; box-shadow: none; }
 .bar-thin trough, .bar-thin progress { min-height: 2px; border-radius: 0; }
 .bar-thin progress { background-color: var(--accent-color); }
 scale.vol trough { min-height: 4px; }
@@ -567,7 +643,7 @@ scale.vol:hover slider, scale.vol:active slider { transform: scale(1); }
 
 /* The sheet puts its bar in a button: not a round one. */
 bottom-sheet > sheet > stack > button { border-radius: 0; background: none; }
-/* Phones: the mini player and the Orbit bar float at the bottom. */
+/* Phones: the mini player floats over the Orbit bar at the bottom. */
 .small-window bottom-sheet > sheet.bottom-bar { background: none; box-shadow: none; border: none; }
 .small-window bottom-sheet > sheet.bottom-bar > outline { box-shadow: none; border: none; }
 .small-window .pbar { margin: 8px 12px 0; border: none; border-radius: 24px; background-color: var(--popover-bg-color); box-shadow: var(--t-shadow-2); }
@@ -580,26 +656,41 @@ bottom-sheet > sheet > stack > button { border-radius: 0; background: none; }
 .small-window .cad-root headerbar button:not(.text-button):not(.titlebutton) { min-width: 44px; min-height: 44px; padding: 0; }
 .small-window headerbar windowcontrols > button { min-width: 28px; min-height: 28px; padding: 3px; }
 .small-window .queue-list menubutton > button, .small-window .np-head button { min-width: 44px; min-height: 44px; padding: 0; }
-.orbit { margin: 8px 12px 12px; padding: 4px 8px; border-radius: 9999px; background-color: var(--popover-bg-color); box-shadow: var(--t-shadow-2); }
-.orbit > button { min-height: 48px; padding: 0 4px; border-radius: 9999px; font-size: 11px; font-weight: 600; color: var(--t-text2); }
-.orbit > button.here { color: var(--window-fg-color); font-weight: 700; }
+.orbit { padding: 4px 8px 8px; background-color: var(--window-bg-color); }
+.orbit > button { min-height: 56px; padding: 0; border-radius: 12px; font-size: 11px; font-weight: 400; }
+.orbit > button:hover { background: none; }
+.orbit image { min-width: 56px; min-height: 28px; border-radius: 9999px; }
+.orbit > button.here { font-weight: 600; }
+.orbit > button.here image { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 
 /* ------------------------------------------------------------ now playing */
 
-.np { background-color: var(--t-raised); }
+/* It fills the window, so it has the window's colour and corners. */
+bottom-sheet > sheet { border-radius: 0; }
+.np { background-color: var(--window-bg-color); }
 .np-dim { color: var(--t-text2); }
-.detail-value { font-weight: 600; }
-.np-from { font-size: 12px; font-weight: 600; }
-.np-title { font-size: 20px; font-weight: 700; }
-.narrow .np-title { font-size: 16px; }
-.np-artist { font-size: 14px; }
-.np-album { color: var(--t-text2); font-size: 14px; font-weight: 400; }
+.np-from { font-size: 12px; }
+.head-title { font-size: 14px; font-weight: 600; }
+.np-title { font-size: 20px; font-weight: 600; }
+.np-artist, .np-album { color: var(--t-text2); font-size: 14px; font-weight: 400; min-height: 24px; }
 .np .fb:not(.on):hover { background-color: var(--t-hover); }
-.np-head { min-height: 47px; }
+.np-head { min-height: 52px; padding: 0 12px; border-bottom: 1px solid var(--t-separator); }
+.small-window .np-head { min-height: 56px; padding: 0 8px; border-bottom-color: transparent; }
+/* Phones: the song over the lyrics, and the buttons along the bottom. */
+.np-mini { padding: 0 8px 8px 16px; }
+.np-grab { min-height: 20px; padding: 0; }
+.np-grab:hover { background: none; }
+.sheet-handle { min-width: 36px; min-height: 5px; border-radius: 9999px; background-color: var(--t-field-edge); opacity: 0.6; }
+.np-views { padding: 4px 16px 16px; }
 .capsule.small > toggle { padding: 0 16px; }
+/* The words' room, as in a row without the toggles under them. */
+row.choice > box > box.header { margin: 0 12px 0 16px; border-spacing: 8px; min-height: 46px; }
+row.choice > box > box.header > .suffixes { border-spacing: 8px; margin-right: 0; }
+row.choice > box > box.header > box.title { margin: 8px 0; border-spacing: 0; }
+toggle-group.below { margin: 0 16px 12px; }
+.narrow toggle-group.below > toggle { min-height: 32px; }
 .narrow .capsule > toggle { padding: 0 8px; }
-.np-head .capsule > toggle { padding: 0 24px; }
-.narrow .np-head .capsule > toggle { padding: 0 12px; }
+.np-head .capsule > toggle { padding: 0 16px; }
 
 .np-play {
   background-color: var(--accent-bg-color);
@@ -612,10 +703,14 @@ bottom-sheet > sheet > stack > button { border-radius: 0; background: none; }
 .np-panel {
   border-radius: 24px;
 }
-.queue-list { background: none; padding: 0 8px 12px; }
-.queue-list > row { border-radius: 16px; animation: slide-in 350ms cubic-bezier(.2,0,.2,1); }
-.queue-list > row:hover { background-color: var(--t-hover); }
-.queue-list > row.queue-caption { padding: 12px 8px 4px; }
+/* Up Next: a card for each of its three parts, their names between them. */
+.queue-list { background: none; padding: 0 8px 24px; }
+.queue-list > row { border-radius: 0; animation: slide-in 350ms cubic-bezier(.2,0,.2,1); }
+.queue-list > row.part { background-color: var(--card-bg-color); border: 1px solid var(--t-edge); border-top-color: var(--t-separator); border-bottom-width: 0; }
+.queue-list > row.part.first { border-top-color: var(--t-edge); border-top-left-radius: 16px; border-top-right-radius: 16px; }
+.queue-list > row.part.last { border-bottom-width: 1px; border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+.queue-list > row.part:hover { background-image: linear-gradient(var(--t-hover), var(--t-hover)); }
+.queue-list > row.queue-caption { padding: 16px 0 8px; }
 .queue-list > row.queue-caption:hover { background: none; }
 .queue-list > row.settled { animation: none; }
 /* The queue row being dragged (QueuePanel: it lifts). */
@@ -624,17 +719,7 @@ bottom-sheet > sheet > stack > button { border-radius: 0; background: none; }
 .reordering > row.lifted > * { opacity: 0.35; }
 .drop-line > .line { min-height: 2px; background-color: var(--accent-bg-color); }
 .drop-line > .start { min-width: 8px; min-height: 8px; border-radius: 9999px; background-color: var(--accent-bg-color); }
-/* Phones: the lyrics waiting under the player. */
-.lyrics-sheet { padding: 8px 16px 16px; border-radius: 24px 24px 0 0; background-color: var(--window-bg-color); box-shadow: var(--t-shadow-2); font-weight: 400; }
-.lyrics-sheet .sheet-handle { min-width: 32px; min-height: 4px; border-radius: 4px; background-color: alpha(currentColor, .25); }
-.sheet-now, .sheet-next { font-size: 14px; font-weight: 700; }
-.sheet-next { color: var(--t-text2); }
-.cov-shade { border-radius: 8px; background-color: rgba(0,0,0,.5); }
 @keyframes slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
-
-/* Level with the top of the cover beside it. */
-window:not(.narrow) .np-details { margin-top: 18px; }
-.np-details { background-color: var(--popover-bg-color); }
 
 /* Lyrics */
 .ly {
@@ -646,10 +731,10 @@ window:not(.narrow) .np-details { margin-top: 18px; }
 .ly:hover { background-color: var(--t-hover); }
 .ly-text {
   font-size: 40px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.5px;
 }
-.narrow .ly-text { font-size: 30px; }
+.narrow .ly-text { font-size: 32px; }
 /* Lyrics → Script → Both: the line in Latin letters, under it. */
 .ly-latin { font-size: 21px; font-weight: 600; color: var(--t-text2); }
 .size-s .ly-latin { font-size: 17px; }
@@ -684,8 +769,7 @@ gridview.card-gridview > child:selected { background: none; box-shadow: none; ou
 gridview.card-gridview .card-body,
 gridview.card-gridview .card-body:hover,
 gridview.card-gridview .card-body:active,
-gridview.card-gridview .artist-card { background: none; box-shadow: none; }
-gridview.card-gridview .artist-card:hover { background-color: var(--t-hover); }
+gridview.card-gridview .artist-card { background: none; box-shadow: none; padding: 0; }
 
 /* Drag to reorder (Up Next, playlists): a line shows where it will land. */
 .drag-handle { color: var(--t-text2); }
@@ -700,10 +784,9 @@ gridview.card-gridview .artist-card:hover { background-color: var(--t-hover); }
 
 window.album-colours .bar-play { box-shadow: 0 4px 14px -4px var(--accent-bg-color); }
 /* The retinted surfaces are at the end of style-dark.css, which loads later. */
-window.album-colours .np-panel, window.album-colours .np-details, window.album-colours .song-card { background-color: alpha(white, 0.08); }
-window.album-colours .np-panel { box-shadow: var(--t-shadow-1); }
-window.album-colours .heart.on { color: #ff7b7b; }
+window.album-colours .song-card { background-color: alpha(white, 0.08); }
 window.album-colours .fav-hero {
+  color: white;
   background-image: linear-gradient(150deg, #f66151, #c01c28 55%, #7a1023);
   box-shadow: 0 2px 6px rgba(0,0,0,.2), 0 24px 48px -18px rgba(192,28,40,.7);
 }
@@ -711,43 +794,51 @@ window.album-colours .np { color: white; background: none; }
 /* Seek, play and volume are one white set over the backdrop. */
 window.album-colours .np scale > trough > highlight, window.album-colours .np scale > trough > slider { background-color: white; }
 window.album-colours .np { --t-text2: alpha(white, 0.82); }
-window.album-colours .np .heart.on { color: #ff8a8a; }
 window.album-colours .np-play {
   background-color: white;
   color: #17171b;
   box-shadow: 0 12px 28px -10px var(--accent-bg-color);
 }
 
-/* Spacing is 4, 8, 12, 16, 24, 32 or 48. Every page starts 24 px from its
-   side, 16 on small windows. */
-.page-column { margin-left: 24px; margin-right: 24px; }
-window.small-window .page-column { margin-left: 16px; margin-right: 16px; }
-window.small-window gridview.card-gridview { padding-left: 12px; padding-right: 12px; }
-window.small-window gridview.card-gridview > child { padding-left: 4px; padding-right: 4px; }
-window.small-window listview.song-page { padding-left: 16px; padding-right: 16px; }
+/* Spacing is 4, 8, 12, 16, 24, 32 or 48. Every page starts 48 px from its
+   side, 24 on narrower windows and 16 on phones. */
+window { --page-x: 48px; }
+window.narrow { --page-x: 24px; }
+window.small-window { --page-x: 16px; }
+.page-column, .page-edge, .table-page { margin-left: var(--page-x); margin-right: var(--page-x); }
+window.small-window gridview.card-gridview { padding-left: 8px; padding-right: 8px; }
+window.small-window gridview.card-gridview > child { padding-left: 8px; padding-right: 8px; }
 
-/* Home's Right Now cards: an album page's header in a card. */
-.hero-title { font-size: 32px; font-weight: 400; }
-/* Room for a two-line reason, so every pick's card is as tall. */
-.hero-why { min-height: 2.6em; }
-.hero-facts { background-color: alpha(currentColor, 0.1); border-radius: 9999px; padding: 4px 12px; }
-.hero-facts separator { background-color: alpha(currentColor, 0.25); margin: 2px 0; }
-.small-window .hero-title { font-size: 24px; }
+/* Right Now's cards, and the top of an artist's page: a band of colour. */
+.hero-facts { min-height: 24px; padding: 0 12px; border-radius: 9999px; font-size: 11px; font-weight: 600; background-color: alpha(currentColor, 0.1); }
+.hero-facts separator { min-height: 12px; background-color: alpha(currentColor, 0.25); }
 /* On the band, quieter words keep the band's own colour. */
 .hero .dim-label { color: inherit; opacity: 0.8; }
 /* The band's card: rounded, clear below the band; the banner clips its
    sliding pages to the same corners. */
-.hero, .hero-banner { border-radius: 16px; }
-/* Songs table (TrackList): the ⋮ shows on hover and to the keyboard. */
-.track-table > listview > row > cell { min-height: 36px; padding: 0 8px; }
-.track-table > header > button { padding: 4px 8px; }
-.track-table > header > button > box > label { padding: 0; }
-.track-table > header > button:first-child, .track-table > listview > row > cell:first-child { padding-left: 24px; }
-.track-table > header > button:last-child, .track-table > listview > row > cell:last-child { padding-right: 24px; }
-.track-table > listview > row { min-height: 36px; font-size: 14px; }
+.hero, .hero-banner { border-radius: 24px; }
+/* Songs table (TrackList): a card. The ⋮ shows on hover and to the
+   keyboard; so do hearts, but a song you like always has its own. */
+.table-page { margin-bottom: calc(24px + var(--actions)); }
+scrolledwindow.table-card { border-radius: 16px; background-color: var(--card-bg-color); box-shadow: var(--t-shadow-1); }
+.track-table, .track-table > header, .track-table > listview { background: none; }
+/* The sides' room is the table's own: GTK doesn't count its parts' when
+   it shares out the columns, and the last one would stick out. */
+.track-table { padding: 0 8px; }
+.track-table > header { padding: 8px 0 0; }
+.track-table > header > button { min-height: 28px; padding: 4px 8px; border-radius: 8px; }
 .track-table > header > button > box { font-size: 12px; font-weight: 600; color: var(--t-text2); }
+.track-table > header > button > box > label { padding: 0; }
+/* No room kept for an arrow that isn't there, so Time stands over its numbers. */
+.track-table > header > button:last-child sort-indicator:not(.ascending):not(.descending) { min-width: 0; margin: 0; -gtk-icon-size: 0; }
+.track-table > listview { padding: 0 0 8px; }
+.track-table > listview > row { min-height: 40px; border-radius: 8px; font-size: 14px; }
+.track-table > listview > row > cell { min-height: 40px; padding: 0 8px; }
+.track-table > header > button:first-child, .track-table > listview > row > cell:first-child { padding-left: 12px; }
+.track-table > header > button:last-child, .track-table > listview > row > cell:last-child { padding-right: 12px; }
+.track-table .numeric { font-size: 12px; }
 .track-table .ract { opacity: 0; transition: opacity 350ms cubic-bezier(.2,0,.2,1); }
-.track-table row:hover .ract, .track-table .ract:focus-visible, .track-table .ract:checked { opacity: 1; }
+.track-table row:hover .ract, .track-table .ract.on, .track-table .ract:focus-visible, .track-table .ract:checked { opacity: 1; }
 /* SelectionMode: a chosen album card gets the accent outline. */
 .chosen .card-cover { outline: 3px solid var(--accent-color); outline-offset: 2px; }
 

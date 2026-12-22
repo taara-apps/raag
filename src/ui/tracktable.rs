@@ -2,7 +2,7 @@
 //! Artist, Album and Time columns and a ⋮ that appears on hover. A click on
 //! a column header sorts by it, another click reverses it, and the sort is
 //! remembered. Double-click or Enter plays from that song. The playing song
-//! shows a speaker in place of its number and its title in bold.
+//! shows moving bars in place of its number and its title in bold.
 //!
 //! Rows are recycled (`GtkColumnView` on a list model), and sort keys are
 //! worked out once per refresh, so it stays smooth with 50,000 songs.
@@ -16,7 +16,7 @@ use gtk::{gio, glib};
 
 use super::common::{fmt_time, label};
 use super::menus;
-use super::widgets::{eq, set_eq_running};
+use super::widgets::{eq, heart_button, paint_heart, set_eq_running};
 use crate::app::Ctx;
 
 /// What each column sorts by, worked out once per refresh.
@@ -124,6 +124,15 @@ fn text_column(
         .build()
 }
 
+/// The playing song's title is bold.
+fn show_bold(title: &gtk::Widget, current: bool) {
+    if current {
+        title.add_css_class("current");
+    } else {
+        title.remove_css_class("current");
+    }
+}
+
 /// The # cell: its number, or the bars while it's the current song.
 fn show_playing(cell: &gtk::Widget, current: bool, playing: bool) {
     let Some(stack) = cell.downcast_ref::<gtk::Stack>() else {
@@ -192,7 +201,7 @@ impl TrackTable {
             .factory(&check_f)
             .visible(false)
             .build();
-        checks.set_fixed_width(44);
+        checks.set_fixed_width(56);
 
         // #: position, or moving bars for the playing song.
         let num = gtk::SignalListItemFactory::new();
@@ -249,7 +258,7 @@ impl TrackTable {
             .title("#")
             .factory(&num)
             .build();
-        num_col.set_fixed_width(56);
+        num_col.set_fixed_width(64);
 
         // Title. The bars in the first column mark the playing song.
         let title_f = gtk::SignalListItemFactory::new();
@@ -258,7 +267,10 @@ impl TrackTable {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
                 return;
             };
-            let l = label("", &[]);
+            let l = label("", &["table-title"]);
+            c.watch_now(&l, |w, cur, _| {
+                show_bold(w, cur.is_some() && cur == cell_song(w))
+            });
             cell_menu(&c, &l);
             item.set_child(Some(&l));
         });
@@ -280,6 +292,7 @@ impl TrackTable {
                 };
                 l.set_label(&text);
             }
+            show_bold(l.upcast_ref(), c.player.current() == Some(id));
         });
         let title_col = gtk::ColumnViewColumn::builder()
             .title("Title")
@@ -293,7 +306,43 @@ impl TrackTable {
         let time_col = text_column(ctx, "Time", false, &["dim-label", "numeric"], |t| {
             fmt_time(t.duration_ms)
         });
-        time_col.set_fixed_width(72);
+        time_col.set_fixed_width(68);
+
+        // The heart: always there on songs you like, on hover elsewhere.
+        let heart_f = gtk::SignalListItemFactory::new();
+        let c = ctx.clone();
+        heart_f.connect_setup(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let b = heart_button(34, &["flat", "circular", "ract"]);
+            let c2 = c.clone();
+            b.connect_clicked(move |b| {
+                if let Some(id) = cell_song(b.upcast_ref()) {
+                    c2.toggle_fav(id);
+                }
+            });
+            c.watch_any_fav(&b, |w, changed, on| {
+                if cell_song(w) == Some(changed)
+                    && let Some(b) = w.downcast_ref::<gtk::Button>()
+                {
+                    paint_heart(b, on);
+                }
+            });
+            item.set_child(Some(&b));
+        });
+        let c = ctx.clone();
+        heart_f.connect_bind(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            if let (Some(id), Some(b)) = (id_of(item), item.child().and_downcast::<gtk::Button>()) {
+                show_song(&b, id);
+                paint_heart(&b, c.is_fav(id));
+            }
+        });
+        let heart_col = gtk::ColumnViewColumn::builder().factory(&heart_f).build();
+        heart_col.set_fixed_width(52);
 
         // ⋮, shown on hover (and to the keyboard), the same as right-click.
         let more = gtk::SignalListItemFactory::new();
@@ -369,8 +418,9 @@ impl TrackTable {
             &title_col,
             &artist_col,
             &album_col,
-            &time_col,
+            &heart_col,
             &more_col,
+            &time_col,
         ] {
             view.append_column(col);
         }
@@ -462,6 +512,8 @@ impl TrackTable {
         let root = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["table-card"])
             .child(&view)
             .build();
         let changed: Changed = Rc::default();

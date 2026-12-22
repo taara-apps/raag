@@ -26,6 +26,26 @@ Adw.ToastOverlay toasts {
         child: Adw.ToolbarView sidebar_view {
           [top]
           Adw.HeaderBar sidebar_header {
+            // On phones.
+            title-widget: Gtk.Label sidebar_title {
+              label: bind sidebar_page.title;
+              visible: false;
+
+              styles [
+                "heading",
+              ]
+            };
+
+            // At the start, over the rows it names.
+            [start]
+            Gtk.Label sidebar_name {
+              label: bind sidebar_page.title;
+
+              styles [
+                "sidebar-name",
+              ]
+            }
+
             [end]
             Gtk.Button new_playlist {
               icon-name: "list-add-symbolic";
@@ -66,6 +86,16 @@ Adw.ToastOverlay toasts {
                     icon-name: "sidebar-show-symbolic";
                     tooltip-text: _("Hide Sidebar");
                     action-name: "app.toggle-sidebar";
+                  }
+
+                  // Phones: from a section back to the list of them.
+
+                  [start]
+                  Gtk.Button library_button {
+                    icon-name: "go-previous-symbolic";
+                    tooltip-text: _("Back to Library");
+                    action-name: "app.library";
+                    visible: false;
                   }
 
                   // Where you are: the section's name, and how much is in it.
@@ -124,6 +154,10 @@ Adw.ToastOverlay toasts {
                   Gtk.Button {
                     label: _("Select All");
                     action-name: "app.select-all";
+
+                    styles [
+                      "flat",
+                    ]
                   }
                 }
 
@@ -188,29 +222,40 @@ Adw.ToastOverlay toasts {
                   // Not just slid away: hidden, so it doesn't claim width.
                   visible: false;
 
-                  [start]
-                  Gtk.Button select_play {
-                    label: _("Play");
-                    action-name: "app.selection-play";
+                  // In the middle, as wide as what's in it.
+                  [center]
+                  Gtk.Box select_actions {
+                    spacing: 8;
 
-                    styles [
-                      "suggested-action",
-                    ]
+                    Gtk.Button select_play {
+                      child: Adw.ButtonContent {
+                        icon-name: "media-playback-start-symbolic";
+                        label: _("Play");
+                      };
+
+                      action-name: "app.selection-play";
+
+                      styles [
+                        "suggested-action",
+                      ]
+                    }
+
+                    Gtk.Button select_next {
+                      label: _("Play Next");
+                      action-name: "app.selection-play-next";
+                    }
+
+                    Gtk.Button select_queue {
+                      child: Adw.ButtonContent {
+                        icon-name: "view-list-symbolic";
+                        label: _("Add to Queue");
+                      };
+
+                      action-name: "app.selection-queue";
+                    }
+
+                    // Add to Playlist and More are added by the code.
                   }
-
-                  [start]
-                  Gtk.Button select_next {
-                    label: _("Play Next");
-                    action-name: "app.selection-play-next";
-                  }
-
-                  [start]
-                  Gtk.Button select_queue {
-                    label: _("Add to Queue");
-                    action-name: "app.selection-queue";
-                  }
-
-                  // More, at the end, is added by the code.
                 }
 
                 // Scanning, downloads and library tools (Progress).

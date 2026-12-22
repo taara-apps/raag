@@ -13,8 +13,13 @@ use super::search::Filter;
 use super::widgets::*;
 use crate::app::Ctx;
 
+/// How wide a page's content gets on a very wide window, with the space at
+/// its sides.
+const WIDTH: i32 = 1192;
+
 /// Scrolling page with the design's centered column.
 pub fn page(max: i32, top: i32, spacing: i32) -> (gtk::ScrolledWindow, gtk::Box) {
+    new_page();
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(spacing)
@@ -42,7 +47,7 @@ fn song_head(spacing: i32) -> gtk::Box {
         .orientation(gtk::Orientation::Vertical)
         .spacing(spacing)
         .margin_top(24)
-        .margin_bottom(16)
+        .margin_bottom(32)
         .build()
 }
 
@@ -59,8 +64,8 @@ fn song_page(
     let list = SongListView::with_header(ctx, mode, source, head.upcast_ref());
     list.set_ids(ids.to_vec());
     let clamp = adw::ClampScrollable::builder()
-        .maximum_size(960)
-        .tightening_threshold(960)
+        .maximum_size(WIDTH)
+        .tightening_threshold(WIDTH)
         .child(&list.view)
         .build();
     // A list view starts at its first song, with the header above the
@@ -156,31 +161,34 @@ impl GridPage {
     pub fn new(ctx: &Rc<Ctx>, kind: GridKind) -> Rc<Self> {
         let c = ctx.clone();
         let albums = CardGrid::new(move || {
-            let (card, c) = (AlbumCard::new(&c, 160), c.clone());
-            let w = card.root.clone().upcast();
+            let (card, c) = (AlbumCard::new(&c, 200), c.clone());
+            let (w, resize) = (card.root.clone().upcast(), card.resizer());
             (
                 w,
                 Box::new(move |a: &crate::library::Album| card.fill(&c, a, None))
                     as Box<dyn Fn(&_)>,
+                resize,
             )
         });
         let c = ctx.clone();
         let artists = CardGrid::new(move || {
-            let (card, c) = (ArtistCard::new(&c, 128), c.clone());
-            let w = card.root.clone().upcast();
+            let (card, c) = (ArtistCard::new(&c, 200), c.clone());
+            let (w, resize) = (card.root.clone().upcast(), card.resizer());
             (
                 w,
                 Box::new(move |(name, ids): &(String, Vec<i64>)| card.fill(&c, name, ids))
                     as Box<dyn Fn(&_)>,
+                resize,
             )
         });
         let c = ctx.clone();
         let mixes = CardGrid::new(move || {
-            let (card, c) = (MixCard::new(&c, 160), c.clone());
-            let w = card.root.clone().upcast();
+            let (card, c) = (MixCard::new(&c, 200), c.clone());
+            let (w, resize) = (card.root.clone().upcast(), card.resizer());
             (
                 w,
                 Box::new(move |m: &crate::smart::Mix| card.fill(&c, m)) as Box<dyn Fn(&_)>,
+                resize,
             )
         });
         let view: gtk::Widget = match kind {
@@ -310,11 +318,7 @@ pub struct ListPage {
 
 impl ListPage {
     pub fn songs(ctx: &Rc<Ctx>) -> Rc<Self> {
-        let content = gtk::Box::builder()
-            .spacing(8)
-            .margin_top(24)
-            .margin_bottom(16)
-            .build();
+        let content = gtk::Box::builder().margin_top(8).margin_bottom(24).build();
         // Play All and Shuffle scroll away with the songs, so on short
         // windows the list gets all the room.
         let list = Rc::new(SongListView::with_header(
@@ -324,8 +328,8 @@ impl ListPage {
             content.upcast_ref(),
         ));
         let clamp = adw::ClampScrollable::builder()
-            .maximum_size(960)
-            .tightening_threshold(960)
+            .maximum_size(WIDTH)
+            .tightening_threshold(WIDTH)
             .child(&list.view)
             .build();
         let list_scroller = gtk::ScrolledWindow::builder()
@@ -338,10 +342,10 @@ impl ListPage {
         let bar = gtk::Box::builder()
             .spacing(8)
             .margin_top(24)
-            .margin_bottom(16)
-            .margin_start(24)
-            .margin_end(24)
+            .margin_bottom(24)
+            .css_classes(["page-edge"])
             .build();
+        table.letters.root.add_css_class("table-page");
         let play = pill(Some("play"), "Play All", true);
         play.add_css_class("lg");
         let (c, t) = (ctx.clone(), Rc::downgrade(&table));
@@ -405,6 +409,22 @@ impl ListPage {
     pub fn sort_by(&self, column: &str, descending: bool) {
         if let Some(t) = &self.table {
             t.sort_by(column, descending);
+        }
+    }
+
+    /// While choosing, what to do with the songs is in the bar below: the
+    /// buttons above the table make way.
+    pub fn choosing(&self, on: bool) {
+        if let Some(bar) = self
+            .views
+            .as_ref()
+            .and_then(|v| v.child_by_name("table"))
+            .and_then(|t| t.first_child())
+        {
+            bar.set_visible(!on);
+        }
+        if let Some(t) = &self.table {
+            t.letters.root.set_margin_top(if on { 24 } else { 0 });
         }
     }
 
@@ -500,7 +520,8 @@ impl ListPage {
             };
             if ids.is_empty() {
                 let empty = super::steps::Steps::new(
-                    "No Favourites Yet",
+                    Some("emote-love-symbolic"),
+                    "No favourites yet",
                     "The songs you like, all in one place.",
                     &[
                         "Find a song you love",
@@ -520,8 +541,8 @@ impl ListPage {
                 .css_classes(["fav-hero"])
                 .valign(gtk::Align::End)
                 .build();
-            art.set_size_request(220, 220);
-            let h = icon("heart-filled", 76);
+            art.set_size_request(ART, ART);
+            let h = icon("heart-filled", 72);
             h.set_hexpand(true);
             art.append(&h);
             let meta = format!(
@@ -530,7 +551,7 @@ impl ListPage {
                 total_length(ctx, &ids)
             );
             let head = song_head(24);
-            head.append(&detail_header(
+            let header = detail_header(
                 ctx,
                 art.upcast(),
                 "Collection",
@@ -540,7 +561,13 @@ impl ListPage {
                 ids.clone(),
                 "Favourites",
                 header_menu(ctx, ids.clone(), vec![]),
-            ));
+            );
+            // On phones its ⋮ is in the header bar, which it shares with the
+            // other sections (see `Ui::sync_title`).
+            for b in IN_BAR.take() {
+                on_width(&b, |b, wide| b.set_visible(wide));
+            }
+            head.append(&header.root);
             sw.set_child(Some(&song_page(
                 ctx,
                 &head,
@@ -562,10 +589,16 @@ impl ListPage {
                 t.set_ids(ctx, &ids);
             }
             list.set_ids(ids);
-            let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            // Phones: half the width each.
+            let bar = gtk::Box::builder()
+                .spacing(12)
+                .homogeneous(true)
+                .hexpand(true)
+                .build();
             let play = pill(Some("play"), "Play All", true);
             play.add_css_class("lg");
             let shuffle = pill(Some("shuffle"), "Shuffle", false);
+            shuffle.add_css_class("lg");
             let (c, i) = (ctx.clone(), list.ids());
             play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, "All Songs"));
             let (c, i) = (ctx.clone(), list.ids());
@@ -578,6 +611,11 @@ impl ListPage {
 }
 
 // ---------------------------------------------------------------- details
+
+/// Favourites' ⋮, for its header bar on phones.
+pub fn favourites_menu(ctx: &Rc<Ctx>) -> Option<gtk::gio::Menu> {
+    header_menu(ctx, Rc::new(ctx.fav_ids()), vec![])?()
+}
 
 /// The ⋮ menu of a header for a set of songs (album, mix, artist,
 /// playlist): the album menu for your files, the songs menu for streams.
@@ -600,6 +638,97 @@ fn header_menu(
     }))
 }
 
+/// The cover at the top of a page, on wide windows and phones.
+const ART: i32 = 200;
+const ART_PHONE: i32 = 180;
+
+/// The top of an album, mix or playlist: its picture, words and buttons.
+struct Header {
+    root: gtk::Box,
+    buttons: gtk::Box,
+    shuffle: gtk::Button,
+}
+
+impl Header {
+    /// Another button, before More, which comes last everywhere.
+    fn add(&self, b: &impl IsA<gtk::Widget>) {
+        let mut after: gtk::Widget = self.shuffle.clone().upcast();
+        while let Some(next) = after.next_sibling() {
+            if next.is::<gtk::MenuButton>() {
+                break;
+            }
+            after = next;
+        }
+        self.buttons.insert_child_after(b, Some(&after));
+    }
+}
+
+thread_local! {
+    /// What the page being made has for its header bar on phones, from the
+    /// end (see `in_bar`, and `Ui::push`, which takes it).
+    static IN_BAR: RefCell<Vec<gtk::Widget>> = const { RefCell::new(Vec::new()) };
+}
+
+/// On phones, this button of a page goes in its header bar.
+fn in_bar(b: &impl IsA<gtk::Widget>) {
+    IN_BAR.with(|l| l.borrow_mut().push(b.clone().upcast()));
+}
+
+/// A new page: nothing left over from the last one, which may have had no
+/// header bar of its own (Favourites).
+fn new_page() {
+    IN_BAR.take();
+}
+
+/// Put the page's buttons in its header bar on phones, and back where they
+/// were on anything wider.
+pub fn move_to_bar(header: &adw::HeaderBar) {
+    let mut all = IN_BAR.take();
+    // More, at the very end, was the first one made.
+    all.sort_by_key(|b| !b.is::<gtk::MenuButton>());
+    for b in all {
+        let Some(home) = b.parent() else { continue };
+        let flat = b.has_css_class("flat");
+        let bar = header.clone();
+        let (at, first) = (b.prev_sibling(), std::cell::Cell::new(true));
+        // The page keeps nothing alive: the button belongs to its header.
+        on_width(&b, move |b, wide| {
+            if first.replace(false) && wide {
+                return;
+            }
+            let here = b.parent().is_some_and(|p| p == home);
+            if wide == here {
+                return;
+            }
+            if wide {
+                bar.remove(b);
+                if !flat {
+                    b.remove_css_class("flat");
+                }
+                match home.downcast_ref::<gtk::Box>() {
+                    Some(h) => h.insert_child_after(b, at.as_ref()),
+                    None => {
+                        if let Some(o) = home.downcast_ref::<gtk::Overlay>() {
+                            o.add_overlay(b);
+                        }
+                    }
+                }
+            } else {
+                match home.downcast_ref::<gtk::Box>() {
+                    Some(h) => h.remove(b),
+                    None => {
+                        if let Some(o) = home.downcast_ref::<gtk::Overlay>() {
+                            o.remove_overlay(b);
+                        }
+                    }
+                }
+                b.add_css_class("flat");
+                bar.pack_end(b);
+            }
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn detail_header(
     ctx: &Rc<Ctx>,
@@ -611,9 +740,9 @@ fn detail_header(
     ids: Rc<Vec<i64>>,
     source: &str,
     menu: Option<Rc<dyn Fn() -> Option<gtk::gio::Menu>>>,
-) -> gtk::Widget {
+) -> Header {
     let b = gtk::Box::builder()
-        .spacing(24)
+        .spacing(32)
         .css_classes(["dhead"])
         .build();
     art.set_valign(gtk::Align::End);
@@ -631,6 +760,7 @@ fn detail_header(
         .label(title)
         .xalign(0.0)
         .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
         .css_classes(["detail-title"])
         .build();
     info.append(&t);
@@ -643,20 +773,17 @@ fn detail_header(
         l.connect_clicked(move |_| f());
         info.append(&l);
     }
-    info.append(&label(meta, &["dim-label", "caption-13"]));
-    // Wraps onto a second line rather than widening the window.
-    let buttons = adw::WrapBox::builder()
-        .child_spacing(8)
-        .line_spacing(8)
-        .margin_top(16)
-        .build();
-    // DetailHeader: Play All is the one suggested action; the rest are icons.
+    info.append(&label(meta, &["dim-label", "caption-13", "numeric"]));
+    let buttons = gtk::Box::builder().spacing(8).margin_top(8).build();
+    // DetailHeader: Play All is the one suggested action. Phones: Shuffle
+    // has its name too, and the two share the width.
     let play = pill(Some("play"), "Play All", true);
     play.add_css_class("lg");
     let (c, i, s) = (ctx.clone(), ids.clone(), source.to_string());
     play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &s));
-    let shuffle = icon_button("shuffle", 16, "Shuffle", &["circular"]);
-    shuffle.set_size_request(34, 34);
+    let shuffle = pill(Some("shuffle"), "Shuffle", false);
+    shuffle.add_css_class("lg");
+    squeeze(&shuffle, false);
     let (c, i, s) = (ctx.clone(), ids.clone(), source.to_string());
     shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &s));
     buttons.append(&play);
@@ -664,13 +791,18 @@ fn detail_header(
     // The same menu as right-clicking the album or songs.
     if let Some(make) = menu {
         let more = super::menus::button(&format!("More Options for {title}"), make);
-        more.set_size_request(34, 34);
+        more.remove_css_class("flat");
+        in_bar(&more);
         buttons.append(&more);
     }
     info.append(&buttons);
     b.append(&info);
     // DetailHeader: below 550sp the art goes above the text, all centred.
-    let (art, info, title, buttons) = (art.clone(), info.clone(), t.clone(), buttons.clone());
+    let header = Header {
+        root: b.clone(),
+        buttons,
+        shuffle: shuffle.clone(),
+    };
     on_width(&b, move |b, wide| {
         let Some(b) = b.downcast_ref::<gtk::Box>() else {
             return;
@@ -680,23 +812,21 @@ fn detail_header(
         } else {
             gtk::Orientation::Vertical
         });
-        b.set_spacing(if wide { 24 } else { 16 });
-        let (align, x) = if wide {
-            (gtk::Align::Fill, 0.0)
-        } else {
-            (gtk::Align::Center, 0.5)
-        };
+        b.set_spacing(if wide { 32 } else { 16 });
         art.set_halign(if wide {
             gtk::Align::Start
         } else {
             gtk::Align::Center
         });
-        info.set_halign(align);
+        resize_art(&art, if wide { ART } else { ART_PHONE });
+        for b in [&play, &shuffle] {
+            b.set_hexpand(!wide);
+        }
         let mut c = info.first_child();
         while let Some(w) = c {
             c = w.next_sibling();
             if let Some(l) = w.downcast_ref::<gtk::Label>() {
-                l.set_xalign(x);
+                l.set_xalign(if wide { 0.0 } else { 0.5 });
                 l.set_justify(if wide {
                     gtk::Justification::Left
                 } else {
@@ -710,20 +840,73 @@ fn detail_header(
                 });
             }
         }
-        title.set_xalign(x);
-        buttons.set_align(x);
     });
-    b.upcast()
+    header
+}
+
+/// The heart of an album: on when every song in it is a favourite. Adds the
+/// missing ones, or takes them all out, with Undo.
+fn album_heart(ctx: &Rc<Ctx>, ids: Rc<Vec<i64>>, title: &str) -> gtk::Button {
+    fn all(ctx: &Ctx, ids: &[i64]) -> bool {
+        ids.iter().all(|id| ctx.is_fav(*id))
+    }
+    fn paint(b: &gtk::Button, on: bool) {
+        paint_heart(b, on);
+        let say = if on {
+            "Remove Album from Favourites"
+        } else {
+            "Add Album to Favourites"
+        };
+        b.set_tooltip_text(Some(say));
+        b.update_property(&[gtk::accessible::Property::Label(say)]);
+    }
+    let b = heart_button(34, &["circular"]);
+    paint(&b, all(ctx, &ids));
+    let (w, i) = (Rc::downgrade(ctx), ids.clone());
+    ctx.watch_any_fav(&b, move |b, id, _| {
+        if let (Some(c), Some(b)) = (w.upgrade(), b.downcast_ref::<gtk::Button>())
+            && i.contains(&id)
+        {
+            paint(b, all(&c, &i));
+        }
+    });
+    let (c, title) = (ctx.clone(), title.to_string());
+    b.connect_clicked(move |_| {
+        let on = !all(&c, &ids);
+        let flip: Vec<i64> = ids.iter().copied().filter(|i| c.is_fav(*i) != on).collect();
+        for id in &flip {
+            c.toggle_fav(*id);
+        }
+        let said = if on {
+            format!("Added “{title}” to Favourites")
+        } else {
+            format!("Removed “{title}” from Favourites")
+        };
+        let toast = adw::Toast::builder()
+            .title(gtk::glib::markup_escape_text(&said))
+            .button_label("Undo")
+            .build();
+        let c2 = c.clone();
+        toast.connect_button_clicked(move |_| {
+            // Not the ones changed again since.
+            for id in flip.iter().filter(|i| c2.is_fav(**i) == on) {
+                c2.toggle_fav(*id);
+            }
+        });
+        c.ui().add_toast(toast);
+    });
+    b
 }
 
 pub fn album_page(ctx: &Rc<Ctx>, key: &str) -> Option<(gtk::Widget, String, String)> {
+    new_page();
     let a = ctx.lib.borrow().album(key)?.clone();
-    let (sw, content) = page(960, 24, 24);
+    let (sw, content) = page(WIDTH, 24, 32);
     let first = a
         .tracks
         .first()
         .and_then(|id| ctx.lib.borrow().get(*id).cloned())?;
-    let cover = CoverThumb::new(220);
+    let cover = CoverThumb::new(ART);
     cover.frame.add_css_class("hero-cover");
     cover.load(ctx, &first);
     let kind = if a.is_single { "Single" } else { "Album" };
@@ -751,7 +934,10 @@ pub fn album_page(ctx: &Rc<Ctx>, key: &str) -> Option<(gtk::Widget, String, Stri
         &a.title,
         header_menu(ctx, ids.clone(), first.artists.clone()),
     );
-    content.append(&header);
+    let heart = album_heart(ctx, ids.clone(), &a.title);
+    in_bar(&heart);
+    header.add(&heart);
+    content.append(&header.root);
     let discs: Vec<u32> = {
         let lib = ctx.lib.borrow();
         ids.iter()
@@ -790,12 +976,13 @@ fn disc_headings(list: &gtk::ListBox, discs: Vec<u32>) {
     });
 }
 
-/// An artist's page (ArtistPage): a centred header, their five most
+/// An artist's page (ArtistPage): a band in their colour, their five most
 /// played songs (Show All for the rest), their albums newest first, and
 /// albums by others they appear on.
 pub fn artist_page(ctx: &Rc<Ctx>, name: &str) -> Option<(gtk::Widget, String, String)> {
+    new_page();
     let artist = ctx.lib.borrow().artist(name)?.clone();
-    let (sw, content) = page(960, 24, 24);
+    let (sw, content) = page(WIDTH, 24, 32);
     let key = crate::smart::names::key(&artist.name);
     let (own, appears): (Vec<_>, Vec<_>) = {
         let lib = ctx.lib.borrow();
@@ -828,94 +1015,44 @@ pub fn artist_page(ctx: &Rc<Ctx>, name: &str) -> Option<(gtk::Widget, String, St
     newest_first(&mut appears);
     let ids = Rc::new(artist.tracks.clone());
 
-    // Header, centred: picture, name, counts, then what to do.
-    let cover = CoverThumb::new(180);
-    cover.frame.add_css_class("round");
-    cover.frame.add_css_class("hero-cover");
-    cover.frame.set_halign(gtk::Align::Center);
-    if let Some(t) = artist
+    let first = artist
         .tracks
         .first()
-        .and_then(|id| ctx.lib.borrow().get(*id).cloned())
-    {
-        ctx.show_artist_picture(&cover, &artist.name, Some(&t));
-    }
-    let head = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .halign(gtk::Align::Center)
-        .build();
-    head.append(&cover.frame);
-    let title = gtk::Label::builder()
-        .label(&artist.name)
-        .wrap(true)
-        .justify(gtk::Justification::Center)
-        .css_classes(["title-1", "detail-title"])
-        .margin_top(8)
-        .build();
-    head.append(&title);
-    let meta = format!(
-        "{} · {} · {}",
-        plural(own.len() + appears.len(), "release"),
-        plural(ids.len(), "song"),
-        total_length(ctx, &ids)
-    );
-    let counts = gtk::Label::builder()
-        .label(&meta)
-        .css_classes(["dim-label"])
-        .build();
-    head.append(&counts);
-    let buttons = adw::WrapBox::builder()
-        .child_spacing(8)
-        .line_spacing(8)
-        .halign(gtk::Align::Center)
-        .margin_top(8)
-        .build();
-    let play = pill(Some("play"), "Play All", true);
-    play.add_css_class("lg");
-    let (c, i, n) = (ctx.clone(), ids.clone(), artist.name.clone());
-    play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &n));
-    buttons.append(&play);
-    let shuffle = pill(Some("shuffle"), "Shuffle", false);
-    let (c, i, n) = (ctx.clone(), ids.clone(), artist.name.clone());
-    shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &n));
-    buttons.append(&shuffle);
-    let radio = pill(Some("radio"), "Radio", false);
-    radio.set_tooltip_text(Some("This artist and the people they work with"));
-    let (c, seed) = (ctx.clone(), artist.tracks[0]);
-    radio.connect_clicked(move |_| c.start_radio(seed));
-    buttons.append(&radio);
-    // Small windows: it’s in the menu, and the buttons stay on one line.
-    on_width(&buttons, move |_, wide| radio.set_visible(wide));
-    {
-        let (c, i, n) = (ctx.clone(), ids.clone(), artist.name.clone());
-        let make = Rc::new(move || {
-            let first = i.first().and_then(|id| c.lib.borrow().get(*id).cloned());
-            Some(super::menus::artist(&n, &i, first.as_ref()))
-        });
-        let more = super::menus::button(&format!("More Options for {}", artist.name), make);
-        more.set_size_request(44, 44);
-        buttons.append(&more);
-    }
-    head.append(&buttons);
-    content.append(&head);
-
-    // Most Played: five, then Show All.
-    let most: Vec<i64> = {
+        .and_then(|id| ctx.lib.borrow().get(*id).cloned());
+    // Most played: five, then Show All.
+    let by_plays: Vec<(i64, u32)> = {
         let stats = ctx.stats.borrow();
-        let mut by_plays: Vec<(i64, u32)> = artist
+        let mut v: Vec<(i64, u32)> = artist
             .tracks
             .iter()
             .map(|id| (*id, stats.get(*id).map_or(0, |s| s.completes)))
             .collect();
-        by_plays.sort_by_key(|p| std::cmp::Reverse(p.1));
-        by_plays.into_iter().take(5).map(|(id, _)| id).collect()
+        v.sort_by_key(|p| std::cmp::Reverse(p.1));
+        v
     };
-    let bar = gtk::Box::builder().spacing(8).build();
-    let h = label("Most Played", &["title-3"]);
-    h.set_hexpand(true);
-    h.set_accessible_role(gtk::AccessibleRole::Heading);
-    bar.append(&h);
+    let favourite = by_plays
+        .first()
+        .filter(|(_, plays)| *plays > 0)
+        .and_then(|(id, _)| ctx.lib.borrow().get(*id).map(|t| t.title.clone()));
+    let most: Vec<i64> = by_plays.into_iter().take(5).map(|(id, _)| id).collect();
+    let facts = [
+        (
+            "media-optical-symbolic",
+            plural(own.len() + appears.len(), "release"),
+        ),
+        ("audio-x-generic-symbolic", plural(ids.len(), "song")),
+        ("preferences-system-time-symbolic", total_length(ctx, &ids)),
+    ];
+    content.append(&artist_header(
+        ctx,
+        &artist.name,
+        ids.clone(),
+        first.as_ref(),
+        favourite,
+        &facts,
+    ));
+
+    let bar = section_head("Most played");
     if ids.len() > most.len() {
         let all = gtk::Button::builder()
             .label(format!("Show All {}", ids.len()))
@@ -938,13 +1075,11 @@ pub fn artist_page(ctx: &Rc<Ctx>, name: &str) -> Option<(gtk::Widget, String, St
     ));
 
     // Their albums, then the ones they appear on.
-    for (heading, albums) in [("Albums", &own), ("Appears On", &appears)] {
+    for (heading, albums) in [("Albums", &own), ("Appears on", &appears)] {
         if albums.is_empty() {
             continue;
         }
-        let h = label(heading, &["title-3"]);
-        h.set_accessible_role(gtk::AccessibleRole::Heading);
-        content.append(&h);
+        content.append(&section_head(heading));
         let g = grid(2);
         for a in albums.iter() {
             g.append(&album_card(ctx, a, 148, None));
@@ -954,8 +1089,102 @@ pub fn artist_page(ctx: &Rc<Ctx>, name: &str) -> Option<(gtk::Widget, String, St
     Some((sw.upcast(), artist.name.clone(), "Artist".into()))
 }
 
+/// An artist's name on a band in their colour, their photo over its edge,
+/// and what to do below. On phones it's all inside the band.
+fn artist_header(
+    ctx: &Rc<Ctx>,
+    name: &str,
+    ids: Rc<Vec<i64>>,
+    first: Option<&crate::library::Track>,
+    favourite: Option<String>,
+    facts: &[(&'static str, String)],
+) -> gtk::Widget {
+    let photo = CoverThumb::new(super::home::BAND_ART);
+    photo.frame.add_css_class("round");
+    photo.frame.add_css_class("hero-cover");
+    if let Some(t) = first {
+        ctx.show_artist_picture(&photo, name, Some(t));
+    }
+
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    words.append(&label("Artist", &["dim-label", "kicker"]));
+    let title = gtk::Label::builder()
+        .label(name)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .css_classes(["detail-title"])
+        .accessible_role(gtk::AccessibleRole::Heading)
+        .build();
+    words.append(&title);
+    let most = favourite.map(|t| label(&format!("Most played: {t}"), &["body-17"]));
+    if let Some(l) = &most {
+        words.append(l);
+    }
+    // Releases step aside on phones.
+    let (chip, _) = super::home::fact_chip(facts);
+    words.append(&chip);
+
+    let buttons = gtk::Box::builder().spacing(8).build();
+    let play = pill(Some("play"), "Play All", true);
+    play.add_css_class("lg");
+    let (c, i, n) = (ctx.clone(), ids.clone(), name.to_string());
+    play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &n));
+    buttons.append(&play);
+    let shuffle = pill(Some("shuffle"), "Shuffle", false);
+    shuffle.add_css_class("lg");
+    squeeze(&shuffle, true);
+    let (c, i, n) = (ctx.clone(), ids.clone(), name.to_string());
+    shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &n));
+    buttons.append(&shuffle);
+    if let Some(&seed) = ids.first() {
+        let radio = pill(Some("radio"), "Radio", false);
+        radio.add_css_class("lg");
+        squeeze(&radio, true);
+        let c = ctx.clone();
+        radio.connect_clicked(move |_| c.start_radio(seed));
+        buttons.append(&radio);
+    }
+
+    let (c, i, n) = (ctx.clone(), ids.clone(), name.to_string());
+    let make = Rc::new(move || {
+        let first = i.first().and_then(|id| c.lib.borrow().get(*id).cloned());
+        Some(super::menus::artist(&n, &i, first.as_ref()))
+    });
+    let more = super::menus::button(&format!("More Options for {name}"), make);
+    more.set_halign(gtk::Align::End);
+    more.set_valign(gtk::Align::Start);
+    in_bar(&more);
+    let aside: Vec<gtk::Widget> = [
+        chip.first_child(),
+        chip.first_child().and_then(|f| f.next_sibling()),
+        most.map(|l| l.upcast()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let art = photo.frame.clone().upcast::<gtk::Widget>();
+    let root = super::home::band_layout(super::home::BandParts {
+        slot: art.clone(),
+        art,
+        words,
+        title,
+        buttons,
+        aside,
+        palette: ctx.artist_palette(name).or(first.map(|t| t.palette)),
+    });
+    root.add_overlay(&more);
+    on_width(&more, |b, wide| {
+        let m = if wide { 16 } else { 4 };
+        b.set_margin_end(m);
+        b.set_margin_top(m);
+    });
+    root.upcast()
+}
+
 /// All of a set of songs, on their own page ("Songs by …").
 pub fn songs_page(ctx: &Rc<Ctx>, title: &str, ids: Rc<Vec<i64>>) -> gtk::Widget {
+    new_page();
     let head = song_head(16);
     let t = gtk::Label::builder()
         .label(title)
@@ -971,8 +1200,9 @@ pub fn songs_page(ctx: &Rc<Ctx>, title: &str, ids: Rc<Vec<i64>>) -> gtk::Widget 
 /// A playlist you made: header with Play / Shuffle / More, then its songs,
 /// which drag to reorder. Rebuilds itself when the playlist changes.
 pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, String)> {
+    new_page();
     let pl = ctx.playlist(id)?;
-    let (sw, content) = page(960, 24, 24);
+    let (sw, content) = page(WIDTH, 24, 32);
     // One list for the page's life, refilled when the playlist changes: the
     // dragging belongs to it and to the page's scroller.
     let songs = PlaylistSongs::new(ctx, id, &sw);
@@ -985,11 +1215,11 @@ pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, Str
             let Some(pl) = c.playlist(id) else { return };
             let ids = Rc::new(c.playlist_ids(&pl));
             let art: gtk::Widget = if ids.is_empty() {
-                let r = record_art(220);
+                let r = record_art(ART);
                 r.add_css_class("hero-cover");
                 r
             } else {
-                mosaic(&c, &ids, 220, &["hero-cover"]).upcast()
+                mosaic(&c, &ids, ART, &["hero-cover"]).upcast()
             };
             let meta = if ids.is_empty() {
                 "No songs yet".to_string()
@@ -1007,31 +1237,24 @@ pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, Str
                 &pl.name,
                 Some(playlist_menu(&c, ids.clone(), id)),
             );
-            if let Some(buttons) = header
-                .last_child()
-                .and_then(|info| info.last_child())
-                .and_downcast::<adw::WrapBox>()
-            {
-                // Nothing to play yet.
-                if ids.is_empty() {
-                    let mut b = buttons.first_child();
-                    while let Some(w) = b {
-                        // Not More: an empty playlist can still be renamed.
-                        w.set_sensitive(w.is::<gtk::MenuButton>());
-                        b = w.next_sibling();
-                    }
+            // Nothing to play yet. (More stays: it can still be renamed.)
+            if ids.is_empty() {
+                let mut b = header.buttons.first_child();
+                while let Some(w) = b {
+                    w.set_sensitive(w.is::<gtk::MenuButton>());
+                    b = w.next_sibling();
                 }
-                let add = icon_button("plus", 16, "Add Songs…", &["circular"]);
-                add.set_size_request(34, 34);
+            } else {
+                let add = pill(Some("plus"), "Add Songs…", false);
+                squeeze(&add, true);
                 let c2 = c.clone();
                 add.connect_clicked(move |b| {
                     add_songs_dialog(&c2, id, b.upcast_ref());
                 });
-                // Before More, which comes last everywhere.
-                let shuffle = buttons.first_child().and_then(|play| play.next_sibling());
-                buttons.insert_child_after(&add, shuffle.as_ref());
+                in_bar(&add);
+                header.add(&add);
             }
-            content.append(&header);
+            content.append(&header.root);
             if ids.is_empty() {
                 let hint = gtk::Label::builder()
                     .label("Pick songs from your library, or right-click any song and choose Add to Playlist.")
@@ -1061,8 +1284,8 @@ pub fn playlist_page(ctx: &Rc<Ctx>, id: i64) -> Option<(gtk::Widget, String, Str
     Some((bin.upcast(), pl.name, "Playlist".into()))
 }
 
-/// Pick songs from the library to add to playlist `id`: search, then +
-/// on each (it turns into a check). One toast at the end says how many.
+/// Pick songs from the library to add to playlist `id`: search, tick, then
+/// add them together. The ones it has already say so.
 pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<adw::Dialog> {
     let pl = ctx.playlist(id)?;
     let dialog = adw::Dialog::builder()
@@ -1075,27 +1298,46 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
         .hexpand(true)
         .build();
     let store = gtk::gio::ListStore::new::<gtk::glib::BoxedAnyObject>();
-    let added = Rc::new(std::cell::Cell::new(0usize));
+    // Ticked, in the order they were.
+    let chosen: Rc<RefCell<Vec<i64>>> = Rc::default();
+    let go = gtk::Button::builder()
+        .css_classes(["suggested-action", "text-button"])
+        .build();
+    let count: Rc<dyn Fn()> = {
+        let (go, chosen) = (go.downgrade(), chosen.clone());
+        Rc::new(move || {
+            let Some(go) = go.upgrade() else { return };
+            let n = chosen.borrow().len();
+            go.set_sensitive(n > 0);
+            go.set_label(&match n {
+                0 => "Add Songs".to_string(),
+                1 => "Add 1 Song".to_string(),
+                n => format!("Add {n} Songs"),
+            });
+        })
+    };
+    count();
     // Each row's widgets and the song it shows, by list item.
     type Row = (
         CoverThumb,
         gtk::Label,
         gtk::Label,
-        gtk::Button,
+        gtk::CheckButton,
+        gtk::Label,
         Rc<std::cell::Cell<i64>>,
     );
     let rows: Rc<RefCell<std::collections::HashMap<usize, Row>>> = Rc::default();
 
     let factory = gtk::SignalListItemFactory::new();
-    let (c, r, added_by_rows) = (ctx.clone(), rows.clone(), added.clone());
+    let (r, chosen_by_rows) = (rows.clone(), chosen.clone());
     factory.connect_setup(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
             return;
         };
         let row = gtk::Box::builder()
             .spacing(12)
-            .margin_start(12)
-            .margin_end(12)
+            .margin_start(24)
+            .margin_end(24)
             .margin_top(8)
             .margin_bottom(8)
             .build();
@@ -1114,28 +1356,37 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
         text.append(&title);
         text.append(&artist);
         row.append(&text);
-        let add = icon_button("plus", 16, "Add to Playlist", &["flat", "circular"]);
-        row.append(&add);
+        let has = label("In playlist", &["dim-label", "caption"]);
+        row.append(&has);
+        let tick = gtk::CheckButton::builder()
+            .valign(gtk::Align::Center)
+            .build();
+        row.append(&tick);
         item.set_child(Some(&row));
-        item.set_activatable(false);
-        // The song this row shows, read when + is pressed.
+        // The song this row shows, read when it's ticked.
         let song = Rc::new(std::cell::Cell::new(0i64));
-        let (c2, s2, a2) = (c.clone(), song.clone(), add.clone());
-        let added = added_by_rows.clone();
-        add.connect_clicked(move |_| {
-            if let Some((_, n)) = c2.add_to_playlist_quietly(id, &[s2.get()]) {
-                added.set(added.get() + n);
+        let (s2, chosen, count) = (song.clone(), chosen_by_rows.clone(), count.clone());
+        tick.connect_toggled(move |t| {
+            let id = s2.get();
+            let had = chosen.borrow().contains(&id);
+            if t.is_active() && !had {
+                chosen.borrow_mut().push(id);
+            } else if !t.is_active() && had {
+                chosen.borrow_mut().retain(|x| *x != id);
             }
-            show_added(&a2, true);
+            count();
         });
-        r.borrow_mut()
-            .insert(item.as_ptr() as usize, (cover, title, artist, add, song));
+        r.borrow_mut().insert(
+            item.as_ptr() as usize,
+            (cover, title, artist, tick, has, song),
+        );
     });
     let r = rows.clone();
     factory.connect_teardown(move |_, item| {
         r.borrow_mut().remove(&(item.as_ptr() as usize));
     });
-    let c = ctx.clone();
+    let (c, ticked) = (ctx.clone(), chosen.clone());
+    let bound = rows.clone();
     factory.connect_bind(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
             return;
@@ -1147,8 +1398,9 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
         let Some(t) = c.lib.borrow().get(song).cloned() else {
             return;
         };
-        let rows = rows.borrow();
-        let Some((cover, title, artist, add, current)) = rows.get(&(item.as_ptr() as usize)) else {
+        let rows = bound.borrow();
+        let Some((cover, title, artist, tick, has, current)) = rows.get(&(item.as_ptr() as usize))
+        else {
             return;
         };
         current.set(song);
@@ -1156,21 +1408,17 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
         title.set_label(&t.title);
         artist.set_label(&t.artist_line());
         let path = t.path.to_string_lossy().into_owned();
-        show_added(add, c.playlist(id).is_some_and(|p| p.paths.contains(&path)));
+        let there = c.playlist(id).is_some_and(|p| p.paths.contains(&path));
+        has.set_visible(there);
+        tick.set_visible(!there);
+        item.set_activatable(!there);
+        let on = ticked.borrow().contains(&song);
+        tick.set_active(on);
+        tick.update_property(&[gtk::accessible::Property::Label(&format!(
+            "Add {}",
+            t.title
+        ))]);
     });
-    fn show_added(b: &gtk::Button, done: bool) {
-        if let Some(img) = b.child().and_downcast::<gtk::Image>() {
-            super::icons::set_icon(&img, if done { "check" } else { "plus" });
-        }
-        // Done, not greyed out: the tick should be easy to see.
-        b.set_can_target(!done);
-        b.set_focusable(!done);
-        b.set_tooltip_text(Some(if done {
-            "In this playlist"
-        } else {
-            "Add to Playlist"
-        }));
-    }
 
     let fill = {
         let (c, store) = (ctx.clone(), store.clone());
@@ -1198,31 +1446,54 @@ pub fn add_songs_dialog(ctx: &Rc<Ctx>, id: i64, parent: &gtk::Widget) -> Option<
     let view = gtk::ListView::builder()
         .model(&gtk::NoSelection::new(Some(store)))
         .factory(&factory)
-        .css_classes(["navigation-sidebar", "add-songs"])
+        .css_classes(["add-songs"])
+        .show_separators(true)
+        .single_click_activate(true)
         .build();
+    // Anywhere on a song ticks it.
+    view.connect_activate(move |v, at| {
+        let id = v
+            .model()
+            .and_then(|m| m.item(at))
+            .and_downcast::<gtk::glib::BoxedAnyObject>()
+            .map(|o| *o.borrow::<i64>());
+        let tick = rows
+            .borrow()
+            .values()
+            .find(|r| Some(r.5.get()) == id && r.3.is_mapped())
+            .map(|r| r.3.clone());
+        if let Some(tick) = tick {
+            tick.set_active(!tick.is_active());
+        }
+    });
     let sw = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .child(&view)
         .build();
-    let bar = gtk::Box::builder()
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(8)
-        .margin_bottom(8)
-        .build();
+    let bar = gtk::Box::builder().css_classes(["dialog-search"]).build();
     bar.append(&search);
     let tv = adw::ToolbarView::builder().content(&sw).build();
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.add_top_bar(&bar);
+    let cancel = gtk::Button::with_label("Cancel");
+    tv.add_bottom_bar(&super::window::dialog_buttons(&cancel, &go));
     dialog.set_child(Some(&tv));
     dialog.set_focus(Some(&search));
     let c = ctx.clone();
-    let name = pl.name.clone();
-    dialog.connect_closed(move |_| match added.get() {
-        0 => {}
-        1 => c.ui().toast(&format!("Added a song to “{name}”")),
-        n => c.ui().toast(&format!("Added {n} songs to “{name}”")),
+    let d = dialog.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(d) = d.upgrade() {
+            d.close();
+        }
+    });
+    let d = dialog.downgrade();
+    go.connect_clicked(move |_| {
+        let ids = chosen.take();
+        if let Some(d) = d.upgrade() {
+            d.close();
+        }
+        c.add_to_playlist(id, &ids);
     });
     dialog.present(Some(parent));
     Some(dialog)
@@ -1294,24 +1565,30 @@ impl PlaylistSongs {
         for (i, t) in songs.into_iter().enumerate() {
             let row_box = gtk::Box::builder()
                 .spacing(12)
-                .margin_start(8)
-                .margin_end(12)
+                .margin_start(16)
+                .margin_end(16)
                 .margin_top(8)
                 .margin_bottom(8)
                 .build();
+            // Its number, or the bars while it plays.
+            let num = gtk::Stack::builder().width_request(24).build();
+            num.add_named(
+                &gtk::Label::builder()
+                    .label((i + 1).to_string())
+                    .css_classes(["dim-label", "numeric"])
+                    .build(),
+                Some("num"),
+            );
+            let bars = eq();
+            bars.add_css_class("accent-eq");
+            bars.set_halign(gtk::Align::Center);
+            num.add_named(&bars, Some("eq"));
+            wide_only(&num);
+            row_box.append(&num);
             let cover = CoverThumb::new(40);
             cover.frame.add_css_class("small");
             cover.load(ctx, t);
-            // The bars sit on the playing song's cover, as in the queue.
-            let shade = gtk::Box::builder().css_classes(["cov-shade"]).build();
-            let bars = eq();
-            bars.add_css_class("white-eq");
-            bars.set_hexpand(true);
-            shade.append(&bars);
-            let covered = gtk::Overlay::new();
-            covered.set_child(Some(&cover.frame));
-            covered.add_overlay(&shade);
-            row_box.append(&covered);
+            row_box.append(&cover.frame);
             let text = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .hexpand(true)
@@ -1331,17 +1608,18 @@ impl PlaylistSongs {
             sub.set_max_width_chars(1);
             text.append(&sub);
             row_box.append(&text);
-            row_box.append(&label(
+            let time = label(
                 &super::common::fmt_time(t.duration_ms),
                 &["dim-label", "caption-13", "numeric"],
-            ));
+            );
+            wide_only(&time);
+            row_box.append(&time);
             let rm = icon_button(
                 "close",
-                14,
+                16,
                 &format!("Remove {} from this playlist", t.title),
-                &["flat", "circular", "ract"],
+                &["flat", "circular"],
             );
-            rm.set_size_request(32, 32);
             let (c, path) = (ctx.clone(), t.path.to_string_lossy().into_owned());
             rm.connect_clicked(move |_| c.remove_from_playlist(id, &path));
             row_box.append(&rm);
@@ -1374,7 +1652,7 @@ impl PlaylistSongs {
                 } else {
                     w.remove_css_class("current")
                 }
-                shade.set_visible(on);
+                num.set_visible_child_name(if on { "eq" } else { "num" });
                 set_eq_running(&bars, on && playing);
             });
             self.list.append(&row);
@@ -1409,26 +1687,28 @@ fn playlist_menu(
 }
 
 pub fn mix_page(ctx: &Rc<Ctx>, id: &str) -> Option<(gtk::Widget, String, String)> {
+    new_page();
     let m = ctx.mixes.borrow().iter().find(|m| m.id == id)?.clone();
     let head = song_head(24);
-    let art = mosaic(ctx, &m.tracks, 220, &["hero-cover"]);
+    let art = mosaic(ctx, &m.tracks, ART, &["hero-cover"]);
     let ids = Rc::new(m.tracks.clone());
     let meta = format!(
         "{} · {}",
         plural(ids.len(), "song"),
         total_length(ctx, &ids)
     );
-    head.append(&detail_header(
+    let header = detail_header(
         ctx,
         art.upcast(),
-        "Mix · made from your downloads",
+        "Mix · made from your library",
         &m.name,
         None,
         &meta,
         ids.clone(),
         &m.name,
         header_menu(ctx, ids.clone(), vec![]),
-    ));
+    );
+    head.append(&header.root);
     let sw = scroller(&song_page(ctx, &head, ids, RowMode::Both, &m.name));
     Some((sw.upcast(), m.name, "Mix".into()))
 }
@@ -1440,7 +1720,7 @@ const PER_GROUP: usize = 5;
 /// forgiving typos: Songs, Albums and Artists, five of each with Show All,
 /// then songs whose lyrics match. Nothing: a compact No Results.
 pub fn search_page(ctx: &Rc<Ctx>, query: &str, only: Filter) -> (gtk::Widget, usize) {
-    let (sw, content) = page(1180, 24, 24);
+    let (sw, content) = page(WIDTH, 24, 32);
     let q = crate::smart::search::Query::new(query);
     let (albums, artists, ids) = {
         let lib = ctx.lib.borrow();
@@ -1564,7 +1844,7 @@ pub fn search_page(ctx: &Rc<Ctx>, query: &str, only: Filter) -> (gtk::Widget, us
             "Albums",
             all.len(),
             Box::new(move || {
-                let (sw, page) = page(1180, 24, 24);
+                let (sw, page) = page(WIDTH, 24, 32);
                 let g = grid(2);
                 for al in a.iter() {
                     g.append(&album_card(&c, al, 148, None));
@@ -1600,7 +1880,7 @@ pub fn search_page(ctx: &Rc<Ctx>, query: &str, only: Filter) -> (gtk::Widget, us
             "Artists",
             all.len(),
             Box::new(move || {
-                let (sw, page) = page(1180, 24, 24);
+                let (sw, page) = page(WIDTH, 24, 32);
                 page.append(&artist_grid(&c, &a));
                 c.ui().show_from_search(
                     &c,
@@ -1616,10 +1896,10 @@ pub fn search_page(ctx: &Rc<Ctx>, query: &str, only: Filter) -> (gtk::Widget, us
         let all = Rc::new(lyric_hits);
         let (c, a, q2) = (ctx.clone(), all.clone(), q.clone());
         content.append(&group_head(
-            "In Lyrics",
+            "In lyrics",
             all.len(),
             Box::new(move || {
-                let (sw, page) = page(960, 24, 24);
+                let (sw, page) = page(WIDTH, 24, 32);
                 page.append(&lyric_list(&c, a.to_vec(), "Search Results"));
                 c.ui().show_from_search(
                     &c,
@@ -1637,14 +1917,7 @@ pub fn search_page(ctx: &Rc<Ctx>, query: &str, only: Filter) -> (gtk::Widget, us
 
 /// A group's heading, with Show All when there are more than five.
 fn group_head(title: &str, total: usize, show_all: Box<dyn Fn()>) -> gtk::Box {
-    let bar = gtk::Box::builder()
-        .spacing(8)
-        .css_classes(["group-head"])
-        .build();
-    let h = label(title, &["title-3"]);
-    h.set_hexpand(true);
-    h.set_accessible_role(gtk::AccessibleRole::Heading);
-    bar.append(&h);
+    let bar = section_head(title);
     if total > PER_GROUP {
         let all = gtk::Button::builder()
             .label(format!("Show All {total}"))
@@ -1659,10 +1932,10 @@ fn group_head(title: &str, total: usize, show_all: Box<dyn Fn()>) -> gtk::Box {
 
 // ---------------------------------------------------------------- YouTube Music
 
-/// A page that shows a spinner until its content arrives.
+/// A page that says what it waits for until its content arrives.
 pub fn loading_page(text: &str) -> (gtk::ScrolledWindow, gtk::Box) {
     // Grey shapes where the songs will be. They hold still.
-    let (sw, content) = page(960, 24, 24);
+    let (sw, content) = page(WIDTH, 24, 32);
     let shape = |w: i32, h: i32, class: &str| {
         let b = gtk::Box::builder()
             .css_classes(["skeleton", class])
@@ -1674,10 +1947,8 @@ pub fn loading_page(text: &str) -> (gtk::ScrolledWindow, gtk::Box) {
     };
     let rows = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(16)
-        .accessible_role(gtk::AccessibleRole::Status)
+        .css_classes(["skeleton-card"])
         .build();
-    rows.update_property(&[gtk::accessible::Property::Label(text)]);
     for i in 0..8 {
         let row = gtk::Box::builder().spacing(12).build();
         row.append(&shape(40, 40, "cover"));
@@ -1687,19 +1958,27 @@ pub fn loading_page(text: &str) -> (gtk::ScrolledWindow, gtk::Box) {
             .valign(gtk::Align::Center)
             .build();
         // Names differ in length.
-        lines.append(&shape(140 + (i * 53) % 110, 12, "line"));
-        lines.append(&shape(90 + (i * 37) % 60, 10, "line"));
+        lines.append(&shape(150 + (i * 53) % 130, 12, "line"));
+        lines.append(&shape(90 + (i * 37) % 80, 12, "line"));
         row.append(&lines);
         rows.append(&row);
     }
-    content.append(&rows);
+    let all = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .accessible_role(gtk::AccessibleRole::Status)
+        .build();
+    all.append(&label(text, &["dim-label", "caption-13"]));
+    all.append(&rows);
+    content.append(&all);
     (sw, content)
 }
 
 /// A search that found nothing, and what to try instead.
 fn nothing_found(query: &str, about: &str) -> gtk::Widget {
     super::steps::Steps::new(
-        &format!("No Results for “{}”", query.trim()),
+        Some("system-search-symbolic"),
+        &format!("No results for “{}”", query.trim()),
         about,
         &[
             "Check the spelling",
@@ -1929,7 +2208,7 @@ pub async fn fill_online_collection(
         .or_else(|| coll.songs.first().and_then(|s| s.thumb.clone()));
     let cover = ctx.online_cover(cover_url).await;
     clear(content);
-    let art = CoverThumb::new(220);
+    let art = CoverThumb::new(ART);
     art.frame.add_css_class("hero-cover");
     art.set(cover.as_ref());
     let meta = format!(
@@ -1953,10 +2232,6 @@ pub async fn fill_online_collection(
         &coll.title,
         header_menu(ctx, ids.clone(), vec![]),
     );
-    if let Some(buttons) = header
-        .last_child()
-        .and_then(|info| info.last_child())
-        .and_downcast::<adw::WrapBox>()
     {
         let videos: Vec<String> = coll.songs.iter().map(|s| s.video_id.clone()).collect();
         let missing = videos
@@ -1983,9 +2258,10 @@ pub async fn fill_online_collection(
             c.download(title.clone(), videos.clone());
             b.set_sensitive(false);
         });
-        buttons.append(&dl);
+        squeeze(&dl, true);
+        header.add(&dl);
     }
-    content.append(&header);
+    content.append(&header.root);
     content.append(&track_list(ctx, ids, RowMode::Both, &coll.title));
     Some((coll.title, coll.subtitle))
 }
@@ -2022,7 +2298,7 @@ pub async fn fill_online_artist(
         plural(ids.len(), "top song"),
         plural(a.albums.len(), "release")
     );
-    content.append(&detail_header(
+    let header = detail_header(
         ctx,
         art.frame.upcast(),
         "Artist · YouTube Music",
@@ -2032,7 +2308,8 @@ pub async fn fill_online_artist(
         ids.clone(),
         &a.name,
         header_menu(ctx, ids.clone(), vec![]),
-    ));
+    );
+    content.append(&header.root);
     if !ids.is_empty() {
         content.append(&label("Top songs", &["section-title-17"]));
         content.append(&track_list(ctx, ids, RowMode::Both, &a.name));

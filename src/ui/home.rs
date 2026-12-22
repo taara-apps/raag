@@ -67,7 +67,7 @@ impl HomePage {
     pub fn new() -> Rc<Self> {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(24)
+            .spacing(32)
             .margin_top(24)
             .margin_bottom(48)
             .css_classes(["page-column"])
@@ -268,8 +268,8 @@ impl HomePage {
             if let (ids, Some(heading)) = (&held.0, &held.1)
                 && cur.is_some_and(|c| ids.contains(&c))
             {
-                if let Some(from) = heading.label().strip_prefix("Because You're Playing ") {
-                    heading.set_label(&format!("Because You Played {from}"));
+                if let Some(from) = heading.label().strip_prefix("Because you're playing ") {
+                    heading.set_label(&format!("Because you played {from}"));
                 }
                 return;
             }
@@ -292,7 +292,7 @@ impl HomePage {
         let ids: Vec<i64> = ids.into_iter().take(12).collect();
         let shelf = Shelf {
             kind: "playing",
-            title: format!("Because You're Playing {title}"),
+            title: format!("Because you're playing {title}"),
             reason: "Songs that go with it, changing as you listen".into(),
             cards: ids.iter().copied().map(Card::Song).collect(),
             note: None,
@@ -495,12 +495,12 @@ impl HomePage {
         // Its natural width: a short shelf keeps its cards together at the
         // start instead of spreading them out.
         let row = gtk::Box::builder()
-            .spacing(16)
+            .spacing(24)
             .halign(gtk::Align::Start)
             .build();
         on_width(&row, |r, wide| {
             if let Some(r) = r.downcast_ref::<gtk::Box>() {
-                r.set_spacing(if wide { 16 } else { 8 });
+                r.set_spacing(if wide { 24 } else { 12 });
             }
         });
         let size = 156;
@@ -553,11 +553,11 @@ impl HomePage {
             return None;
         }
 
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        let head = gtk::Box::builder().spacing(8).build();
-        let titles = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        let head = gtk::Box::builder().spacing(4).build();
+        let titles = gtk::Box::new(gtk::Orientation::Vertical, 2);
         titles.set_hexpand(true);
-        let t = label(&shelf.title, &["title-3"]);
+        let t = label(&shelf.title, &["section-title"]);
         t.set_accessible_role(gtk::AccessibleRole::Heading);
         t.set_wrap(true);
         t.set_ellipsize(gtk::pango::EllipsizeMode::None);
@@ -609,7 +609,8 @@ impl HomePage {
                 let (Some(back), Some(fwd)) = (back.upgrade(), fwd.upgrade()) else {
                     return;
                 };
-                let scrollable = a.upper() - a.page_size() > 1.0;
+                // Phones: a swipe does it.
+                let scrollable = a.upper() - a.page_size() > 1.0 && super::widgets::is_wide();
                 back.set_visible(scrollable);
                 fwd.set_visible(scrollable);
                 back.set_sensitive(a.value() > 1.0);
@@ -772,7 +773,7 @@ fn less_menu(
                     (
                         None,
                         Some(*kind),
-                        format!("Right Now will show fewer {what}"),
+                        format!("Right now will show fewer {what}"),
                     )
                 }
             };
@@ -851,9 +852,9 @@ fn arrow(icon_name: &str, tip: &str) -> gtk::Button {
 /// The banner's page indicator: a dot for each pick, and the one showing
 /// stretched into a pill, so shape says it as well as colour.
 fn page_dots(carousel: &adw::Carousel) -> gtk::DrawingArea {
-    const DOT: f64 = 8.0;
+    const DOT: f64 = 6.0;
     const GAP: f64 = 8.0;
-    const STRETCH: f64 = 16.0;
+    const STRETCH: f64 = 18.0;
     let width = |n: u32| (n as f64 * DOT + n.saturating_sub(1) as f64 * GAP + STRETCH) as i32;
     let area = gtk::DrawingArea::builder()
         .accessible_role(gtk::AccessibleRole::Presentation)
@@ -1004,27 +1005,53 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
     if carousel.n_pages() == 0 {
         return None;
     }
+    let over = gtk::Overlay::builder().child(&carousel).build();
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    root.append(&carousel);
 
-    // Dots, with arrows either side for the keyboard and the pointer.
-    let foot = gtk::Box::builder()
-        .spacing(8)
-        .halign(gtk::Align::Center)
-        .build();
+    // Pause, then dots with arrows either side for the keyboard and the
+    // pointer.
+    let foot = gtk::Box::builder().spacing(8).build();
     let prev = arrow("go-previous-symbolic", "Previous Pick");
     let next = arrow("go-next-symbolic", "Next Pick");
     let dots = page_dots(&carousel);
-    prev.set_margin_end(8);
-    next.set_margin_start(8);
-    foot.append(&prev);
-    foot.append(&dots);
-    foot.append(&next);
     // Nothing moves with motion reduced, so nothing to pause.
     let pause = arrow("media-playback-pause-symbolic", "Pause Picks");
     pause.set_visible(carousel.settings().is_gtk_enable_animations());
     foot.append(&pause);
+    foot.append(&prev);
+    foot.append(&dots);
+    foot.append(&next);
     foot.set_visible(carousel.n_pages() > 1);
+    // On the line of a pick's buttons, at its end; under the banner where
+    // that's too narrow for both.
+    foot.set_halign(gtk::Align::Center);
+    let below = Rc::new(Cell::new(true));
+    let (o, r, f) = (over.downgrade(), root.downgrade(), foot.downgrade());
+    let place = Rc::new(move |under: bool| {
+        let (Some(o), Some(r), Some(f)) = (o.upgrade(), r.upgrade(), f.upgrade()) else {
+            return;
+        };
+        if below.replace(under) == under {
+            return;
+        }
+        if under {
+            o.remove_overlay(&f);
+            f.set_halign(gtk::Align::Center);
+            f.set_valign(gtk::Align::Center);
+            r.append(&f);
+        } else {
+            r.remove(&f);
+            f.set_halign(gtk::Align::End);
+            f.set_valign(gtk::Align::End);
+            o.add_overlay(&f);
+        }
+    });
+    let watch = SizeWatch::new(&over, move |w, _| {
+        // Not while GTK is in the middle of laying the page out.
+        let place = place.clone();
+        glib::idle_add_local_once(move || place(w < 760));
+    });
+    root.append(&watch);
     root.append(&foot);
     let step = |car: &adw::Carousel, by: i32| {
         let n = car.n_pages() as i32;
@@ -1167,7 +1194,7 @@ struct HeroInfo {
 type HeroCard = (gtk::Widget, String, [gtk::Widget; 2]);
 
 fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
-    let size = 200;
+    let size = BAND_ART;
     let lib = ctx.lib.borrow();
     let total = |ids: &[i64]| {
         ids.iter()
@@ -1298,6 +1325,96 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
     Some((card.0, title, card.1))
 }
 
+/// A band in a cover's own colour (a decision of the app's owner,
+/// 2026-11-20), deep at the start and fading to the right, with the
+/// corners of a card. Right Now and an artist's page have one.
+pub fn paint_band(
+    cr: &gtk::cairo::Context,
+    w: f64,
+    h: f64,
+    palette: Option<crate::color::Palette>,
+) {
+    use crate::color::tint;
+    let rgba = |c: [f32; 3], a: f64| (c[0] as f64, c[1] as f64, c[2] as f64, a);
+    let stops = match palette {
+        // Album Colours: nearly solid, so the glow behind the page (the
+        // playing song's colour) doesn't show through. It's always dark.
+        Some(p) if crate::ui::album_colours() => [
+            rgba(tint(p.accent, 0.46, 0.13), 0.97),
+            rgba(tint(p.accent, 0.38, 0.10), 0.96),
+            rgba(tint(p.accent, 0.24, 0.06), 0.94),
+        ],
+        // Otherwise a soft fade that keeps the text readable: deep in the
+        // dark style, light in the light one.
+        Some(p) if adw::StyleManager::default().is_dark() => [
+            rgba(tint(p.accent, 0.37, 0.05), 1.0),
+            rgba(tint(p.accent, 0.29, 0.025), 1.0),
+            rgba(tint(p.accent, 0.24, 0.006), 1.0),
+        ],
+        Some(p) => [
+            rgba(tint(p.accent, 0.79, 0.065), 1.0),
+            rgba(tint(p.accent, 0.90, 0.03), 1.0),
+            rgba(tint(p.accent, 0.977, 0.006), 1.0),
+        ],
+        // No cover colours known: ink, fading.
+        None => {
+            let a = super::ink();
+            let c = [a.red(), a.green(), a.blue()];
+            [rgba(c, 0.35), rgba(c, 0.18), rgba(c, 0.05)]
+        }
+    };
+    let grad = gtk::cairo::LinearGradient::new(0.0, 0.0, w, 0.0);
+    for (at, (r, g, b, a)) in [0.0, 0.24, 1.0].into_iter().zip(stops) {
+        grad.add_color_stop_rgba(at, r, g, b, a);
+    }
+    let r = 24.0f64.min(h / 2.0).min(w / 2.0);
+    let quarter = std::f64::consts::FRAC_PI_2;
+    cr.new_path();
+    cr.arc(w - r, r, r, -quarter, 0.0);
+    cr.arc(w - r, h - r, r, 0.0, quarter);
+    cr.arc(r, h - r, r, quarter, 2.0 * quarter);
+    cr.arc(r, r, r, 2.0 * quarter, 3.0 * quarter);
+    cr.close_path();
+    let _ = cr.set_source(&grad);
+    let _ = cr.fill();
+}
+
+/// Facts in a chip ("2016 | 3 songs | 9 min"), each with its icon. The last
+/// of three (and its line) is handed back too, to step aside on small
+/// windows.
+pub fn fact_chip(facts: &[(&'static str, String)]) -> (gtk::Box, Vec<gtk::Widget>) {
+    let row = gtk::Box::builder()
+        .spacing(8)
+        .halign(gtk::Align::Start)
+        .css_classes(["hero-facts"])
+        .build();
+    let mut last: Vec<gtk::Widget> = Vec::new();
+    for (i, (icon_name, text)) in facts.iter().enumerate() {
+        let sep = (i > 0).then(|| {
+            let s = gtk::Separator::new(gtk::Orientation::Vertical);
+            s.set_valign(gtk::Align::Center);
+            s
+        });
+        if let Some(sep) = &sep {
+            row.append(sep);
+        }
+        let f = gtk::Box::builder().spacing(4).build();
+        f.append(
+            &gtk::Image::builder()
+                .icon_name(*icon_name)
+                .pixel_size(14)
+                .build(),
+        );
+        f.append(&gtk::Label::new(Some(text)));
+        row.append(&f);
+        if i == facts.len() - 1 && i > 1 {
+            last.push(f.upcast());
+            last.extend(sep.map(|s| s.upcast()));
+        }
+    }
+    (row, last)
+}
+
 fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk::Widget; 2]) {
     let HeroInfo {
         art,
@@ -1320,14 +1437,10 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
     let o = open.clone();
     open_art.connect_clicked(move |_| o());
 
-    // On the band: why, the title, who, and the facts. The reason has room
-    // for two lines and the rest one each, so every card in the banner is as
-    // tall at any width (the banner can't follow text that wraps); what
-    // doesn't fit ends in "…".
-    let top = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .build();
+    // On the band: why, the title, who, and the facts, one line each, so
+    // every card in the banner is as tall at any width (the banner can't
+    // follow text that wraps); what doesn't fit ends in "…".
+    let top = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let one_line = |text: &str, classes: &[&str]| {
         let l = label(text, classes);
         l.set_max_width_chars(1);
@@ -1336,47 +1449,27 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
         l
     };
     let why = one_line(
-        &format!("Right Now · {}", hero.reason),
-        &["caption-heading", "hero-why"],
+        &format!("Right now · {}", hero.reason),
+        &["dim-label", "kicker"],
     );
-    why.set_wrap(true);
-    why.set_lines(2);
-    why.set_yalign(1.0);
+    // Clear of the ⋮ in the corner.
+    on_width(&why, |w, wide| {
+        gtk::prelude::WidgetExt::set_margin_end(w, if wide { 0 } else { 24 })
+    });
     top.append(&why);
-    let t = one_line(&title, &["hero-title"]);
+    let t = one_line(&title, &["detail-title"]);
     t.set_accessible_role(gtk::AccessibleRole::Heading);
     top.append(&t);
-    top.append(&one_line(&subtitle, &["title-4"]));
-    let fact_row = gtk::Box::builder()
-        .spacing(8)
-        .halign(gtk::Align::Start)
-        .margin_top(8)
-        .css_classes(["hero-facts"])
-        .build();
-    // The last of three facts (and its line) steps aside on small windows.
-    let mut last_fact: Vec<gtk::Widget> = Vec::new();
-    for (i, (icon_name, text)) in facts.iter().enumerate() {
-        let sep = (i > 0).then(|| gtk::Separator::new(gtk::Orientation::Vertical));
-        if let Some(sep) = &sep {
-            fact_row.append(sep);
-        }
-        let f = gtk::Box::builder().spacing(8).build();
-        f.append(&gtk::Image::from_icon_name(icon_name));
-        f.append(&gtk::Label::new(Some(text)));
-        fact_row.append(&f);
-        if i == facts.len() - 1 && i > 1 {
-            last_fact.push(f.upcast());
-            last_fact.extend(sep.map(|s| s.upcast()));
-        }
-    }
+    top.append(&one_line(&subtitle, &["body-17"]));
+    let (fact_row, last_fact) = fact_chip(&facts);
     top.append(&fact_row);
 
     // Below the band: what to do. On small windows Shuffle and Radio show
     // only their icons (their names move to tooltips).
-    let buttons = gtk::Box::builder().spacing(8).margin_top(40).build();
-    let mut squeeze: Vec<gtk::Button> = Vec::new();
+    let buttons = gtk::Box::builder().spacing(8).build();
     let ids = Rc::new(ids);
     let play = pill(Some("play"), "Play", true);
+    play.add_css_class("lg");
     let (c, i, src) = (ctx.clone(), ids.clone(), title.clone());
     play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &src));
     buttons.append(&play);
@@ -1384,139 +1477,138 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
         let shuffle = pill(Some("shuffle"), "Shuffle", false);
         let (c, i, src) = (ctx.clone(), ids.clone(), title.clone());
         shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &src));
+        shuffle.add_css_class("lg");
+        squeeze(&shuffle, true);
         buttons.append(&shuffle);
-        squeeze.push(shuffle);
     }
     if let Some(&seed) = ids.first() {
         let radio = pill(Some("radio"), "Radio", false);
         let c = ctx.clone();
         radio.connect_clicked(move |_| c.start_radio(seed));
+        radio.add_css_class("lg");
+        squeeze(&radio, true);
         buttons.append(&radio);
-        squeeze.push(radio);
     }
 
-    let info = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .valign(gtk::Align::Center)
-        .hexpand(true)
-        .build();
-    info.append(&top);
-    info.append(&buttons);
-
-    let body = gtk::Box::builder()
-        .spacing(32)
-        .margin_top(24)
-        .margin_bottom(16)
-        .margin_start(24)
-        .margin_end(24)
-        .build();
     // A box of its own round the cover, for what Home learns.
     let art_slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    art_slot.set_valign(gtk::Align::Center);
     art_slot.append(&open_art);
-    body.append(&art_slot);
-    body.append(&info);
-    // Cover above the words on small windows.
-    let art_btn = open_art.clone();
-    on_width(&body, move |b, wide| {
-        if let Some(b) = b.downcast_ref::<gtk::Box>() {
-            b.set_orientation(if wide {
-                gtk::Orientation::Horizontal
-            } else {
-                gtk::Orientation::Vertical
-            });
-            b.set_spacing(if wide { 32 } else { 16 });
-            let m = if wide { 24 } else { 16 };
-            b.set_margin_start(m);
-            b.set_margin_end(m);
+    let card = band_layout(BandParts {
+        slot: art_slot.clone().upcast(),
+        art,
+        words: top,
+        title: t,
+        buttons: buttons.clone(),
+        aside: last_fact,
+        palette,
+    });
+    (card.upcast(), [art_slot.upcast(), buttons.upcast()])
+}
+
+/// The picture on a band, on wide windows.
+pub const BAND_ART: i32 = 176;
+
+/// What goes on a band and under it.
+pub struct BandParts {
+    /// The picture, and what it sits in (itself, or a button round it).
+    pub slot: gtk::Widget,
+    pub art: gtk::Widget,
+    pub words: gtk::Box,
+    pub title: gtk::Label,
+    pub buttons: gtk::Box,
+    /// Steps aside on phones.
+    pub aside: Vec<gtk::Widget>,
+    pub palette: Option<crate::color::Palette>,
+}
+
+/// A band of colour with words on it and a picture over its lower edge, and
+/// the buttons below. On phones it's all inside the band.
+pub fn band_layout(parts: BandParts) -> gtk::Overlay {
+    let BandParts {
+        slot,
+        art,
+        words,
+        title,
+        buttons,
+        aside,
+        palette,
+    } = parts;
+    words.set_valign(gtk::Align::Center);
+    words.set_hexpand(true);
+    let line = gtk::Box::builder().spacing(16).build();
+    line.append(&words);
+    let inner = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(24)
+        .build();
+    inner.append(&line);
+    let ground = gtk::DrawingArea::new();
+    ground.set_draw_func(move |_, cr, w, h| paint_band(cr, w as f64, h as f64, palette));
+    let band = gtk::Overlay::builder()
+        .child(&ground)
+        .css_classes(["hero"])
+        .build();
+    band.add_overlay(&inner);
+    band.set_measure_overlay(&inner, true);
+    let column = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .valign(gtk::Align::Start)
+        .build();
+    column.append(&band);
+    let root = gtk::Overlay::builder().child(&column).build();
+    on_width(&root, move |root, wide| {
+        let Some(root) = root.downcast_ref::<gtk::Overlay>() else {
+            return;
+        };
+        if let Some(p) = slot.parent() {
+            match p.downcast_ref::<gtk::Box>() {
+                Some(b) => b.remove(&slot),
+                None => root.remove_overlay(&slot),
+            }
         }
-        art_btn.set_halign(if wide {
+        if let Some(p) = buttons.parent().and_downcast::<gtk::Box>() {
+            p.remove(&buttons);
+        }
+        resize_art(&art, if wide { BAND_ART } else { 112 });
+        slot.set_halign(gtk::Align::Start);
+        slot.set_valign(if wide {
             gtk::Align::Start
         } else {
             gtk::Align::Center
         });
-        for w in &last_fact {
+        let edge = if wide { 24 } else { 0 };
+        slot.set_margin_start(edge);
+        slot.set_margin_top(edge);
+        // Past the picture.
+        let beside = BAND_ART + 48;
+        inner.set_margin_start(if wide { beside } else { 16 });
+        inner.set_margin_end(if wide { 64 } else { 16 });
+        let v = if wide { 24 } else { 16 };
+        inner.set_margin_top(v);
+        inner.set_margin_bottom(v);
+        words.set_spacing(if wide { 8 } else { 4 });
+        buttons.set_margin_start(if wide { beside } else { 0 });
+        if let Some(play) = buttons.first_child() {
+            play.set_hexpand(!wide);
+        }
+        for w in &aside {
             w.set_visible(wide);
         }
-        for b in &squeeze {
-            if let Some(l) = b
-                .child()
-                .and_then(|c| c.last_child())
-                .and_downcast::<gtk::Label>()
-            {
-                l.set_visible(wide);
-                let name = l.label().to_string();
-                b.set_tooltip_text(Some(&name));
-                b.update_property(&[gtk::accessible::Property::Label(&name)]);
-            }
+        if wide {
+            title.remove_css_class("small");
+            root.add_overlay(&slot);
+            column.append(&buttons);
+        } else {
+            title.add_css_class("small");
+            line.prepend(&slot);
+            inner.append(&buttons);
         }
     });
-
-    // The band: from the top down to just under the facts, in the accent
-    // colour (the cover's, with Album Colours), fading to the right.
-    let band = gtk::DrawingArea::new();
-    let top_w = top.downgrade();
-    band.set_draw_func(move |area, cr, w, _| {
-        let Some(top) = top_w.upgrade() else { return };
-        let Some(bounds) = top.compute_bounds(area) else {
-            return;
-        };
-        // Halfway between the facts and the buttons.
-        let cut = (bounds.y() + bounds.height()) as f64 + 20.0;
-        let grad = gtk::cairo::LinearGradient::new(0.0, 0.0, w as f64, cut);
-        // Always the card's own cover colour (a decision of the app's
-        // owner, 2026-11-20), from its colour into its depths.
-        let rgba = |c: [f32; 3], a: f64| (c[0] as f64, c[1] as f64, c[2] as f64, a);
-        let stops = match palette {
-            // Album Colours: nearly solid, so the glow behind the page (the
-            // playing song's colour) doesn't show through. It's always dark.
-            Some(p) if crate::ui::album_colours() => [
-                rgba(crate::color::tint(p.accent, 0.46, 0.13), 0.97),
-                rgba(crate::color::tint(p.accent, 0.24, 0.06), 0.94),
-            ],
-            // Otherwise a softer fade that keeps the text readable: deep
-            // in the dark style, light in the light one.
-            Some(p) if adw::StyleManager::default().is_dark() => [
-                rgba(crate::color::tint(p.accent, 0.42, 0.12), 0.9),
-                rgba(crate::color::tint(p.accent, 0.30, 0.06), 0.35),
-            ],
-            Some(p) => [
-                rgba(crate::color::tint(p.accent, 0.82, 0.09), 0.95),
-                rgba(crate::color::tint(p.accent, 0.92, 0.04), 0.4),
-            ],
-            // No cover colours known: ink, fading.
-            None => {
-                let a = super::ink();
-                let c = [a.red(), a.green(), a.blue()];
-                [rgba(c, 0.55), rgba(c, 0.08)]
-            }
-        };
-        for (at, (r, g, b, a)) in [0.0, 1.0].into_iter().zip(stops) {
-            grad.add_color_stop_rgba(at, r, g, b, a);
-        }
-        // Rounded at the bottom too (the card is clear below the band).
-        let (wf, r) = (w as f64, 16.0f64.min(cut / 2.0));
-        let quarter = std::f64::consts::FRAC_PI_2;
-        cr.new_path();
-        cr.arc(wf - r, r, r, -quarter, 0.0);
-        cr.arc(wf - r, cut - r, r, 0.0, quarter);
-        cr.arc(r, cut - r, r, quarter, 2.0 * quarter);
-        cr.arc(r, r, r, 2.0 * quarter, 3.0 * quarter);
-        cr.close_path();
-        let _ = cr.set_source(&grad);
-        let _ = cr.fill();
-    });
-    let card = gtk::Overlay::builder()
-        .child(&band)
-        .overflow(gtk::Overflow::Hidden)
-        .css_classes(["hero"])
-        .build();
-    card.add_overlay(&body);
-    card.set_measure_overlay(&body, true);
-    (card.upcast(), [art_slot.upcast(), buttons.upcast()])
+    root
 }
 
-/// "A Line for Today": the line, the song, and a way to hear it from there.
+/// "A line for today": the line, the song, and a way to hear it from there.
 /// It stays as it is all day, also while its song plays.
 fn fill_line(ctx: &Rc<Ctx>, slot: &gtk::Box, line: &crate::app::home::Line) {
     clear(slot);
@@ -1526,19 +1618,22 @@ fn fill_line(ctx: &Rc<Ctx>, slot: &gtk::Box, line: &crate::app::home::Line) {
     let body = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(8)
-        .margin_top(16)
-        .margin_bottom(16)
-        .margin_start(16)
-        .margin_end(16)
         .build();
-    body.append(&label("A Line for Today", &["caption-heading", "accent"]));
+    on_width(&body, |b, wide| {
+        let m = if wide { 24 } else { 16 };
+        b.set_margin_top(m);
+        b.set_margin_bottom(m);
+        b.set_margin_start(m);
+        b.set_margin_end(m);
+    });
+    body.append(&label("A line for today", &["kicker", "dim-label"]));
     // In quotes, unless the line has its own.
     let quoted = if line.text.contains(['"', '“', '”']) {
         line.text.clone()
     } else {
         format!("“{}”", line.text)
     };
-    let words = label(&quoted, &["title-2"]);
+    let words = label(&quoted, &["section-title"]);
     words.set_wrap(true);
     words.set_ellipsize(gtk::pango::EllipsizeMode::None);
     words.set_selectable(true);
@@ -1560,38 +1655,30 @@ fn fill_line(ctx: &Rc<Ctx>, slot: &gtk::Box, line: &crate::app::home::Line) {
     }
     let from = label(
         &format!("{} — {}", t.title, t.artist_line()),
-        &["dim-label"],
+        &["dim-label", "caption"],
     );
     from.set_wrap(true);
     from.set_ellipsize(gtk::pango::EllipsizeMode::None);
     body.append(&from);
-    let buttons = gtk::Box::builder().spacing(8).margin_top(8).build();
+    // One above the other where they don't fit side by side.
+    let buttons = adw::WrapBox::builder()
+        .child_spacing(8)
+        .line_spacing(8)
+        .margin_top(8)
+        .build();
     let song = pill(Some("play"), "Play Song", false);
     let (c, id, title) = (ctx.clone(), t.id, t.title.clone());
     song.connect_clicked(move |_| {
         c.home_used("line");
         c.play_ids(vec![id], 0, &title);
     });
+    song.add_css_class("lg");
     buttons.append(&song);
     let play = pill(None, "Play From This Line", false);
     let (c, id, ms, title) = (ctx.clone(), t.id, line.ms, t.title.clone());
     play.connect_clicked(move |_| c.play_from(id, ms, &title));
+    play.add_css_class("lg");
     buttons.append(&play);
-    // One above the other on small windows.
-    on_width(&buttons, |b, wide| {
-        if let Some(b) = b.downcast_ref::<gtk::Box>() {
-            b.set_orientation(if wide {
-                gtk::Orientation::Horizontal
-            } else {
-                gtk::Orientation::Vertical
-            });
-            b.set_halign(if wide {
-                gtk::Align::Fill
-            } else {
-                gtk::Align::Start
-            });
-        }
-    });
     body.append(&buttons);
     let card = gtk::Box::builder().css_classes(["card"]).build();
     card.append(&body);
@@ -1612,7 +1699,9 @@ fn song_card(
     cover.frame.add_css_class("card-cover");
     cover.load(ctx, &t);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    body.append(&cover.frame);
+    let art = gtk::Overlay::builder().child(&cover.frame).build();
+    art.add_overlay(&playing_badge(ctx, id));
+    body.append(&art);
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(0)

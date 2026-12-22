@@ -27,7 +27,10 @@ pub fn icon_button(name: &str, size: i32, tip: &str, classes: &[&str]) -> gtk::B
 
 /// A button with an optional icon: "Play", "Shuffle Everything"…
 pub fn pill(icon_name: Option<&str>, text: &str, suggested: bool) -> gtk::Button {
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let content = gtk::Box::builder()
+        .spacing(8)
+        .halign(gtk::Align::Center)
+        .build();
     if let Some(i) = icon_name {
         content.append(&icon(i, 16));
     }
@@ -47,6 +50,49 @@ pub fn pill(icon_name: Option<&str>, text: &str, suggested: bool) -> gtk::Button
         b.add_css_class("suggested-action");
     }
     b
+}
+
+/// A `pill` that shows only its icon on small windows (`wide_label`), or
+/// only its icon on wide ones; its name moves to the tooltip.
+pub fn squeeze(b: &gtk::Button, wide_label: bool) {
+    let Some(l) = b
+        .child()
+        .and_then(|c| c.last_child())
+        .and_downcast::<gtk::Label>()
+    else {
+        return;
+    };
+    let name = l.label().to_string();
+    b.update_property(&[gtk::accessible::Property::Label(&name)]);
+    on_width(b, move |b, wide| {
+        let words = wide == wide_label;
+        l.set_visible(words);
+        if let Some(c) = b.first_child() {
+            c.set_halign(gtk::Align::Center);
+        }
+        if words {
+            b.remove_css_class("circular");
+            b.add_css_class("image-text-button");
+            b.set_tooltip_text(None);
+        } else {
+            b.remove_css_class("image-text-button");
+            b.add_css_class("circular");
+            b.set_tooltip_text(Some(&name));
+        }
+    });
+}
+
+/// A heading above a list or a row of cards.
+pub fn section_head(title: &str) -> gtk::Box {
+    let bar = gtk::Box::builder()
+        .spacing(8)
+        .css_classes(["group-head"])
+        .build();
+    let h = label(title, &["section-title"]);
+    h.set_hexpand(true);
+    h.set_accessible_role(gtk::AccessibleRole::Heading);
+    bar.append(&h);
+    bar
 }
 
 pub use super::eq::{eq, set_eq_running};
@@ -75,6 +121,20 @@ fn play_button(
         classes,
     );
     b.set_size_request(size, size);
+    // On a cover: moving bars while it plays, and Pause under the pointer.
+    let face = b.child().and_downcast::<gtk::Image>();
+    let bars = classes.contains(&"hp").then(|| {
+        let bars = eq();
+        bars.set_halign(gtk::Align::Center);
+        bars.set_valign(gtk::Align::Center);
+        bars.set_can_target(false);
+        let both = gtk::Overlay::new();
+        b.set_child(gtk::Widget::NONE);
+        both.set_child(face.as_ref());
+        both.add_overlay(&bars);
+        b.set_child(Some(&both));
+        bars
+    });
     let (c, s) = (ctx.clone(), set.clone());
     b.connect_clicked(move |_| {
         let (ids, source) = s.borrow().clone();
@@ -84,9 +144,13 @@ fn play_button(
     let paint: NowPaint = Rc::new(move |cur, playing| {
         let Some(btn) = w.upgrade() else { return };
         let live = cur.is_some_and(|c| set.borrow().0.contains(&c));
-        if let Some(img) = btn.child().and_downcast::<gtk::Image>() {
+        if let Some(bars) = &bars {
+            bars.set_visible(live && playing);
+            set_eq_running(bars, live && playing);
+        }
+        if let Some(img) = &face {
             set_icon(
-                &img,
+                img,
                 if live && playing {
                     "pause"
                 } else {
@@ -108,7 +172,7 @@ fn play_button(
     (b, paint)
 }
 
-fn paint_heart(btn: &gtk::Button, on: bool) {
+pub fn paint_heart(btn: &gtk::Button, on: bool) {
     if let Some(img) = btn.child().and_downcast::<gtk::Image>() {
         set_icon(&img, if on { "heart-filled" } else { "heart" });
     }
@@ -126,7 +190,7 @@ fn paint_heart(btn: &gtk::Button, on: bool) {
     }
 }
 
-fn heart_button(size: i32, classes: &[&str]) -> gtk::Button {
+pub fn heart_button(size: i32, classes: &[&str]) -> gtk::Button {
     let b = icon_button(
         "heart",
         if size >= 44 { 20 } else { 16 },
@@ -212,6 +276,50 @@ pub fn grid(min_cols: u32) -> gtk::FlowBox {
     g
 }
 
+/// Another size for a page's picture on small windows: one cover, or a
+/// mix's four. The pictures stay as they were loaded.
+pub fn resize_art(art: &gtk::Widget, size: i32) {
+    let mut child = art.first_child();
+    let each = if art.is::<gtk::Grid>() {
+        size / 2
+    } else {
+        size
+    };
+    while let Some(c) = child {
+        child = c.next_sibling();
+        if let Some(img) = c.downcast_ref::<gtk::Image>()
+            && (art.is::<gtk::Grid>() || art.has_css_class("cover"))
+        {
+            img.set_pixel_size(each);
+        }
+    }
+    if !art.is::<gtk::Grid>() {
+        art.set_size_request(size, size);
+    }
+}
+
+/// The ink circle with moving bars on a song's cover while it plays.
+pub fn playing_badge(ctx: &Rc<Ctx>, id: i64) -> gtk::Box {
+    let bars = eq();
+    bars.set_hexpand(true);
+    bars.set_halign(gtk::Align::Center);
+    let badge = gtk::Box::builder()
+        .css_classes(["playing-badge"])
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::End)
+        .margin_end(8)
+        .margin_bottom(8)
+        .can_target(false)
+        .build();
+    badge.append(&bars);
+    ctx.watch_now(&badge, move |w, cur, playing| {
+        let on = cur == Some(id);
+        w.set_visible(on);
+        set_eq_running(&bars, on && playing);
+    });
+    badge
+}
+
 /// 2×2 grid of distinct covers from a list of songs.
 pub fn mosaic(ctx: &Ctx, ids: &[i64], size: i32, classes: &[&str]) -> gtk::Grid {
     let grid = gtk::Grid::builder()
@@ -272,13 +380,39 @@ pub struct AlbumCard {
     artist: gtk::Label,
     note: gtk::Label,
     open: gtk::Button,
+    hp: gtk::Button,
     plays: PlaySet,
     paint: NowPaint,
     /// The album's key and first song.
     shown: Rc<RefCell<(String, Option<Track>)>>,
 }
 
+/// Gives a card another cover size; false once the card is gone.
+pub type Resize = Box<dyn Fn(i32) -> bool>;
+
+/// A card's `Resize`: its picture (what's in it now), its width and where
+/// its play button sits.
+fn resize_card(art: &gtk::Widget, open: &gtk::Button, hp: Option<&gtk::Button>) -> Resize {
+    let (art, open) = (art.downgrade(), open.downgrade());
+    let hp = hp.map(|h| h.downgrade());
+    Box::new(move |size| {
+        let (Some(art), Some(open)) = (art.upgrade(), open.upgrade()) else {
+            return false;
+        };
+        resize_art(&art, size);
+        open.set_size_request(size, -1);
+        if let Some(hp) = hp.as_ref().and_then(|h| h.upgrade()) {
+            hp.set_margin_top(size - 42);
+        }
+        true
+    })
+}
+
 impl AlbumCard {
+    pub fn resizer(&self) -> Resize {
+        resize_card(self.cover.frame.upcast_ref(), &self.open, Some(&self.hp))
+    }
+
     pub fn new(ctx: &Rc<Ctx>, size: i32) -> Self {
         let cover = CoverThumb::new(size);
         cover.frame.add_css_class("card-cover");
@@ -330,11 +464,11 @@ impl AlbumCard {
                 Some(super::menus::album(&ids, &first.artists, Some(&first)))
             }),
         );
-        let (hp, paint) = play_button(ctx, plays.clone(), 44, &["osd", "circular", "hp"]);
+        let (hp, paint) = play_button(ctx, plays.clone(), 34, &["circular", "hp"]);
         hp.set_halign(gtk::Align::End);
         hp.set_valign(gtk::Align::Start);
         hp.set_margin_end(8);
-        hp.set_margin_top(size - 52);
+        hp.set_margin_top(size - 42);
         root.add_overlay(&hp);
         AlbumCard {
             root,
@@ -343,6 +477,7 @@ impl AlbumCard {
             artist,
             note,
             open,
+            hp,
             plays,
             paint,
             shown,
@@ -379,12 +514,13 @@ impl AlbumCard {
 pub struct MixCard {
     pub root: gtk::Overlay,
     art: gtk::Box,
-    size: i32,
+    size: Rc<Cell<i32>>,
     title: gtk::Label,
     artists: gtk::Label,
     /// "For tonight" on the mix that suits the time of day.
     note: gtk::Label,
     open: gtk::Button,
+    hp: gtk::Button,
     plays: PlaySet,
     paint: NowPaint,
     /// The mix's id.
@@ -392,6 +528,18 @@ pub struct MixCard {
 }
 
 impl MixCard {
+    pub fn resizer(&self) -> Resize {
+        let (art, size) = (self.art.downgrade(), self.size.clone());
+        let rest = resize_card(self.art.upcast_ref(), &self.open, Some(&self.hp));
+        Box::new(move |to| {
+            size.set(to);
+            if let Some(four) = art.upgrade().and_then(|a| a.first_child()) {
+                resize_art(&four, to);
+            }
+            rest(to)
+        })
+    }
+
     pub fn new(ctx: &Rc<Ctx>, size: i32) -> Self {
         let art = gtk::Box::builder()
             .css_classes(["card-cover"])
@@ -437,20 +585,21 @@ impl MixCard {
             .build();
         root.set_child(Some(&open));
         let plays: PlaySet = Rc::default();
-        let (hp, paint) = play_button(ctx, plays.clone(), 44, &["osd", "circular", "hp"]);
+        let (hp, paint) = play_button(ctx, plays.clone(), 34, &["circular", "hp"]);
         hp.set_halign(gtk::Align::End);
         hp.set_valign(gtk::Align::Start);
         hp.set_margin_end(8);
-        hp.set_margin_top(size - 52);
+        hp.set_margin_top(size - 42);
         root.add_overlay(&hp);
         MixCard {
             root,
             art,
-            size,
+            size: Rc::new(Cell::new(size)),
             title,
             artists,
             note,
             open,
+            hp,
             plays,
             paint,
             shown,
@@ -461,7 +610,8 @@ impl MixCard {
         if let Some(old) = self.art.first_child() {
             self.art.remove(&old);
         }
-        self.art.append(&mosaic(ctx, &m.tracks, self.size, &[]));
+        self.art
+            .append(&mosaic(ctx, &m.tracks, self.size.get(), &[]));
         set_text(&self.title, &m.name);
         set_text(&self.artists, &m.artists);
         set_text(&self.note, m.now_label.unwrap_or(""));
@@ -485,6 +635,10 @@ pub struct ArtistCard {
 }
 
 impl ArtistCard {
+    pub fn resizer(&self) -> Resize {
+        resize_card(self.cover.frame.upcast_ref(), &self.root, None)
+    }
+
     pub fn new(ctx: &Rc<Ctx>, size: i32) -> Self {
         let cover = CoverThumb::new(size);
         cover.frame.add_css_class("round");
@@ -556,7 +710,7 @@ impl ArtistCard {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum RowMode {
-    /// Track number, no cover, no subtitle.
+    /// Track number instead of a cover; subtitle is the artist.
     Album,
     /// Subtitle is the album.
     Artist,
@@ -564,7 +718,7 @@ pub enum RowMode {
     Both,
 }
 
-/// The rounded card list of songs used on every collection page.
+/// The card of songs used on every collection page.
 pub fn track_list(ctx: &Rc<Ctx>, ids: Rc<Vec<i64>>, mode: RowMode, source: &str) -> gtk::ListBox {
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
@@ -676,7 +830,8 @@ pub struct SongRow {
     cover: Option<CoverThumb>,
     title: gtk::Label,
     chip: gtk::Label,
-    sub: Option<gtk::Label>,
+    sub: gtk::Label,
+    more: gtk::MenuButton,
     heart: gtk::Button,
     /// Holds a download button while the song is an online one.
     dl: gtk::Box,
@@ -694,19 +849,25 @@ impl SongRow {
         };
         let line = gtk::Box::builder()
             .spacing(12)
-            .margin_start(8)
-            .margin_end(8)
+            .margin_start(16)
+            .margin_end(16)
             .margin_top(8)
             .margin_bottom(8)
             .build();
-        let num_stack = gtk::Stack::builder().width_request(26).build();
+        let num_stack = gtk::Stack::builder().width_request(24).build();
         let num = gtk::Label::builder()
             .css_classes(["dim-label", "numeric"])
             .build();
         num_stack.add_named(&num, Some("num"));
         let eqw = eq();
         eqw.add_css_class("accent-eq");
+        eqw.set_halign(gtk::Align::Center);
         num_stack.add_named(&eqw, Some("eq"));
+        // Phones: an album's songs keep their numbers; elsewhere the cover
+        // comes first.
+        if mode != RowMode::Album {
+            wide_only(&num_stack);
+        }
         line.append(&num_stack);
         let cover = (mode != RowMode::Album).then(|| {
             let cover = CoverThumb::new(40);
@@ -730,14 +891,14 @@ impl SongRow {
             .build();
         top.append(&chip);
         text.append(&top);
-        let sub = (mode != RowMode::Album).then(|| {
-            let sub = label("", &["dim-label", "caption-13"]);
-            text.append(&sub);
-            sub
-        });
+        let sub = label("", &["dim-label", "caption-13"]);
+        text.append(&sub);
         line.append(&text);
 
-        let heart = heart_button(36, &["flat", "circular", "ract"]);
+        let heart = heart_button(34, &["flat", "circular"]);
+        let hearts = gtk::Box::builder().valign(gtk::Align::Center).build();
+        hearts.append(&heart);
+        wide_only(&hearts);
         let (c, id) = (ctx.clone(), id_of.clone());
         heart.connect_clicked(move |_| {
             if let Some(id) = id() {
@@ -752,33 +913,30 @@ impl SongRow {
                 paint_heart(btn, on);
             }
         });
-        line.append(&heart);
+        line.append(&hearts);
         let dl = gtk::Box::builder()
             .visible(false)
             .valign(gtk::Align::Center)
             .build();
         line.append(&dl);
 
-        let q = icon_button(
-            "add-queue",
-            16,
-            "Add to Queue",
-            &["flat", "circular", "ract", "wide-only"],
-        );
-        q.set_size_request(36, 36);
-        wide_only(&q);
-        let (c, sh) = (ctx.clone(), shown.clone());
-        q.connect_clicked(move |_| {
-            let Some((id, title)) = sh.borrow().as_ref().map(|t| (t.id, t.title.clone())) else {
-                return;
-            };
-            c.add_to_queue(&[id], &format!("“{title}”"));
-        });
-        line.append(&q);
         let len = label("", &["dim-label", "numeric", "caption"]);
         len.set_width_chars(5);
         len.set_xalign(1.0);
+        wide_only(&len);
         line.append(&len);
+        // Phones: the menu has the heart, and everything else.
+        let sh = shown.clone();
+        let more = super::menus::button(
+            "More Options for This Song",
+            Rc::new(move || {
+                let t = sh.borrow().clone()?;
+                Some(super::menus::songs(&[t], super::menus::Place::default()))
+            }),
+        );
+        more.add_css_class("flat");
+        on_width(&more, |w, wide| w.set_visible(!wide));
+        line.append(&more);
 
         let sh = shown.clone();
         attach_track_menu_with(&line, Rc::new(move || sh.borrow().clone()));
@@ -804,6 +962,7 @@ impl SongRow {
             title,
             chip,
             sub,
+            more,
             heart,
             dl,
             len,
@@ -814,9 +973,7 @@ impl SongRow {
 
     /// Replace the second line (artist · album) with something else.
     pub fn set_note(&self, text: &str) {
-        if let Some(sub) = &self.sub {
-            set_text(sub, text);
-        }
+        set_text(&self.sub, text);
     }
 
     /// Show song `t`, the `i`th of its list.
@@ -852,21 +1009,24 @@ impl SongRow {
         set_text(&self.title, &t.title);
         set_text(&self.chip, &t.versions.join(" · "));
         self.chip.set_visible(!t.versions.is_empty());
-        if let Some(sub) = &self.sub {
-            let s = match self.mode {
-                RowMode::Artist if !t.is_single => t.album.clone(),
-                _ if t.is_single || t.album.is_empty() => t.artist_line(),
-                _ => format!("{} · {}", t.artist_line(), t.album),
-            };
-            set_text(sub, &s);
-        }
+        let sub = match self.mode {
+            RowMode::Album => t.artist_line(),
+            RowMode::Artist if !t.is_single => t.album.clone(),
+            _ if t.is_single || t.album.is_empty() => t.artist_line(),
+            _ => format!("{} · {}", t.artist_line(), t.album),
+        };
+        set_text(&self.sub, &sub);
+        let tip = format!("More Options for {}", t.title);
+        self.more.set_tooltip_text(Some(&tip));
+        self.more
+            .update_property(&[gtk::accessible::Property::Label(&tip)]);
         // Online songs get a download button where local ones have a heart.
         while let Some(c) = self.dl.first_child() {
             self.dl.remove(&c);
         }
         let online = t.is_online();
         if online && let Some(v) = t.video_id() {
-            self.dl.append(&download_button(ctx, v, &t.title, 36));
+            self.dl.append(&download_button(ctx, v, &t.title, 34));
         }
         self.dl.set_visible(online);
         self.heart.set_visible(!online);
@@ -983,6 +1143,7 @@ impl SongListView {
                 return;
             };
             let i = *obj.borrow::<usize>();
+            let n = ids.borrow().len();
             let t = ids
                 .borrow()
                 .get(i)
@@ -990,6 +1151,22 @@ impl SongListView {
             if let (Some(t), Some(row)) = (t, r.borrow().get(&slot(item))) {
                 // Its place, for choosing (see below).
                 row.line.set_widget_name(&i.to_string());
+                // The rows make up one card: round at its two ends. Once
+                // the list has taken the row in: it's nobody's until then,
+                // and asking for it here would be the end of it.
+                let line = row.line.downgrade();
+                glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+                    if let Some(w) = line.upgrade().and_then(|l| l.parent()) {
+                        for (class, on) in [("first", i == 0), ("last", i + 1 == n)] {
+                            if on {
+                                w.add_css_class(class);
+                            } else {
+                                w.remove_css_class(class);
+                            }
+                        }
+                    }
+                    glib::ControlFlow::Break
+                });
                 crate::debug::timed_quiet("bind: song row", || row.fill(&c, &t, i));
             }
         });
@@ -1109,12 +1286,16 @@ pub struct CardGrid<T> {
     selection: gtk::MultiSelection,
     selecting: Rc<Cell<bool>>,
     checks: Rc<RefCell<Vec<glib::WeakRef<gtk::CheckButton>>>>,
+    /// How big the covers are, and every card's way to change it.
+    size: Rc<Cell<i32>>,
+    resizers: Rc<RefCell<Vec<Resize>>>,
 }
 
 impl<T: 'static> CardGrid<T> {
-    /// `make` builds an empty card and the function that fills it; cards
+    /// `make` builds an empty card, the function that fills it and the one
+    /// that gives it another size; cards
     /// are built once and refilled as the grid scrolls.
-    pub fn new(make: impl Fn() -> (gtk::Widget, Box<dyn Fn(&T)>) + 'static) -> Self {
+    pub fn new(make: impl Fn() -> (gtk::Widget, Box<dyn Fn(&T)>, Resize) + 'static) -> Self {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let items: Rc<RefCell<Rc<Vec<T>>>> = Rc::new(RefCell::new(Rc::new(Vec::new())));
         let fills: Rc<Slots<Fill<T>>> = Rc::default();
@@ -1123,12 +1304,17 @@ impl<T: 'static> CardGrid<T> {
         let checks: Rc<RefCell<Vec<glib::WeakRef<gtk::CheckButton>>>> = Rc::default();
         let factory = gtk::SignalListItemFactory::new();
         let f = fills.clone();
+        let size = Rc::new(Cell::new(160));
+        let resizers: Rc<RefCell<Vec<Resize>>> = Rc::default();
+        let (sz, rs) = (size.clone(), resizers.clone());
         let (sel, on, cks) = (selection.clone(), selecting.clone(), checks.clone());
         factory.connect_setup(move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
                 return;
             };
-            let (w, fill) = make();
+            let (w, fill, resize) = make();
+            resize(sz.get());
+            rs.borrow_mut().push(resize);
             // A round check in the corner while choosing; chosen cards get
             // the accent outline.
             let card = gtk::Overlay::builder()
@@ -1225,15 +1411,34 @@ impl<T: 'static> CardGrid<T> {
             selection,
             selecting,
             checks,
+            size,
+            resizers,
         }
     }
 
-    /// As many columns as fit in `width`.
+    /// As many columns as fit in `width`, sharing all of it: the covers are
+    /// 180 px or a little more.
     pub fn fit(&self, width: i32) {
-        // A 160 px card, the gap beside it, and the page's edges.
-        let columns = ((width - 32) / 176).clamp(7, 18) as u32;
-        if self.view.max_columns() != columns {
-            self.view.set_max_columns(columns);
+        if width < 100 {
+            return;
+        }
+        // The page's edges and the gap between cards (style.css).
+        let narrow = self.view.root().is_some_and(|r| r.has_css_class("narrow"));
+        let (edge, gap) = match (is_wide(), narrow) {
+            (false, _) => (16, 16),
+            (_, true) => (24, 24),
+            _ => (48, 24),
+        };
+        let room = width - 2 * edge;
+        let columns = ((room + gap) / (180 + gap)).clamp(2, 12);
+        let size = ((room - gap * (columns - 1)) / columns).clamp(80, 280);
+        if self.view.max_columns() != columns as u32 {
+            self.view.set_min_columns(1);
+            self.view.set_max_columns(columns as u32);
+            self.view.set_min_columns(columns as u32);
+        }
+        if self.size.replace(size) != size {
+            self.resizers.borrow_mut().retain(|r| r(size));
         }
     }
 
@@ -1312,6 +1517,11 @@ fn followers(w: &gtk::Widget) -> Vec<OnWidth> {
             .map(|f| f.as_ref().borrow().clone())
             .unwrap_or_default()
     }
+}
+
+/// Whether the window is wider than a phone's.
+pub fn is_wide() -> bool {
+    ON_WIDTH.with(|c| c.borrow().0)
 }
 
 /// Run `f` on `w` now and whenever the window crosses 550sp.

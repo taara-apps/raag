@@ -159,7 +159,7 @@ else
 fi
 if command -v gst-inspect-1.0 >/dev/null 2>&1; then
   # Without these Raag stops at start-up (gst-plugins-good).
-  for el in playbin3 spectrum level audiopanorama; do
+  for el in playbin3 spectrum level audiopanorama scaletempo; do
     gst-inspect-1.0 --exists "$el" || { missing+=("the GStreamer good plugins (no \"$el\")"); break; }
   done
   gst-inspect-1.0 --exists avdec_aac ||

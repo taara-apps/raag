@@ -262,9 +262,7 @@ impl LyricsView {
     }
 
     pub fn set_track(&self, ctx: &Rc<Ctx>, t: Option<&Track>) {
-        while let Some(c) = self.lines_box.first_child() {
-            self.lines_box.remove(&c);
-        }
+        super::common::clear(&self.lines_box);
         self.lines.borrow_mut().clear();
         self.current.set(None);
         self.groove.replace(None);

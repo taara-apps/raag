@@ -23,10 +23,7 @@ struct Release {
 pub fn page(metainfo: &str) -> gtk::Widget {
     let list = timeline("What’s New");
     let releases = releases(metainfo);
-    let older = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list"])
-        .build();
+    let older = super::common::boxed_list();
     for (i, r) in releases.iter().enumerate() {
         // The latest are told in full, the rest when asked.
         if i >= RECENT {

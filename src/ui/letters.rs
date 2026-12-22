@@ -189,9 +189,7 @@ impl Letters {
         } else {
             spread(starts.len(), room)
         };
-        while let Some(c) = self.strip.first_child() {
-            self.strip.remove(&c);
-        }
+        super::common::clear(&self.strip);
         for i in &shown {
             let l = gtk::Label::new(Some(&starts[*i].0));
             l.set_size_request(LETTER, LETTER);

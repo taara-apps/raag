@@ -5,6 +5,7 @@ pub mod covers;
 pub mod drop;
 pub mod eq;
 pub mod font;
+pub mod fullsheet;
 pub mod gestures;
 pub mod home;
 pub mod icon_theme;

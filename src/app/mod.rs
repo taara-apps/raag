@@ -36,6 +36,7 @@ mod lyrics;
 mod playback;
 mod playlists;
 mod shape;
+pub mod sleep;
 mod tags;
 mod tools;
 pub mod updates;
@@ -202,6 +203,7 @@ pub struct Ctx {
     pub importing: Cell<bool>,
     rng: RefCell<fastrand::Rng>,
     company: companion::Company,
+    sleep: sleep::Sleep,
     roots: RefCell<Vec<PathBuf>>,
     scanning: Cell<bool>,
     rescan_queued: Cell<bool>,
@@ -349,6 +351,7 @@ impl Ctx {
                 importing: Cell::new(false),
                 rng: RefCell::new(fastrand::Rng::new()),
                 company: Default::default(),
+                sleep: Default::default(),
                 roots: RefCell::new(roots),
                 scanning: Cell::new(false),
                 rescan_queued: Cell::new(false),

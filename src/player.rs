@@ -48,6 +48,8 @@ pub enum PlayerEvent {
     /// The stream volume changed (our slider, GNOME's sound settings, or
     /// PipeWire restoring a saved level).
     Volume(f64),
+    /// The song it was to stop after has ended (see `set_last_song`).
+    LastSongEnded,
     /// Left and right levels, 0–1 (only while the output panel listens).
     Level(f32, f32),
     Error(String),
@@ -121,6 +123,8 @@ struct Inner {
     /// Played on into a song that begins with silence: skip it then, once
     /// the end of the song before has left the speakers.
     skip_at: Cell<Option<Instant>>,
+    /// The sleep timer: stop when this song ends.
+    last_song: Cell<bool>,
     /// For the songs whose silence is known, by id.
     trims: RefCell<HashMap<i64, Trim>>,
     errors_in_row: Cell<usize>,
@@ -271,6 +275,7 @@ impl Player {
             pending_seek: Cell::new(None),
             resume: Cell::new(None),
             skip_at: Cell::new(None),
+            last_song: Cell::new(false),
             trims: RefCell::default(),
             errors_in_row: Cell::new(0),
             waiting: Cell::new(None),
@@ -536,6 +541,28 @@ impl Player {
             let _ = self.0.playbin.set_state(gst::State::Paused);
             self.set_state(PlayState::Paused);
             self.poll_position();
+        }
+    }
+
+    /// Pause when the playing song ends, with the next one ready.
+    pub fn set_last_song(&self, on: bool) {
+        self.0.last_song.set(on);
+        self.prepare_gapless();
+    }
+
+    /// How loud, on top of the volume (which it leaves alone): 1 is as
+    /// always, 0 silent.
+    pub fn set_fade(&self, level: f64) {
+        self.0.replaygain.set_fade(level);
+    }
+
+    /// The song ended (naturally): on to the next, or pause there when it
+    /// was to be the last.
+    fn go_on(&self, next: usize) {
+        let last = self.0.last_song.take();
+        self.load(next, !last);
+        if last {
+            self.emit(PlayerEvent::LastSongEnded);
         }
     }
 
@@ -1005,7 +1032,7 @@ impl Player {
             && let Some(next) = self.next_index(true)
         {
             self.finish_current(Leave::Ended);
-            self.load(next, true);
+            self.go_on(next);
             return;
         }
         self.emit(PlayerEvent::Position {
@@ -1135,7 +1162,7 @@ impl Player {
     }
 
     fn prepare_gapless(&self) {
-        if !self.0.gapless.get() {
+        if !self.0.gapless.get() || self.0.last_song.get() {
             *self.0.gapless_next.lock().unwrap() = None;
             return;
         }
@@ -1176,9 +1203,12 @@ impl Player {
             MessageView::Eos(..) => {
                 self.finish_current(Leave::Ended);
                 match self.next_index(true) {
-                    Some(i) => self.load(i, true),
+                    Some(i) => self.go_on(i),
                     None => {
                         self.stop();
+                        if self.0.last_song.take() {
+                            self.emit(PlayerEvent::LastSongEnded);
+                        }
                         self.emit(PlayerEvent::TrackChanged(self.current()));
                     }
                 }
@@ -1211,6 +1241,11 @@ impl Player {
                 let fired = self.0.gapless_fired.lock().unwrap().take();
                 if let Some(idx) = fired {
                     self.finish_current(Leave::Ended);
+                    // Asked to stop when the next was already on its way.
+                    if self.0.last_song.get() {
+                        self.go_on(idx);
+                        return;
+                    }
                     self.go_to(idx);
                     self.0.last_pos.set(0);
                     // A little more than the output holds (see `new`).
@@ -1499,6 +1534,74 @@ mod silence_tests {
             .count();
         assert_eq!(on_their_own, 2);
     }
+
+    /// The sleep timer's "End of This Song", asked for early and when the
+    /// next song is already on its way, and its fade.
+    #[test]
+    #[ignore]
+    fn the_music_stops_after_this_song() {
+        gst::init().unwrap();
+        let file = std::env::temp_dir().join(format!("raag-sleep-{}.wav", std::process::id()));
+        let make = gst::parse::launch(&format!(
+            "audiotestsrc num-buffers=30 samplesperbuffer=4410 ! audio/x-raw,rate=44100 ! \
+             audioconvert ! wavenc ! filesink location={}",
+            file.display()
+        ))
+        .unwrap();
+        make.set_state(gst::State::Playing).unwrap();
+        make.bus()
+            .unwrap()
+            .timed_pop_filtered(gst::ClockTime::from_seconds(10), &[gst::MessageType::Eos])
+            .expect("made the song");
+        make.set_state(gst::State::Null).unwrap();
+        let uri = gst::glib::filename_to_uri(&file, None).unwrap().to_string();
+        let p = Player::new(
+            Box::new(move |_| Resolve::Uri(uri.clone())),
+            Box::new(|_| vec![]),
+            Box::new(|ids, _| ids.to_vec()),
+        )
+        .unwrap();
+        let context = glib::MainContext::default();
+        // Until `done`, for so long at most.
+        let run = |ms: u64, done: &dyn Fn() -> bool| {
+            let until = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < until && !done() {
+                context.iteration(false);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        p.play_queue(vec![1, 2, 3], 0);
+        run(500, &|| false);
+        p.set_last_song(true);
+        // Asked before the next song was handed over, or after.
+        for (next, playing) in [(2, 1), (3, 2)] {
+            assert_eq!(
+                (p.current(), p.state()),
+                (Some(playing), PlayState::Playing)
+            );
+            run(6_000, &|| p.state() == PlayState::Paused);
+            assert_eq!((p.current(), p.state()), (Some(next), PlayState::Paused));
+            // And it stays there.
+            run(500, &|| false);
+            assert_eq!(p.current(), Some(next));
+            assert!(p.position_ms() < 200, "{}", p.position_ms());
+            if next == 3 {
+                break;
+            }
+            let fired = p.0.gapless_fired.clone();
+            p.play();
+            run(6_000, &|| fired.lock().unwrap().is_some());
+            assert!(fired.lock().unwrap().is_some(), "handed over by itself");
+            p.set_last_song(true);
+        }
+        // The fade leaves the volume alone.
+        let volume = p.volume();
+        p.set_fade(0.25);
+        assert_eq!(p.0.replaygain.volume.property::<f64>("volume"), 0.25);
+        assert_eq!(p.volume(), volume);
+        p.shutdown();
+        std::fs::remove_file(&file).unwrap();
+    }
 }
 
 /// How ReplayGain levels songs.
@@ -1548,6 +1651,8 @@ pub fn rg_volume(mode: RgMode, tags: &RgTags) -> f64 {
 struct ReplayGain {
     volume: gst::Element,
     state: Mutex<(RgMode, RgTags)>,
+    /// The sleep timer turning the music down (see `set_fade`).
+    fade: Mutex<f64>,
 }
 
 impl ReplayGain {
@@ -1555,11 +1660,20 @@ impl ReplayGain {
         ReplayGain {
             volume,
             state: Mutex::new((RgMode::Album, RgTags::default())),
+            fade: Mutex::new(1.0),
         }
     }
 
     fn apply(&self, mode: RgMode, tags: &RgTags) {
-        self.volume.set_property("volume", rg_volume(mode, tags));
+        let fade = *self.fade.lock().unwrap();
+        self.volume
+            .set_property("volume", rg_volume(mode, tags) * fade);
+    }
+
+    fn set_fade(&self, level: f64) {
+        *self.fade.lock().unwrap() = level.clamp(0.0, 1.0);
+        let s = self.state.lock().unwrap();
+        self.apply(s.0, &s.1);
     }
 
     fn set_mode(&self, mode: RgMode) {
@@ -1697,6 +1811,7 @@ mod queue_tests {
 
     #[test]
     fn the_queue() {
+        stopping_after_a_song();
         play_next_clear_and_undo();
         yours_come_before_the_rest();
         yours_survive_shuffle();
@@ -1705,6 +1820,28 @@ mod queue_tests {
         shuffle_off_keeps_added_songs();
         a_new_rest_keeps_what_you_added();
         a_shuffled_list_is_not_shuffled_again();
+    }
+
+    fn stopping_after_a_song() {
+        let p = player();
+        p.restore(vec![1, 2, 3], 0, 0);
+        p.play();
+        let told = Rc::new(Cell::new(0));
+        let t = told.clone();
+        p.connect(move |ev| {
+            if matches!(ev, PlayerEvent::LastSongEnded) {
+                t.set(t.get() + 1);
+            }
+        });
+        p.set_last_song(true);
+        assert!(p.0.gapless_next.lock().unwrap().is_none());
+        // The next song is there, waiting; pressing play goes on as always.
+        p.go_on(1);
+        assert_eq!((p.current(), p.state()), (Some(2), PlayState::Paused));
+        p.play();
+        p.go_on(2);
+        assert_eq!((p.current(), p.state()), (Some(3), PlayState::Playing));
+        assert_eq!(told.get(), 1);
     }
 
     fn a_shuffled_list_is_not_shuffled_again() {

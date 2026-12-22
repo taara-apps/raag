@@ -937,7 +937,10 @@ impl NowPlaying {
         let source = ctx.source.borrow().clone();
         let from = if source.is_empty() { &t.album } else { &source };
         self.head_title.set_label(&format!("From {from}"));
-        let line = ctx.moment(&t).unwrap_or_else(|| format!("From {from}"));
+        let line = ctx
+            .sleep_line()
+            .or_else(|| ctx.moment(&t))
+            .unwrap_or_else(|| format!("From {from}"));
         self.from.set_label(&line);
         self.from.set_tooltip_text(Some(&line));
     }

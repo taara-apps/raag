@@ -371,6 +371,7 @@ impl Ctx {
                 });
                 self.mind_skips(*id, *completed, *skipped);
             }
+            PlayerEvent::LastSongEnded => self.slept(),
             PlayerEvent::Error(e) => self.ui().toast(e),
             PlayerEvent::CantPlay { id, missing } => {
                 let title = self

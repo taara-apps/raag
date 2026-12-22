@@ -66,6 +66,7 @@ fn icon_for(text: &str) -> Option<&'static str> {
         "Shuffle" => "media-playlist-shuffle-symbolic",
         "Repeat" => "media-playlist-repeat-symbolic",
         "Start Radio" => "raag-radio-symbolic",
+        "Sleep Timer" => "preferences-system-time-symbolic",
         "Jump to Chorus" => "format-justify-left-symbolic",
         "Add to Playlist" => "list-add-symbolic",
         t if t.ends_with(" Favourites") => "emote-love-symbolic",
@@ -86,6 +87,9 @@ fn takes_away(text: &str) -> bool {
     // A favourite is one press away from being one again.
     text != "Remove from Favourites" && text.starts_with("Remove") || text.starts_with("Delete")
 }
+
+/// A menu whose items have no icons (the main menu).
+pub const PLAIN: &str = "no-icons";
 
 /// Taara's menus have an icon beside each item. GTK's menu rows know about
 /// icons but keep them hidden in menus like these, so they're shown here.
@@ -119,7 +123,7 @@ fn add_icons(pop: &gtk::PopoverMenu) {
             if takes_away(&text) {
                 w.add_css_class("danger");
             }
-            let Some(name) = icon_for(&text) else {
+            let Some(name) = icon_for(&text).filter(|_| !pop.has_css_class(PLAIN)) else {
                 continue;
             };
             w.set_property("icon", gio::ThemedIcon::new(name));
@@ -297,7 +301,16 @@ pub fn songs(tracks: &[Track], place: Place) -> gio::Menu {
     menu
 }
 
-/// The player's menu on phones: its modes, then the song's own menu.
+/// When the music should stop by itself.
+fn sleep_timer() -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (label, value) in crate::app::sleep::CHOICES {
+        menu.append_item(&item(label, "app.sleep", value.to_variant()));
+    }
+    menu
+}
+
+/// The player's menu: its modes, then the song's own menu.
 pub fn player(song: &Track) -> gio::Menu {
     let menu = gio::Menu::new();
     let modes = gio::Menu::new();
@@ -308,6 +321,7 @@ pub fn player(song: &Track) -> gio::Menu {
     }
     modes.append_submenu(Some("Repeat"), &repeat);
     modes.append(Some("Jump to Chorus"), Some("app.jump-to-chorus"));
+    modes.append_submenu(Some("Sleep Timer"), &sleep_timer());
     menu.append_section(None, &modes);
     menu.append_section(
         None,

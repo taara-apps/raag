@@ -3,6 +3,50 @@ using Gtk 4.0;
 // The primary menu, in the sidebar's header.
 menu primary_menu {
   section {
+    submenu {
+      label: _("Sleep Timer");
+
+      section {
+        item {
+          label: _("Off");
+          action: "app.sleep";
+          target: "off";
+        }
+
+        item {
+          label: _("15 Minutes");
+          action: "app.sleep";
+          target: "15";
+        }
+
+        item {
+          label: _("30 Minutes");
+          action: "app.sleep";
+          target: "30";
+        }
+
+        item {
+          label: _("45 Minutes");
+          action: "app.sleep";
+          target: "45";
+        }
+
+        item {
+          label: _("1 Hour");
+          action: "app.sleep";
+          target: "60";
+        }
+
+        item {
+          label: _("End of This Song");
+          action: "app.sleep";
+          target: "song";
+        }
+      }
+    }
+  }
+
+  section {
     item {
       label: _("Preferences");
       action: "app.preferences";

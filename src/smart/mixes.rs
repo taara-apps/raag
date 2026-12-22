@@ -25,8 +25,8 @@ pub struct Mix {
 }
 
 pub struct Brain<'a> {
-    lib: &'a Library,
-    stats: &'a Stats,
+    pub(super) lib: &'a Library,
+    pub(super) stats: &'a Stats,
     now: i64,
     slot: usize,
     /// 0..1 per artist: how much you finish their songs lately. By their name
@@ -71,6 +71,20 @@ impl<'a> Brain<'a> {
             slot: hour_slot(now),
             artist_love: by_name,
             love_by_key: love,
+            favs: None,
+        }
+    }
+
+    /// For comparing songs only: knows nobody's favourite artists, so it
+    /// needn't go through the whole library first.
+    pub fn quick(lib: &'a Library, stats: &'a Stats, now: i64) -> Self {
+        Brain {
+            lib,
+            stats,
+            now,
+            slot: 0,
+            artist_love: HashMap::new(),
+            love_by_key: HashMap::new(),
             favs: None,
         }
     }

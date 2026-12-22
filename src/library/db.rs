@@ -440,6 +440,25 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// One song's plays, oldest first.
+    pub fn plays_of(&self, track_id: i64) -> Vec<PlayRow> {
+        let st = self.conn.prepare_cached(
+            "SELECT ts, listened_ms, completed, skipped FROM plays WHERE track_id = ?1 ORDER BY ts",
+        );
+        let Ok(mut st) = st else { return vec![] };
+        st.query_map([track_id], |r| {
+            Ok(PlayRow {
+                track_id,
+                ts: r.get(0)?,
+                listened_ms: r.get::<_, i64>(1)?.max(0) as u64,
+                completed: r.get(2)?,
+                skipped: r.get(3)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
     /// Favourites are keyed by path so they survive rescans.
     pub fn load_favs(&self) -> Vec<String> {
         let Ok(mut st) = self.conn.prepare("SELECT path FROM favs") else {

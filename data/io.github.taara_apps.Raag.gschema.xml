@@ -217,6 +217,11 @@
       <summary>Use YouTube Music</summary>
       <description>Off until you turn it on, and never while working offline.</description>
     </key>
+    <key name="follow-skips" type="b">
+      <default>true</default>
+      <summary>Change direction when songs are skipped</summary>
+      <description>After two skips in a row in a shuffle or a radio, play songs less like those and more like the ones listened to.</description>
+    </key>
     <key name="check-updates" type="b">
       <default>false</default>
       <summary>Check for updates automatically</summary>

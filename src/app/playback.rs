@@ -58,7 +58,9 @@ impl Ctx {
         };
         let recent: HashSet<i64> = queue.iter().rev().take(200).copied().collect();
         let mut rng = self.rng.borrow_mut();
-        self.with_brain(|b| b.radio(last, 15, &recent, &mut rng))
+        let ids = self.with_brain(|b| b.radio(last, 15, &recent, &mut rng));
+        self.picked(&ids, last);
+        ids
     }
 
     // ---------- playback helpers ----------
@@ -74,6 +76,7 @@ impl Ctx {
     /// What goes with starting any new queue.
     fn start_queue(&self, ids: &[i64], source: &str) {
         self.home_started(ids);
+        self.new_company();
         *self.source.borrow_mut() = source.to_string();
         self.ui().np.new_queue();
     }
@@ -104,6 +107,7 @@ impl Ctx {
         }
         let mixed = self.smart_shuffle(ids, None);
         self.start_queue(&mixed, source);
+        self.queue_is_shuffled();
         self.player.play_shuffled(mixed, ids.to_vec());
     }
 
@@ -123,7 +127,9 @@ impl Ctx {
             .get(seed)
             .map(|t| format!("{} Radio", t.title))
             .unwrap_or_default();
+        let picks = ids[1..].to_vec();
         self.play_ids(ids, 0, &name);
+        self.picked(&picks, seed);
         self.ui().toast("Started a radio of similar songs");
     }
 
@@ -363,6 +369,7 @@ impl Ctx {
                     completed: *completed,
                     skipped: *skipped,
                 });
+                self.mind_skips(*id, *completed, *skipped);
             }
             PlayerEvent::Error(e) => self.ui().toast(e),
             PlayerEvent::CantPlay { id, missing } => {

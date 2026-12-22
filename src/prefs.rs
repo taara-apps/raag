@@ -98,8 +98,8 @@ impl Prefs {
                         .collect::<Vec<_>>()
                         .to_variant(),
                 ),
-                "repeat" | "search.scope" | "youtube.browser" | "audio.device" | "lyrics.look"
-                | "lyrics.motion" | "lyrics.size" | "lyrics.align" | "organize.layout" => {
+                "repeat" | "search.scope" | "audio.device" | "lyrics.look" | "lyrics.motion"
+                | "lyrics.size" | "lyrics.align" | "organize.layout" => {
                     self.adopt(&key(&k), v.to_variant())
                 }
                 _ => false,
@@ -169,7 +169,7 @@ mod tests {
     fn schema_has_every_key() {
         let schema = schema();
         let mut names: Vec<String> = [
-            "youtube-account",
+            "addon-account",
             "album-colours",
             "system-icons",
             "audio.mono",
@@ -181,7 +181,6 @@ mod tests {
             "notify",
             "offline",
             "watch",
-            "youtube",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -206,7 +205,8 @@ mod tests {
             "repeat",
             "sidebar.hidden",
             "search.scope",
-            "youtube.browser",
+            "addon",
+            "addon.login",
         ] {
             names.push(n.into());
         }

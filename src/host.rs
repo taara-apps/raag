@@ -1,7 +1,6 @@
 //! The computer Raag runs on: whether it's inside a Flatpak, and a few
-//! plain lookups (programs on PATH, browser folders, files dropped on the
-//! window). Raag never starts anything outside its sandbox: inside the
-//! Flatpak, everything it runs is part of the Flatpak.
+//! plain lookups (its own folder, files dropped on the window). Raag never
+//! starts anything outside its sandbox.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -18,39 +17,6 @@ pub fn in_flatpak() -> bool {
 pub fn own_folder(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?.parent()?.join("lib/raag");
     dir.is_dir().then_some(dir)
-}
-
-/// The first line of a (small) file.
-pub fn first_line(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    text.lines().next().map(str::to_string)
-}
-
-/// For each (folder, file name): whether a file of that name is at most
-/// `depth` levels inside the folder.
-pub fn have_files(cases: &[(PathBuf, &str)], depth: usize) -> Vec<bool> {
-    cases
-        .iter()
-        .map(|(root, name)| {
-            walkdir::WalkDir::new(root)
-                .max_depth(depth)
-                .into_iter()
-                .flatten()
-                .any(|e| e.file_name() == *name)
-        })
-        .collect()
-}
-
-/// Where a program is on PATH, or in ~/.local/bin.
-pub fn find_program(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH")?
-        .to_str()?
-        .split(':')
-        // A relative entry (".", "") would mean the current folder.
-        .filter(|d| Path::new(d).is_absolute())
-        .map(|d| Path::new(d).join(name))
-        .chain([gtk::glib::home_dir().join(".local/bin").join(name)])
-        .find(|p| p.exists())
 }
 
 /// Where a file the document portal handed Raag really is. Inside a

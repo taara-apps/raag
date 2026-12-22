@@ -1908,7 +1908,7 @@ fn group_head(title: &str, total: usize, show_all: Box<dyn Fn()>) -> gtk::Box {
     bar
 }
 
-// ---------------------------------------------------------------- YouTube Music
+// ---------------------------------------------------------------- music from an add-on
 
 /// A page that says what it waits for until its content arrives.
 pub fn loading_page(text: &str) -> (gtk::ScrolledWindow, gtk::Box) {
@@ -1972,7 +1972,7 @@ fn show_error(content: &gtk::Box, what: &str, e: &str) {
     let st = adw::StatusPage::builder()
         .title(format!("Couldn’t load {what}"))
         .description(gtk::glib::markup_escape_text(&format!(
-            "YouTube Music didn’t answer: {e}"
+            "The add-on didn’t answer: {e}"
         )))
         .vexpand(true)
         .build();
@@ -1986,7 +1986,7 @@ fn cover_key(key: Option<&(String, Option<String>)>) -> Option<&str> {
     key.map(|k| k.0.as_str())
 }
 
-fn yt_album_card(
+fn online_album_card(
     ctx: &Rc<Ctx>,
     a: &crate::online::AlbumRef,
     cover: Option<&str>,
@@ -2032,7 +2032,7 @@ fn yt_album_card(
     (o.upcast(), thumb)
 }
 
-fn yt_artist_card(ctx: &Rc<Ctx>, a: &crate::online::ArtistRef) -> (gtk::Widget, CoverThumb) {
+fn online_artist_card(ctx: &Rc<Ctx>, a: &crate::online::ArtistRef) -> (gtk::Widget, CoverThumb) {
     let thumb = CoverThumb::new(128);
     thumb.frame.add_css_class("round");
     thumb.frame.set_halign(gtk::Align::Center);
@@ -2056,10 +2056,10 @@ fn yt_artist_card(ctx: &Rc<Ctx>, a: &crate::online::ArtistRef) -> (gtk::Widget, 
     (b.upcast(), thumb)
 }
 
-/// "Your Library | YouTube Music" results for a query.
+/// The add-on's results for a query.
 pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> Option<usize> {
-    let ytm = ctx.ytm()?;
-    let res = match ytm.search(q).await {
+    let source = ctx.source()?;
+    let res = match source.search(q).await {
         Ok(r) => r,
         Err(e) => {
             show_error(content, "search results", &e);
@@ -2074,7 +2074,10 @@ pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> O
     clear(content);
     let n = ids.len() + res.albums.len() + res.artists.len();
     if n == 0 {
-        content.append(&nothing_found(q, "Nothing on YouTube Music matches."));
+        content.append(&nothing_found(
+            q,
+            &format!("Nothing on {} matches.", source.addon.name),
+        ));
         return Some(0);
     }
     if !ids.is_empty() {
@@ -2086,7 +2089,7 @@ pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> O
             ctx,
             ids,
             RowMode::Both,
-            &format!("“{}” on YouTube Music", q.trim()),
+            &format!("“{}” on {}", q.trim(), source.addon.name),
         );
         content.append(&list);
         rows = found;
@@ -2096,7 +2099,7 @@ pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> O
         content.append(&l);
         let row = gtk::Box::builder().spacing(24).margin_bottom(8).build();
         for a in &res.albums {
-            let (card, thumb) = yt_album_card(ctx, a, None, 160);
+            let (card, thumb) = online_album_card(ctx, a, None, 160);
             row.append(&card);
             cards.extend(a.thumb.clone().map(|u| (u, thumb)));
         }
@@ -2110,7 +2113,7 @@ pub async fn fill_online_search(ctx: &Rc<Ctx>, content: &gtk::Box, q: &str) -> O
         content.append(&label("Artists", &["section-title-17"]));
         let row = gtk::Box::builder().spacing(12).build();
         for a in &res.artists {
-            let (card, thumb) = yt_artist_card(ctx, a);
+            let (card, thumb) = online_artist_card(ctx, a);
             row.append(&card);
             cards.extend(a.thumb.clone().map(|u| (u, thumb)));
         }
@@ -2138,7 +2141,8 @@ fn fill_search_covers(
         .map(|(_, u)| u.clone())
         .chain(cards.iter().map(|(u, _)| u.clone()))
         .collect();
-    let rx = crate::online::stream_covers(urls, ctx.paths.covers.clone());
+    let Some(source) = ctx.source() else { return };
+    let rx = source.covers(urls, ctx.paths.covers.clone());
     let (ctx, content) = (ctx.clone(), content.clone());
     gtk::glib::spawn_future_local(async move {
         while let Ok((url, cover)) = rx.recv().await {
@@ -2165,7 +2169,7 @@ fn fill_search_covers(
     });
 }
 
-/// An album, playlist or Liked Songs from YouTube Music.
+/// An album, playlist or Liked Songs from an add-on.
 pub async fn fill_online_collection(
     ctx: &Rc<Ctx>,
     content: &gtk::Box,
@@ -2175,7 +2179,7 @@ pub async fn fill_online_collection(
     let coll = match coll {
         Ok(c) => c,
         Err(e) => {
-            show_error(content, "this from YouTube Music", &e);
+            show_error(content, "this from your add-on", &e);
             return None;
         }
     };
@@ -2247,8 +2251,8 @@ pub async fn fill_online_artist(
     content: &gtk::Box,
     browse_id: &str,
 ) -> Option<String> {
-    let ytm = ctx.ytm()?;
-    let a = match ytm.artist(browse_id).await {
+    let source = ctx.source()?;
+    let a = match source.artist(browse_id).await {
         Ok(a) => a,
         Err(e) => {
             show_error(content, "this artist", &e);
@@ -2258,12 +2262,12 @@ pub async fn fill_online_artist(
     let ids = Rc::new(ctx.online_tracks(&a.songs).await);
     let cover = ctx.online_cover(a.thumb.clone()).await;
     let urls: Vec<String> = a.albums.iter().filter_map(|x| x.thumb.clone()).collect();
-    let covers: std::collections::HashMap<String, (String, Option<String>)> =
-        crate::online::fetch_covers(urls, ctx.paths.covers.clone())
-            .await
-            .into_iter()
-            .filter_map(|(u, c)| Some((u, c?)))
-            .collect();
+    let covers: std::collections::HashMap<String, (String, Option<String>)> = source
+        .all_covers(urls, ctx.paths.covers.clone())
+        .await
+        .into_iter()
+        .filter_map(|(u, c)| Some((u, c?)))
+        .collect();
     clear(content);
     let art = CoverThumb::new(180);
     art.frame.add_css_class("round");
@@ -2277,7 +2281,7 @@ pub async fn fill_online_artist(
     let header = detail_header(
         ctx,
         art.frame.upcast(),
-        "Artist · YouTube Music",
+        &format!("Artist · {}", source.addon.name),
         &a.name,
         None,
         &meta,
@@ -2295,7 +2299,7 @@ pub async fn fill_online_artist(
         let g = grid(2);
         for al in &a.albums {
             g.append(
-                &yt_album_card(
+                &online_album_card(
                     ctx,
                     al,
                     cover_key(al.thumb.as_ref().and_then(|u| covers.get(u))),

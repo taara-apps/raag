@@ -186,7 +186,7 @@ Adw.ToastOverlay toasts {
                           hexpand: true;
                         }
 
-                        // Your files, or all of YouTube Music (when it's on).
+                        // Your files, or the add-on's (when one is on).
                         Adw.ToggleGroup scope {
                           valign: center;
                           visible: false;
@@ -201,8 +201,8 @@ Adw.ToastOverlay toasts {
                           }
 
                           Adw.Toggle {
-                            name: "youtube";
-                            label: _("YouTube Music");
+                            name: "addon";
+                            label: _("Add-on");
                           }
                         }
                       }

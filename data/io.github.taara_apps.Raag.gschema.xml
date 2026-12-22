@@ -215,12 +215,12 @@
     <key name="offline" type="b">
       <default>true</default>
       <summary>Work offline</summary>
-      <description>Stop everything that connects to the internet (lyrics downloads, YouTube Music). On until you turn it off.</description>
+      <description>Stop everything that connects to the internet (lyrics downloads, add-ons). On until you turn it off.</description>
     </key>
-    <key name="youtube" type="b">
-      <default>false</default>
-      <summary>Use YouTube Music</summary>
-      <description>Off until you turn it on, and never while working offline.</description>
+    <key name="addon" type="s">
+      <default>""</default>
+      <summary>Add-on to use</summary>
+      <description>The folder name of the add-on music may come from. Empty, as it is until you turn one on, means none; and none is used while working offline.</description>
     </key>
     <key name="follow-skips" type="b">
       <default>true</default>
@@ -234,23 +234,18 @@
     </key>
     <key name="artist-photos" type="b">
       <default>true</default>
-      <summary>Find photos of artists on YouTube Music</summary>
-      <description>With YouTube Music on, look up a photo for the artists in your library. Sends their names, without your account.</description>
+      <summary>Find photos of artists</summary>
+      <description>With an add-on on that has them, look up a photo for the artists in your library. Sends their names.</description>
     </key>
-    <key name="youtube-fast" type="b">
-      <default>true</default>
-      <summary>Faster song loading from YouTube Music</summary>
-      <description>Ask one YouTube source for audio first, signed out, and the usual way (or, when signed in, the login) only if that fails. Downloads made while signed in use the login first. Off, songs load the usual way.</description>
-    </key>
-    <key name="youtube-account" type="b">
+    <key name="addon-account" type="b">
       <default>false</default>
-      <summary>Sign in with your YouTube Music account</summary>
-      <description>Off, YouTube Music works without an account. On, Raag uses the login from your browser for your likes, playlists and Premium-quality downloads.</description>
+      <summary>Let the add-on use your account</summary>
+      <description>Off, the add-on works without an account.</description>
     </key>
-    <key name="youtube-browser" type="s">
+    <key name="addon-login" type="s">
       <default>""</default>
-      <summary>Browser for the YouTube Music login</summary>
-      <description>Which install to use, such as "firefox", "librewolf-flatpak" or "brave-snap", or "cookies-file" for a cookies file you chose. Empty means the first one found.</description>
+      <summary>Login the add-on uses</summary>
+      <description>One of the logins the add-on offers. Empty lets it choose.</description>
     </key>
     <key name="recent-searches" type="as">
       <default>[]</default>
@@ -260,7 +255,7 @@
     <key name="search-scope" type="s">
       <choices>
         <choice value="library"/>
-        <choice value="youtube"/>
+        <choice value="addon"/>
       </choices>
       <default>"library"</default>
       <summary>Where search looks</summary>
@@ -305,7 +300,7 @@
     <key name="sidebar-songs" type="b"><default>true</default><summary>Show Songs in the sidebar</summary></key>
     <key name="sidebar-favs" type="b"><default>true</default><summary>Show Favourites in the sidebar</summary></key>
     <key name="sidebar-own" type="b"><default>true</default><summary>Show your playlists in the sidebar</summary></key>
-    <key name="sidebar-youtube" type="b"><default>true</default><summary>Show YouTube Music playlists in the sidebar</summary></key>
+    <key name="sidebar-addon" type="b"><default>true</default><summary>Show the add-on’s playlists in the sidebar</summary></key>
     <key name="sidebar-counts" type="b"><default>true</default><summary>Show song counts in the sidebar</summary></key>
   </schema>
 </schemalist>

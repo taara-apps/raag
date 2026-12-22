@@ -1,5 +1,5 @@
 //! Library tidy-up: every song goes to `<Album Artist>/<Album>/<NN> <Title>.ext`
-//! (the layout gytmdl already uses), named from its tags. Lyrics files and
+//! named from its tags. Lyrics files and
 //! folder covers come along, emptied folders are removed, and play counts,
 //! favourites and lyrics stay attached because rows are updated in place.
 
@@ -45,7 +45,7 @@ pub enum Event {
 }
 
 /// Folder and file names that work everywhere (phones, FAT drives, Windows),
-/// matching how gytmdl cleans names.
+/// the way downloads are named.
 pub fn safe(s: &str) -> String {
     let cleaned: String = s
         .chars()
@@ -126,7 +126,7 @@ pub fn plan(
             .or(artist)
             .or(guess.artist.clone())
             .unwrap_or_else(|| "Unknown Artist".into());
-        // Singles get a folder named after the song, like gytmdl does.
+        // Singles get a folder named after the song.
         let album = album
             .or(guess.album.clone())
             .unwrap_or_else(|| title.clone());

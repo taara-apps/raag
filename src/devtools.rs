@@ -309,26 +309,21 @@ async fn restyle_bench(win: &impl IsA<gtk::Widget>, page: &str) {
     }
 }
 
-/// `RAAG_DOWNLOAD_TEST=<video id>`: download one song without an account
-/// (YouTube on, signed out) and list what arrived, then play a YouTube
-/// Music song. Point the Music folder and the cache somewhere disposable
+/// `RAAG_DOWNLOAD_TEST=<song id>` (with `RAAG_ADDON=<add-on>`): download one
+/// song without an account and list what arrived, then play one. Point the Music folder and the cache somewhere disposable
 /// first (XDG_CONFIG_HOME with a user-dirs.dirs, XDG_CACHE_HOME).
 async fn download_test(ctx: &Rc<Ctx>) {
     let Ok(id) = std::env::var("RAAG_DOWNLOAD_TEST") else {
         return;
     };
     ctx.set_pref_bool("offline", false);
-    ctx.set_pref_bool("youtube", true);
-    // RAAG_DOWNLOAD_ACCOUNT=1: signed in, with the browser's login.
+    use_addon(ctx);
+    // RAAG_DOWNLOAD_ACCOUNT=1: signed in.
     ctx.set_pref_bool(
-        "youtube-account",
+        "addon-account",
         std::env::var_os("RAAG_DOWNLOAD_ACCOUNT").is_some(),
     );
     ctx.apply_online();
-    eprintln!(
-        "download: signed in with {:?}",
-        ctx.youtube_login().map(|b| b.name)
-    );
     eprintln!("download: music folder {}", ctx.music_root().display());
     ctx.download("test".into(), vec![id]);
     for _ in 0..90 {
@@ -350,9 +345,9 @@ async fn download_test(ctx: &Rc<Ctx>) {
                 .display()
         );
     }
-    // Play a YouTube Music song: it's fetched, then played from disk.
-    let Some(ytm) = ctx.ytm() else { return };
-    let Ok(found) = ytm.search("karan aujla softly").await else {
+    // Play a song: it's fetched, then played from disk.
+    let Some(source) = ctx.source() else { return };
+    let Ok(found) = source.search("song").await else {
         return eprintln!("stream: search failed");
     };
     let ids = ctx
@@ -372,6 +367,27 @@ async fn download_test(ctx: &Rc<Ctx>) {
         ctx.player.position_ms(),
         t0.elapsed().as_secs_f64()
     );
+    let Ok(dir) = std::env::var("RAAG_SNAPSHOT") else {
+        return;
+    };
+    let wait = |s| glib::timeout_future_seconds(s);
+    ctx.ui().debug_search("tone", true);
+    wait(4).await;
+    shot(ctx, &format!("{dir}/addon-search.png")).await;
+    ctx.ui().show_online_album(ctx, "sine-language");
+    wait(2).await;
+    shot(ctx, &format!("{dir}/addon-album.png")).await;
+    let d = crate::ui::window::preferences(ctx, "online");
+    adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
+    wait(3).await;
+    shot(ctx, &format!("{dir}/addon-preferences.png")).await;
+    adw::prelude::AdwDialogExt::close(&d);
+    // Offline means none of it, at once.
+    ctx.set_pref_bool("offline", true);
+    ctx.apply_online();
+    wait(1).await;
+    eprintln!("offline: add-on running {}", ctx.source().is_some());
+    shot(ctx, &format!("{dir}/addon-offline.png")).await;
 }
 
 /// `RAAG_DND_TEST=1`: report where the Up Next and playlist rows are on
@@ -423,14 +439,14 @@ async fn gone_test(ctx: &Rc<Ctx>) {
 }
 
 /// `RAAG_LYRICS_TEST=1`: run Fix Lyrics for All Songs (online, with
-/// YouTube Music) and report where each song's lyrics came from. Only for
+/// the add-on `RAAG_ADDON`) and report where each song's lyrics came from. Only for
 /// a scratch music folder: it saves `.lrc` files beside the songs.
 async fn lyrics_test(ctx: &Rc<Ctx>) {
     if std::env::var_os("RAAG_LYRICS_TEST").is_none() {
         return;
     }
     ctx.set_pref_bool("offline", false);
-    ctx.set_pref_bool("youtube", true);
+    use_addon(ctx);
     ctx.apply_online();
     glib::timeout_future_seconds(2).await;
     eprintln!(
@@ -608,7 +624,13 @@ fn proc_stats(pid: u32) -> Option<(u64, u64, u64)> {
     Some((ticks, field("VmRSS:"), field("Threads:")))
 }
 
-/// Processes Raag started (the YouTube helper, gytmdl).
+/// Turn on the add-on `RAAG_ADDON` names.
+fn use_addon(ctx: &Ctx) {
+    let id = std::env::var("RAAG_ADDON").unwrap_or_default();
+    ctx.prefs.set_string("addon", &id);
+}
+
+/// Processes Raag started (an add-on).
 fn children(pid: u32) -> Vec<(u32, String)> {
     let Ok(dir) = std::fs::read_dir("/proc") else {
         return vec![];
@@ -909,6 +931,10 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         let wait = |s: u32| glib::timeout_future_seconds(s);
         ctx.ui().window.set_default_size(900, 640);
         wait(6).await;
+        if std::env::var_os("RAAG_DOWNLOAD_TEST").is_some() {
+            download_test(&ctx).await;
+            return ctx.ui().window.application().unwrap().quit();
+        }
         // RAAG_PIECES=1 (or Dark): only the small parts, quickly.
         if let Ok(style) = std::env::var("RAAG_PIECES") {
             if style.ends_with("Dark") {
@@ -1133,16 +1159,16 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         }
         wait(2).await;
         shot(&ctx, &format!("{dir}/06-mix.png")).await;
-        // YouTube Music: search, stream the first song (silent sink).
-        if let Some(ytm) = ctx.ytm() {
-            ctx.ui().debug_search("karan aujla wavy", true);
+        // The add-on: search, stream the first song (silent sink).
+        if let Some(source) = ctx.source() {
+            ctx.ui().debug_search("song", true);
             wait(14).await;
             shot(&ctx, &format!("{dir}/06b-yt-search.png")).await;
-            if let Ok(res) = ytm.search("karan aujla wavy").await {
+            if let Ok(res) = source.search("song").await {
                 let ids = ctx
                     .online_tracks(&res.songs[..3.min(res.songs.len())])
                     .await;
-                ctx.play_ids(ids, 0, "YouTube Music");
+                ctx.play_ids(ids, 0, "Test");
             }
             wait(10).await;
             eprintln!(
@@ -1567,7 +1593,6 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         gesture_test(&ctx).await;
         dnd_test(&ctx).await;
         seek_test(&ctx).await;
-        download_test(&ctx).await;
         gone_test(&ctx).await;
         lyrics_test(&ctx).await;
         probe_now_playing(&ctx).await;

@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""An add-on with two made-up songs (see docs/addons.md). The words "crash"
+and "wrong" in a search do what they say."""
+import json, math, os, struct, sys, wave, zlib
+
+SONGS = [{"videoId": f"tone-song-{n}", "title": title, "artists": ["The Test Tones"], "album": "Sine Language",
+          "duration": 12, "thumb": "blue"} for n, title in enumerate(("First Tone", "Second Tone"), 1)]
+ALBUM = {"browseId": "sine-language", "title": "Sine Language", "artist": "The Test Tones", "year": "2026", "thumb": "gold"}
+ARTIST = {"browseId": "test-tones", "name": "The Test Tones", "thumb": "gold"}
+
+
+def audio(vid, folder):
+    song = next(s for s in SONGS if s["videoId"] == vid)
+    path = os.path.join(folder, vid + ".wav")
+    pitch = 220 * int(vid[-1])
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(8000)
+        w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * pitch * i / 8000))) for i in range(12 * 8000)))
+    return path, song
+
+
+def picture(thumb, folder):
+    """A plain 64×64 PNG."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    colour = {"blue": b"\x3a\x6e\xd8", "gold": b"\xe8\xa9\x3a"}[thumb]
+    path = os.path.join(folder, thumb + ".png")
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress((b"\0" + colour * 64) * 64)) + chunk(b"IEND", b""))
+    return path
+
+
+def answer(cmd, arg):
+    if cmd == "search":
+        if arg == "crash":
+            os._exit(1)
+        if arg == "wrong":
+            raise ValueError("the mast fell over")
+        bad = {"videoId": "../up", "title": "Not This One", "artists": []}
+        return {"songs": SONGS + [bad], "albums": [ALBUM], "artists": [ARTIST]}
+    if cmd == "covers":
+        found = {t: picture(t, arg["dir"]) for t in arg["thumbs"] if t in ("blue", "gold")}
+        if "elsewhere" in arg["thumbs"]:
+            found["elsewhere"] = os.path.realpath(__file__)
+        return found
+    if cmd == "album":
+        return dict(ALBUM, tracks=SONGS)
+    if cmd == "artist":
+        return dict(ARTIST, songs=SONGS, albums=[ALBUM])
+    if cmd == "artist_photo":
+        return {"artists": [ARTIST]}
+    if cmd == "playlists":
+        return [{"playlistId": "favourite-tones", "title": "Favourite Tones"}]
+    if cmd in ("playlist", "liked"):
+        return {"title": "Favourite Tones", "tracks": SONGS}
+    if cmd == "logins":
+        return {"logins": [{"key": "a", "name": "Somebody"}, {"key": "b", "name": "Somebody Else"}]}
+    if cmd == "lyrics":
+        return {"lrc": "[00:01.00]Hold the note\n[00:06.00]And let it go", "synced": True}
+    if cmd == "fetch":
+        return {"path": audio(arg["videoId"], arg["dir"])[0]}
+    if cmd == "download":
+        path, song = audio(arg["videoId"], arg["dir"])
+        return dict(song, path=path, albumArtist="The Test Tones", track=int(arg["videoId"][-1]), lyrics=None, signedOut=None)
+    if cmd == "version":
+        return {"version": "1.0", "updated": False}
+    if cmd in ("update", "reset"):
+        return {"version": "1.0", "updated": False, "login": os.environ.get("RAAG_LOGIN")}
+    raise ValueError(f"no {cmd} here")
+
+
+for line in sys.stdin:
+    ask = json.loads(line)
+    try:
+        out = {"id": ask["id"], "ok": True, "data": answer(ask["cmd"], ask.get("arg"))}
+    except Exception as e:
+        out = {"id": ask["id"], "ok": False, "error": f"{type(e).__name__}: {e}"}
+    print(json.dumps(out), flush=True)

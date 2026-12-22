@@ -686,12 +686,10 @@ fn install_from(
         }
         stop.begin_installing()?;
         tell(Stage::Installing);
-        // --yes: update this copy, never add a second one. No YouTube
-        // tools: the ones already set up are kept, and nothing new is
-        // fetched behind the person's back.
+        // --yes: update this copy, never add a second one.
         let run = std::process::Command::new("bash")
             .arg(&script)
-            .args(["--yes", "--no-youtube"])
+            .arg("--yes")
             .env("RAAG_INSTALL_PAUSE", "0")
             .current_dir(&dir)
             .output()
@@ -1133,7 +1131,7 @@ mod tests {
         let err =
             install_from(&files(port), "9.9.9", &work, &Stop::default(), &|_| ()).unwrap_err();
         assert!(err.contains("checksum"), "{err}");
-        assert!(!base.join("ran-with---yes---no-youtube").exists());
+        assert!(!base.join("ran-with---yes").exists());
 
         // Stopped on the way: nothing is installed, nothing is left behind.
         let port = serve(sums_ok.clone(), bytes.clone());
@@ -1145,7 +1143,7 @@ mod tests {
         };
         let err = install_from(&files(port), "9.9.9", &work, &stop, &tell).unwrap_err();
         assert!(err.contains("stopped"), "{err}");
-        assert!(!base.join("ran-with---yes---no-youtube").exists());
+        assert!(!base.join("ran-with---yes").exists());
         assert!(!work.exists());
 
         let port = serve(sums_ok, bytes.clone());

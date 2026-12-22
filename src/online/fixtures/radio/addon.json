@@ -1,0 +1,9 @@
+{
+  "protocol": 1,
+  "name": "Test Radio",
+  "run": "run",
+  "about": "Two made-up songs, for trying Raag out.",
+  "features": ["account", "photos", "lyrics", "update"],
+  "account_note": "There is no account, really.",
+  "update_note": "Update does nothing"
+}

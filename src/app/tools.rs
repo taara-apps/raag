@@ -9,8 +9,7 @@ impl Ctx {
     /// music folder itself.
     pub fn organize_base(&self) -> PathBuf {
         let root = self.music_root();
-        let existing = root.join("Music Download").join("YouTube Music");
-        if existing.exists() { existing } else { root }
+        downloads_in(&root).unwrap_or(root)
     }
 
     /// `by_main_artist`: one folder per artist, collaborations included,
@@ -215,7 +214,7 @@ impl Ctx {
     }
 
     /// Find lyrics for every song that needs them: LRCLIB first, then
-    /// YouTube Music (when it's on) for the songs LRCLIB has nothing timed
+    /// the add-on (when one is on) for the songs LRCLIB has nothing timed
     /// for. Timed lyrics can be saved as `.lrc` files next to the songs so
     /// other players see them too; plain ones are shown with estimated timing.
     pub fn fix_all_lyrics(self: &Rc<Self>, save_files: bool) {
@@ -293,7 +292,7 @@ impl Ctx {
                             text: lrc,
                             stretched,
                             synced: true,
-                            source: "LRCLIB",
+                            source: "LRCLIB".into(),
                         },
                         false,
                     )),
@@ -336,7 +335,7 @@ impl Ctx {
                                             text: f.lrc,
                                             stretched: f.stretched,
                                             synced: f.synced,
-                                            source: "LRCLIB",
+                                            source: "LRCLIB".into(),
                                         },
                                         true,
                                     )
@@ -386,7 +385,7 @@ impl Ctx {
                         if fresh {
                             ctx.db.cache_lyrics(
                                 &path,
-                                Some((&f.text, f.stretched, f.source)),
+                                Some((&f.text, f.stretched, f.source.as_str())),
                                 now(),
                             );
                             ctx.lyrics_changed();
@@ -412,9 +411,9 @@ impl Ctx {
                     Ev::Stopped(e) => stopped = Some(e),
                 }
             }
-            // 2. YouTube Music, for what LRCLIB had nothing timed for.
+            // 2. The add-on, for what LRCLIB had nothing timed for.
             let asked_to_stop = || ctx.lyrics_stop.load(std::sync::atomic::Ordering::Relaxed);
-            if stopped.is_none() && !asked_to_stop() && ctx.ytm().is_some() {
+            if stopped.is_none() && !asked_to_stop() && ctx.source_can("lyrics") {
                 let mut ask: Vec<String> = results
                     .iter()
                     .filter(|(_, f)| f.as_ref().is_none_or(|f| !f.synced))
@@ -427,19 +426,19 @@ impl Ctx {
                         break;
                     }
                     ctx.ui().set_task(Some((
-                        format!("Asking YouTube Music · {} of {n}", i + 1),
+                        format!("Asking {} · {} of {n}", ctx.source_name(), i + 1),
                         i as f64 / n.max(1) as f64,
                     )));
                     let Some(t) = tracks.get(&path) else { continue };
-                    let Some(y) = ctx.youtube_lyrics(t).await else {
+                    let Some(y) = ctx.source_lyrics(t).await else {
                         continue;
                     };
-                    // Plain lyrics from YouTube Music only if LRCLIB had none.
+                    // Plain lyrics from the add-on only if LRCLIB had none.
                     if !y.synced && results.get(&path).is_some_and(Option::is_some) {
                         continue;
                     }
                     ctx.db
-                        .cache_lyrics(&path, Some((&y.text, false, y.source)), now());
+                        .cache_lyrics(&path, Some((&y.text, false, y.source.as_str())), now());
                     ctx.lyrics_changed();
                     if save_files && y.synced {
                         let _ =
@@ -450,7 +449,7 @@ impl Ctx {
             }
             let halted = asked_to_stop();
             for (path, f) in &results {
-                // Stopped before YouTube Music was asked: not a no yet.
+                // Stopped before the add-on was asked: not a no yet.
                 if f.is_none() && !halted {
                     ctx.db.cache_lyrics(path, None, now());
                 }
@@ -497,6 +496,18 @@ impl Ctx {
             }
         });
     }
+}
+
+/// The folder downloads have been going to: the only one inside the music
+/// folder's "Music Download", if there is one.
+fn downloads_in(root: &std::path::Path) -> Option<PathBuf> {
+    let mut folders = std::fs::read_dir(root.join("Music Download"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir());
+    let one = folders.next()?;
+    folders.next().is_none().then_some(one)
 }
 
 /// The library's songs, read on another thread.
@@ -554,6 +565,19 @@ fn read_moved(file: &std::path::Path) -> Option<(PathBuf, Moved)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn organizing_stays_where_downloads_are() {
+        let root = std::env::temp_dir().join(format!("raag-dl-{}", std::process::id()));
+        let one = root.join("Music Download/Somewhere");
+        assert_eq!(downloads_in(&root), None);
+        std::fs::create_dir_all(&one).unwrap();
+        assert_eq!(downloads_in(&root), Some(one));
+        // Two of them: no telling which.
+        std::fs::create_dir_all(root.join("Music Download/Elsewhere")).unwrap();
+        assert_eq!(downloads_in(&root), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn moves_are_remembered() {

@@ -746,10 +746,11 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
     ui.go_root(ctx, "artists");
     wait(1000).await;
     cam.page("artists-header").await;
-    // `RAAG_ARTIST_PHOTOS=1`: really look for photos (it asks YouTube Music).
+    // `RAAG_ARTIST_PHOTOS=1`: really look for photos (it asks the add-on `RAAG_ADDON`).
     if std::env::var_os("RAAG_ARTIST_PHOTOS").is_some() {
         ctx.set_pref_bool("offline", false);
-        ctx.set_pref_bool("youtube", true);
+        ctx.prefs
+            .set_string("addon", &std::env::var("RAAG_ADDON").unwrap_or_default());
         ctx.apply_online();
         ctx.refresh_library_views();
         wait(40_000).await;
@@ -761,7 +762,7 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
         }
         wait(1200).await;
         cam.page("artists-photo-undone").await;
-        ctx.set_pref_bool("youtube", false);
+        ctx.prefs.set_string("addon", "");
         ctx.set_pref_bool("offline", true);
         ctx.apply_online();
     }

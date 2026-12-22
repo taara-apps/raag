@@ -1,21 +1,23 @@
-//! YouTube Music: search, browse, stream and download with ytmusicapi and
-//! yt-dlp (bundled in the Flatpak; elsewhere the user's gytmdl install),
-//! and the user's browser login.
+//! Music from an add-on: search, browse, play and download from somewhere
+//! else, by talking to a program the person installed (`addon`). Raag itself
+//! knows no such place.
 
-use std::collections::{HashSet, VecDeque};
+pub mod addon;
+
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
 
 use crate::library::{Track, scanner};
 
-const HELPER: &str = include_str!("../../data/ytmusic_helper.py");
+pub use addon::Addon;
 
-/// A song as YouTube Music describes it.
+/// A song as the add-on describes it.
 #[derive(Clone, Debug)]
 pub struct Song {
     pub video_id: String,
@@ -70,9 +72,9 @@ pub struct ArtistPage {
     pub albums: Vec<AlbumRef>,
 }
 
-/// YouTube's IDs (videos, albums, artists, playlists) are short and only
-/// letters, digits, `-` and `_`. Anything else from the network is dropped
-/// rather than put into a URL or a command line.
+/// An add-on's IDs (songs, albums, artists, playlists) are short and only
+/// letters, digits, `-` and `_`. Anything else is dropped rather than used in
+/// a file name.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -90,6 +92,10 @@ fn s(v: &Value, k: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+fn flag(v: &Value, k: &str) -> bool {
+    v.get(k).and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn opt(v: &Value, k: &str) -> Option<String> {
@@ -149,453 +155,68 @@ impl Song {
     }
 }
 
-/// Where the Flatpak keeps its JavaScript engine for YouTube's challenges.
-const FLATPAK_JS: &str = "/app/bin/qjs";
-
-/// The distro's (or the runtime's) Python, whatever else is first on PATH.
-const SYSTEM_PYTHON: &str = "/usr/bin/python3";
-
-/// The YouTube Music tools inside the RPM and deb packages, in a folder of
-/// Raag's own: `python/` (yt-dlp, ytmusicapi and what they need, the same
-/// versions as in the Flatpak) and `bin/qjs`. Not in Python's folders, so
-/// they never meet the distro's own yt-dlp.
-struct Packaged {
-    python: PathBuf,
-    js: PathBuf,
-}
-
-/// The tools packaged with the program at `exe`: `/usr/bin/raag` has them in
-/// `/usr/lib/raag`.
-fn packaged_with(exe: &Path) -> Option<Packaged> {
-    let dir = crate::host::own_folder(exe)?;
-    let found = Packaged {
-        python: dir.join("python"),
-        js: dir.join("bin/qjs"),
-    };
-    (found.python.join("yt_dlp").is_dir() && found.js.is_file()).then_some(found)
-}
-
-fn packaged() -> Option<Packaged> {
-    packaged_with(&std::env::current_exe().ok()?)
-}
-
-/// The Python that runs the helper: inside the Flatpak, the runtime's own,
-/// with the packages the Flatpak bundles (ytmusicapi, yt-dlp); with an RPM
-/// or deb, the system's, with the packages Raag brings; elsewhere
-/// the private environment Raag's install script sets up, or else gytmdl's
-/// Python, found from its launcher script.
-pub fn helper_python() -> Option<PathBuf> {
-    if crate::host::in_flatpak() {
-        return bundled().then(|| PathBuf::from(SYSTEM_PYTHON));
-    }
-    // Before an environment left from an older install: that one ages.
-    if packaged().is_some() && Path::new(SYSTEM_PYTHON).is_file() {
-        return Some(PathBuf::from(SYSTEM_PYTHON));
-    }
-    let own = tools_env().join("bin/python3");
-    if own.is_file() {
-        return Some(own);
-    }
-    let gytmdl = crate::host::find_program("gytmdl")?;
-    let first = crate::host::first_line(&gytmdl)?;
-    // "#!/path/to/python -E": the interpreter is the first word.
-    let py = PathBuf::from(first.strip_prefix("#!")?.split_whitespace().next()?);
-    py.is_file().then_some(py)
-}
-
-/// Whether this Flatpak bundles the helper's packages and engine.
-fn bundled() -> bool {
-    Path::new(FLATPAK_JS).exists()
-        && std::fs::read_dir("/app/lib").is_ok_and(|d| {
-            d.flatten().any(|e| {
-                e.file_name().to_string_lossy().starts_with("python3")
-                    && e.path().join("site-packages/yt_dlp").is_dir()
-            })
-        })
-}
-
-/// A browser whose YouTube Music login we can use, or a cookies file
-/// exported from one (`id` "file").
+/// A login the add-on can use, as it lists them.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Browser {
-    /// What the setting saves: "librewolf", "firefox-flatpak", "cookies-file".
+pub struct Login {
+    /// What the setting saves.
     pub key: String,
-    /// yt-dlp's name for it; Firefox-based browsers are all "firefox".
-    pub id: &'static str,
-    /// "LibreWolf", or "Firefox (Flatpak)" when there's more than one.
     pub name: String,
-    /// Its user data folder; yt-dlp finds the newest cookie store inside.
-    /// For a cookies file, Raag's private copy of it.
-    pub root: PathBuf,
 }
 
-/// The setting's value for signing in with a cookies file.
-pub const COOKIES_FILE: &str = "cookies-file";
-
-/// Where Raag keeps its copy of the cookies file the user chose: in its own
-/// data folder, readable only by the user. A browser in a Flatpak (or one
-/// Raag can't read) can still sign Raag in this way.
-pub fn cookies_file() -> PathBuf {
-    gtk::glib::user_data_dir()
-        .join("raag")
-        .join("youtube-cookies.txt")
-}
-
-/// Keep a private copy of the YouTube cookies in an exported cookies.txt
-/// (Netscape format). Only youtube.com's cookies are kept, and only if they
-/// hold a login. Returns how many were kept.
-pub fn save_cookies_file(from: &Path) -> Result<usize, String> {
-    let text = std::fs::read_to_string(from).map_err(|e| format!("Couldn’t read the file: {e}"))?;
-    let (kept, n) = youtube_cookies(&text)?;
-    let to = cookies_file();
-    if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = to.with_extension("txt.part");
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        f.write_all(kept.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&tmp, &to).map_err(|e| e.to_string())?;
-    Ok(n)
-}
-
-/// Forget the cookies file: sign out of it.
-pub fn remove_cookies_file() {
-    let _ = std::fs::remove_file(cookies_file());
-}
-
-/// The youtube.com lines of a cookies.txt, and how many there are; an error
-/// when it isn't one or holds no YouTube login.
-fn youtube_cookies(text: &str) -> Result<(String, usize), String> {
-    let mut kept = String::from("# Netscape HTTP Cookie File\n");
-    let (mut n, mut login) = (0, false);
-    for line in text.lines() {
-        let line = line.trim_end_matches('\r');
-        // "#HttpOnly_" marks a cookie, not a comment.
-        let cookie = line.strip_prefix("#HttpOnly_").unwrap_or(line);
-        if cookie.is_empty() || cookie.starts_with('#') {
-            continue;
-        }
-        let fields: Vec<&str> = cookie.split('\t').collect();
-        if fields.len() != 7 {
-            continue;
-        }
-        let domain = fields[0].trim_start_matches('.');
-        if domain != "youtube.com" && !domain.ends_with(".youtube.com") {
-            continue;
-        }
-        // ytmusicapi signs requests with this one; without it, no login.
-        login |= fields[5] == "__Secure-3PAPISID";
-        kept.push_str(line);
-        kept.push('\n');
-        n += 1;
-    }
-    if n == 0 {
-        return Err("This isn’t a cookies.txt file with YouTube cookies".into());
-    }
-    if !login {
-        return Err(
-            "These cookies hold no YouTube login: export them while signed in to music.youtube.com"
-                .into(),
-        );
-    }
-    Ok((kept, n))
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Install {
-    Native,
-    Flatpak,
-    Snap,
-}
-
-/// (key, yt-dlp name, name, user data folders under home). Chromium-based
-/// browsers have to be ones yt-dlp can decrypt the cookies of; any
-/// Firefox-based one works, its cookies aren't encrypted. Tor and Mullvad
-/// Browser keep no logins, so they aren't here.
-/// (key, yt-dlp name, name, folders): see KNOWN.
-type Known = (
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static [(Install, &'static str)],
-);
-
-const KNOWN: &[Known] = {
-    use Install::*;
-    &[
-        (
-            "brave",
-            "brave",
-            "Brave",
-            &[
-                (Native, ".config/BraveSoftware/Brave-Browser"),
-                (
-                    Flatpak,
-                    ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser",
-                ),
-                (
-                    Snap,
-                    "snap/brave/current/.config/BraveSoftware/Brave-Browser",
-                ),
-            ],
-        ),
-        (
-            "chrome",
-            "chrome",
-            "Google Chrome",
-            &[
-                (Native, ".config/google-chrome"),
-                (Native, ".config/google-chrome-beta"),
-                (Native, ".config/google-chrome-unstable"),
-                (Flatpak, ".var/app/com.google.Chrome/config/google-chrome"),
-            ],
-        ),
-        (
-            "chromium",
-            "chromium",
-            "Chromium",
-            &[
-                (Native, ".config/chromium"),
-                (Flatpak, ".var/app/org.chromium.Chromium/config/chromium"),
-                (
-                    Flatpak,
-                    ".var/app/io.github.ungoogled_software.ungoogled_chromium/config/chromium",
-                ),
-                (Snap, "snap/chromium/common/chromium"),
-            ],
-        ),
-        (
-            "edge",
-            "edge",
-            "Microsoft Edge",
-            &[
-                (Native, ".config/microsoft-edge"),
-                (Native, ".config/microsoft-edge-beta"),
-                (Flatpak, ".var/app/com.microsoft.Edge/config/microsoft-edge"),
-            ],
-        ),
-        (
-            "vivaldi",
-            "vivaldi",
-            "Vivaldi",
-            &[
-                (Native, ".config/vivaldi"),
-                (Flatpak, ".var/app/com.vivaldi.Vivaldi/config/vivaldi"),
-            ],
-        ),
-        (
-            "opera",
-            "opera",
-            "Opera",
-            &[
-                (Native, ".config/opera"),
-                (Flatpak, ".var/app/com.opera.Opera/config/opera"),
-                (Snap, "snap/opera/current/.config/opera"),
-            ],
-        ),
-        (
-            "whale",
-            "whale",
-            "Naver Whale",
-            &[(Native, ".config/naver-whale")],
-        ),
-        (
-            "firefox",
-            "firefox",
-            "Firefox",
-            &[
-                (Native, ".config/mozilla/firefox"),
-                (Native, ".mozilla/firefox"),
-                (
-                    Flatpak,
-                    ".var/app/org.mozilla.firefox/config/mozilla/firefox",
-                ),
-                (Flatpak, ".var/app/org.mozilla.firefox/.mozilla/firefox"),
-                (Snap, "snap/firefox/common/.mozilla/firefox"),
-            ],
-        ),
-        (
-            "librewolf",
-            "firefox",
-            "LibreWolf",
-            &[
-                (Native, ".config/librewolf/librewolf"),
-                (Native, ".librewolf"),
-                (
-                    Flatpak,
-                    ".var/app/io.gitlab.librewolf-community/config/librewolf/librewolf",
-                ),
-                (Flatpak, ".var/app/io.gitlab.librewolf-community/.librewolf"),
-            ],
-        ),
-        (
-            "zen",
-            "firefox",
-            "Zen",
-            &[
-                (Native, ".config/zen"),
-                (Native, ".zen"),
-                (Flatpak, ".var/app/app.zen_browser.zen/config/zen"),
-                (Flatpak, ".var/app/app.zen_browser.zen/.zen"),
-            ],
-        ),
-        (
-            "floorp",
-            "firefox",
-            "Floorp",
-            &[
-                (Native, ".floorp"),
-                (Flatpak, ".var/app/one.ablaze.floorp/.floorp"),
-            ],
-        ),
-        (
-            "waterfox",
-            "firefox",
-            "Waterfox",
-            &[
-                (Native, ".waterfox"),
-                (Flatpak, ".var/app/net.waterfox.waterfox/.waterfox"),
-            ],
-        ),
-    ]
-};
-
-/// Browsers installed for this user (native, Flatpak or Snap) that have
-/// cookies, each install listed once.
-pub fn browsers() -> Vec<Browser> {
-    let mut all = browsers_in(&gtk::glib::home_dir());
-    let file = cookies_file();
-    if file.is_file() {
-        all.push(Browser {
-            key: COOKIES_FILE.into(),
-            id: "file",
-            name: "Cookies File".into(),
-            root: file,
-        });
-    }
-    all
-}
-
-fn browsers_in(home: &Path) -> Vec<Browser> {
-    // Where yt-dlp looks inside a folder: Chromium's "Default/Cookies" or
-    // "Default/Network/Cookies", Firefox's "<profile>/cookies.sqlite".
-    let file_of = |id: &str| {
-        if id == "firefox" {
-            "cookies.sqlite"
-        } else {
-            "Cookies"
-        }
-    };
-    // Every folder at once (one host call inside a Flatpak).
-    let cases: Vec<(PathBuf, &str)> = KNOWN
-        .iter()
-        .flat_map(|&(_, id, _, dirs)| {
-            dirs.iter()
-                .map(move |&(_, dir)| (home.join(dir), file_of(id)))
-        })
-        .collect();
-    let mut has_cookies = crate::host::have_files(&cases, 3).into_iter();
-    let mut out = Vec::new();
-    for &(key, id, name, dirs) in KNOWN {
-        let mut found: Vec<(Install, PathBuf)> = Vec::new();
-        for &(kind, dir) in dirs {
-            let root = home.join(dir);
-            let has = has_cookies.next().unwrap_or(false);
-            // One folder per kind of install: the first one in use.
-            if !found.iter().any(|(k, _)| *k == kind) && has {
-                found.push((kind, root));
-            }
-        }
-        let several = found.len() > 1;
-        for (kind, root) in found {
-            let (suffix, label) = match kind {
-                Install::Native => ("", ""),
-                Install::Flatpak => ("-flatpak", " (Flatpak)"),
-                Install::Snap => ("-snap", " (Snap)"),
-            };
-            let name = if several {
-                format!("{name}{label}")
-            } else {
-                name.to_string()
-            };
-            out.push(Browser {
-                key: format!("{key}{suffix}"),
-                id,
-                name,
-                root,
-            });
-        }
-    }
-    out
-}
-
-/// The Python environment the install script makes for the YouTube Music
-/// tools (ytmusicapi, yt-dlp and a JavaScript engine), outside the Flatpak.
-pub fn tools_env() -> PathBuf {
-    gtk::glib::user_data_dir().join("raag").join("youtube-env")
-}
-
-/// Where a yt-dlp the user downloaded is kept (see "update" in the helper).
-pub fn tools_dir() -> PathBuf {
-    gtk::glib::user_data_dir()
-        .join("raag")
-        .join("youtube-tools")
-}
-
-/// Go back to the yt-dlp that came with Raag: forget which download to use.
-/// The files stay until the next update, as a running helper may hold them.
-pub fn use_bundled_tools(dir: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(dir.join("current")) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
-}
-
-/// The yt-dlp in use, as the helper reports it.
+/// The add-on's own version, as it reports it.
 #[derive(Debug, PartialEq)]
-pub struct Tools {
+pub struct Version {
     pub version: String,
-    /// Downloaded by the user rather than the one that came with Raag.
-    pub downloaded: bool,
+    /// It updated itself, and can go back to what it came with.
+    pub updated: bool,
 }
 
-/// Which yt-dlp is in use. Blocking; doesn't use the network.
-pub fn tools_version(cache_dir: &Path) -> Result<Tools, String> {
-    let mut helper = Helper::new(cache_dir, None).ok_or("YouTube Music isn’t installed")?;
-    let v = helper.call("version", Value::Null)?;
-    Ok(Tools {
-        version: s(&v, "version"),
-        downloaded: v
-            .get("downloaded")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    })
+/// How to start an add-on: which one, whose login, and where it may keep
+/// things it can make again.
+#[derive(Clone)]
+pub struct Launch {
+    pub addon: Addon,
+    /// None works without an account; an empty string lets the add-on pick.
+    pub login: Option<String>,
+    pub cache_dir: PathBuf,
 }
 
-/// Download the newest yt-dlp from PyPI: only ever when the user asks.
-/// Blocking. Returns the version, and whether it's a new one.
-pub fn update_tools(cache_dir: &Path) -> Result<(String, bool), String> {
-    // Its own helper, without the account.
-    let mut helper = Helper::new(cache_dir, None).ok_or("YouTube Music isn’t installed")?;
-    let v = helper.call("update", Value::Null)?;
-    let new = v.get("updated").and_then(Value::as_bool).unwrap_or(false);
-    Ok((s(&v, "version"), new))
-}
+impl Launch {
+    fn blocking(&self, cmd: &str) -> Result<Value, String> {
+        Helper::new(self.clone()).call(cmd, Value::Null)
+    }
 
-/// Whether the YouTube Music tools (ytmusicapi and yt-dlp, with a Python to
-/// run them) are there: always in the Flatpak, the RPM and the deb;
-/// elsewhere once they're set up.
-pub fn available() -> bool {
-    helper_python().is_some()
+    /// The logins it could use. Blocking.
+    pub fn logins(&self) -> Result<Vec<Login>, String> {
+        let v = self.blocking("logins")?;
+        Ok(list(&v, "logins", |l| {
+            Some(Login {
+                key: opt(l, "key")?,
+                name: opt(l, "name")?,
+            })
+        }))
+    }
+
+    /// Which version it is. Blocking.
+    pub fn version(&self) -> Result<Version, String> {
+        let v = self.blocking("version")?;
+        Ok(Version {
+            version: s(&v, "version"),
+            updated: flag(&v, "updated"),
+        })
+    }
+
+    /// Let it update itself: only ever when the person asks. Blocking.
+    /// Returns the version, and whether it's a new one.
+    pub fn update(&self) -> Result<(String, bool), String> {
+        let v = self.blocking("update")?;
+        Ok((s(&v, "version"), flag(&v, "updated")))
+    }
+
+    /// Back to the version it came with. Blocking.
+    pub fn reset(&self) -> Result<(), String> {
+        self.blocking("reset").map(|_| ())
+    }
 }
 
 struct Proc {
@@ -607,11 +228,11 @@ struct Proc {
 /// How asking for a song's best version went.
 #[derive(Debug, PartialEq)]
 pub enum Upgrade {
-    /// Downloaded, at 256 kbps.
+    /// Downloaded, in better quality.
     Better(PathBuf),
-    /// YouTube has nothing better (or the song is gone).
+    /// There's nothing better (or the song is gone).
     NothingBetter,
-    /// What YouTube has is another length: not the same recording.
+    /// What there is has another length: not the same recording.
     OtherLength,
     /// Stopped by the user.
     Cancelled,
@@ -619,74 +240,36 @@ pub enum Upgrade {
 
 /// One long-lived helper process, used from a worker thread.
 pub struct Helper {
-    python: PathBuf,
-    /// The browser whose login to use; None works without an account.
-    browser: Option<Browser>,
-    script: PathBuf,
+    launch: Launch,
     proc: Option<Proc>,
     next_id: u64,
 }
 
 impl Helper {
-    pub fn new(cache_dir: &Path, browser: Option<Browser>) -> Option<Helper> {
-        let python = helper_python()?;
-        let script = cache_dir.join("ytmusic_helper.py");
-        if std::fs::read_to_string(&script).ok().as_deref() != Some(HELPER) {
-            std::fs::write(&script, HELPER).ok()?;
-        }
-        Some(Helper {
-            python,
-            browser,
-            script,
+    pub fn new(launch: Launch) -> Helper {
+        Helper {
+            launch,
             proc: None,
             next_id: 0,
-        })
+        }
     }
 
     fn spawn(&self) -> std::io::Result<Proc> {
-        let env: Vec<(&str, &std::ffi::OsStr)> = match &self.browser {
-            Some(b) => vec![
-                ("RAAG_ACCOUNT", "1".as_ref()),
-                ("RAAG_BROWSER", b.id.as_ref()),
-                ("RAAG_BROWSER_PROFILE", b.root.as_os_str()),
-            ],
-            // No account: the helper never opens a browser's cookie store.
-            None => vec![("RAAG_ACCOUNT", "0".as_ref())],
+        let cache = self
+            .launch
+            .cache_dir
+            .join("addons")
+            .join(&self.launch.addon.id);
+        std::fs::create_dir_all(&cache)?;
+        let program = &self.launch.addon.program;
+        let mut cmd = std::process::Command::new(program);
+        cmd.env("RAAG_CACHE_DIR", cache);
+        match &self.launch.login {
+            Some(key) => cmd.env("RAAG_LOGIN", key),
+            None => cmd.env_remove("RAAG_LOGIN"),
         };
-        let mut cmd = std::process::Command::new(&self.python);
-        cmd.envs(env).env("RAAG_TOOLS_DIR", tools_dir()).arg("-I");
-        let packaged = packaged().filter(|_| self.python == Path::new(SYSTEM_PYTHON));
-        if packaged.is_some() {
-            // Python can't write beside the package's files; without its
-            // compiled copies somewhere, every start takes seconds.
-            let mut cache = std::ffi::OsString::from("pycache_prefix=");
-            cache.push(self.script.with_file_name("pycache"));
-            cmd.arg("-X").arg(cache);
-        }
-        cmd.arg(&self.script);
-        if self.browser.is_none() {
-            cmd.env_remove("RAAG_BROWSER")
-                .env_remove("RAAG_BROWSER_PROFILE");
-        }
-        // In the Flatpak and the packages, yt-dlp solves YouTube's
-        // challenges with the QuickJS they bring (elsewhere, with Deno as
-        // gytmdl does).
-        if crate::host::in_flatpak() {
-            cmd.env("RAAG_JS_RUNTIME", "quickjs")
-                .env("RAAG_JS_PATH", FLATPAK_JS);
-        } else if let Some(p) = packaged {
-            cmd.env("RAAG_JS_RUNTIME", "quickjs")
-                .env("RAAG_JS_PATH", p.js)
-                .env("RAAG_BUNDLE_DIR", p.python);
-        } else if self.python.starts_with(tools_env()) {
-            // The environment's own Deno, so yt-dlp finds it.
-            let bin = tools_env().join("bin");
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let mut dirs = vec![bin];
-            dirs.extend(std::env::split_paths(&path));
-            if let Ok(joined) = std::env::join_paths(dirs) {
-                cmd.env("PATH", joined);
-            }
+        if let Some(folder) = program.parent() {
+            cmd.current_dir(folder);
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -708,7 +291,7 @@ impl Helper {
             if self.proc.is_none() {
                 self.proc = Some(
                     self.spawn()
-                        .map_err(|e| format!("cannot start YouTube Music helper: {e}"))?,
+                        .map_err(|e| format!("{} didn’t start: {e}", self.launch.addon.name))?,
                 );
             }
             self.next_id += 1;
@@ -725,7 +308,7 @@ impl Helper {
                 if attempt == 0 {
                     continue;
                 }
-                return Err("the YouTube Music helper stopped".into());
+                return Err(format!("{} stopped unexpectedly", self.launch.addon.name));
             }
             let v: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
             return if v.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -739,7 +322,7 @@ impl Helper {
 }
 
 impl Helper {
-    /// Quit the Python process; the next call starts it again.
+    /// Quit the add-on's process; the next call starts it again.
     pub fn stop(&mut self) {
         if let Some(mut p) = self.proc.take() {
             let _ = p.child.kill();
@@ -797,29 +380,30 @@ fn worker(mut helper: Helper, newest: Arc<AtomicU64>) -> std::sync::mpsc::Sender
 /// Async front-end: requests run one at a time on a worker thread, and
 /// loading a song to play on a second one, so nothing waits for it.
 #[derive(Clone)]
-pub struct Ytm {
+pub struct Source {
+    pub addon: Addon,
     tx: std::sync::mpsc::Sender<Job>,
     /// Songs being loaded to play: a whole song can take a while.
     songs: std::sync::mpsc::Sender<Job>,
+    /// Pictures: a page of covers mustn't hold up a search.
+    pictures: std::sync::mpsc::Sender<Job>,
     /// The number of the newest search asked for.
     searches: Arc<AtomicU64>,
 }
 
-impl Ytm {
-    /// Starts the workers; they (and their helper processes) stop when the
-    /// last clone of this is dropped. A Python helper only starts on its
-    /// worker's first request and quits after five idle minutes (each is
-    /// ~65 MB). `browser`: whose login to use, or None to work without an
-    /// account.
-    pub fn start(cache_dir: &Path, browser: Option<Browser>) -> Option<Ytm> {
+impl Source {
+    /// Starts the workers; they (and the add-on's processes) stop when the
+    /// last clone of this is dropped. A process only starts on its worker's
+    /// first request and quits after five idle minutes.
+    pub fn start(launch: Launch) -> Source {
         let searches = Arc::new(AtomicU64::new(0));
-        let tx = worker(Helper::new(cache_dir, browser.clone())?, searches.clone());
-        let songs = worker(Helper::new(cache_dir, browser)?, searches.clone());
-        Some(Ytm {
-            tx,
-            songs,
+        Source {
+            addon: launch.addon.clone(),
+            tx: worker(Helper::new(launch.clone()), searches.clone()),
+            songs: worker(Helper::new(launch.clone()), searches.clone()),
+            pictures: worker(Helper::new(launch), searches.clone()),
             searches,
-        })
+        }
     }
 
     async fn call(&self, cmd: &str, arg: Value) -> Result<Value, String> {
@@ -859,9 +443,86 @@ impl Ytm {
         })
     }
 
+    /// The covers for these `thumb`s, which only the add-on understands: it
+    /// fetches the pictures, so Raag itself connects to nobody. Each comes as
+    /// (thumb, cover) as soon as it's there; the channel closes after the last.
+    pub fn covers(
+        &self,
+        thumbs: Vec<String>,
+        cover_dir: PathBuf,
+    ) -> async_channel::Receiver<(String, Option<Cover>)> {
+        let (tx, rx) = async_channel::unbounded();
+        let pictures = self.pictures.clone();
+        std::thread::spawn(move || {
+            let mut seen = HashSet::new();
+            let mut want = Vec::new();
+            for thumb in thumbs {
+                if !seen.insert(thumb.clone()) {
+                    continue;
+                }
+                match cached_cover(&thumb, &cover_dir) {
+                    Some(c) => drop(tx.send_blocking((thumb, Some(c)))),
+                    None => want.push(thumb),
+                }
+            }
+            // A folder of its own: two pages may want the same picture.
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let temp = cover_dir.join(format!("arriving-{}-{n}", std::process::id()));
+            let _ = std::fs::create_dir_all(&temp);
+            for some in want.chunks(COVERS_AT_ONCE) {
+                // Nobody is waiting any more: the page has gone.
+                if tx.is_closed() {
+                    break;
+                }
+                let (reply, answer) = async_channel::bounded(1);
+                let asked = pictures.send(Job {
+                    cmd: "covers".into(),
+                    arg: json!({ "thumbs": some, "dir": temp.to_string_lossy() }),
+                    search: None,
+                    reply,
+                });
+                let files = match asked.ok().and_then(|_| answer.recv_blocking().ok()) {
+                    Some(Ok(v)) => v,
+                    Some(Err(e)) => {
+                        crate::log::warn(&format!("covers from the add-on: {e}"));
+                        Value::Null
+                    }
+                    None => Value::Null,
+                };
+                for thumb in some {
+                    // Only ever a file in the folder we asked for.
+                    let picture = files
+                        .get(thumb)
+                        .and_then(Value::as_str)
+                        .map(PathBuf::from)
+                        .filter(|p| p.parent() == Some(temp.as_path()));
+                    let cover = picture.and_then(|p| keep_cover(thumb, &p, &cover_dir));
+                    let _ = tx.send_blocking((thumb.clone(), cover));
+                }
+            }
+            let _ = std::fs::remove_dir_all(&temp);
+        });
+        rx
+    }
+
+    /// `covers`, waiting for all of them.
+    pub async fn all_covers(
+        &self,
+        thumbs: Vec<String>,
+        cover_dir: PathBuf,
+    ) -> Vec<(String, Option<Cover>)> {
+        let rx = self.covers(thumbs, cover_dir);
+        let mut all = Vec::new();
+        while let Ok(found) = rx.recv().await {
+            all.push(found);
+        }
+        all
+    }
+
     pub async fn album(&self, browse_id: &str) -> Result<Collection, String> {
         if !valid_id(browse_id) {
-            return Err("not a YouTube Music album".into());
+            return Err("that isn’t an album".into());
         }
         let v = self.call("album", json!(browse_id)).await?;
         let sub = [s(&v, "artist"), opt(&v, "year").unwrap_or_default()]
@@ -886,7 +547,7 @@ impl Ytm {
 
     pub async fn artist(&self, browse_id: &str) -> Result<ArtistPage, String> {
         if !valid_id(browse_id) {
-            return Err("not a YouTube Music artist".into());
+            return Err("that isn’t an artist".into());
         }
         let v = self.call("artist", json!(browse_id)).await?;
         Ok(ArtistPage {
@@ -899,7 +560,7 @@ impl Ytm {
 
     pub async fn liked(&self) -> Result<Collection, String> {
         let v = self.call("liked", Value::Null).await?;
-        Ok(collection(&v, "Your likes on YouTube Music".into()))
+        Ok(collection(&v, format!("Your likes on {}", self.addon.name)))
     }
 
     pub async fn playlists(&self) -> Result<Vec<PlaylistRef>, String> {
@@ -920,21 +581,19 @@ impl Ytm {
 
     pub async fn playlist(&self, id: &str) -> Result<Collection, String> {
         if !valid_id(id) {
-            return Err("not a YouTube Music playlist".into());
+            return Err("that isn’t a playlist".into());
         }
         let v = self.call("playlist", json!(id)).await?;
-        Ok(collection(&v, "Playlist on YouTube Music".into()))
+        Ok(collection(&v, format!("Playlist on {}", self.addon.name)))
     }
 
     /// A song's audio, fetched into `dir` (or the copy already there) to
-    /// play from disk: YouTube refuses the ranged requests a player makes
-    /// on its streaming addresses.
-    /// `fast`: try the quick source first (see Preferences → Online).
-    pub async fn fetch(&self, video_id: &str, dir: &Path, fast: bool) -> Result<PathBuf, String> {
+    /// play from disk.
+    pub async fn fetch(&self, video_id: &str, dir: &Path) -> Result<PathBuf, String> {
         if !valid_id(video_id) {
-            return Err("not a YouTube Music song".into());
+            return Err("that isn’t a song".into());
         }
-        let arg = json!({ "videoId": video_id, "dir": dir.to_string_lossy(), "fast": fast });
+        let arg = json!({ "videoId": video_id, "dir": dir.to_string_lossy()  });
         let v = Self::send(&self.songs, "fetch", arg, None).await?;
         let path = PathBuf::from(s(&v, "path"));
         // Only ever a file in the folder we asked for.
@@ -944,23 +603,21 @@ impl Ytm {
         Ok(path)
     }
 
-    /// Download one song into `dir`, tagged and with its cover. Signed in,
-    /// with the browser's login and Premium quality where there is one.
-    /// `lyrics`: also fetch the song's lyrics from YouTube Music.
+    /// Download one song into `dir`, tagged and with its cover.
+    /// `lyrics`: also fetch the song's lyrics.
     pub async fn download(
         &self,
         video_id: &str,
         dir: &Path,
         lyrics: bool,
-        fast: bool,
     ) -> Result<Downloaded, String> {
         if !valid_id(video_id) {
-            return Err("not a YouTube Music song".into());
+            return Err("that isn’t a song".into());
         }
         let v = self
             .call(
                 "download",
-                json!({ "videoId": video_id, "dir": dir.to_string_lossy(), "lyrics": lyrics, "fast": fast }),
+                json!({ "videoId": video_id, "dir": dir.to_string_lossy(), "lyrics": lyrics  }),
             )
             .await?;
         let path = PathBuf::from(s(&v, "path"));
@@ -979,12 +636,11 @@ impl Ytm {
                 .and_then(|t| t.as_u64().or_else(|| t.as_str()?.parse().ok()))
                 .map(|n| n as u32),
             lyrics: found_lyrics(v.get("lyrics")),
-            format: s(&v, "format"),
             signed_out: opt(&v, "signedOut"),
         })
     }
 
-    /// Ask for the best version (256 kbps) of a song Raag has at a lower
+    /// Ask for a better version of a song Raag has at a lower
     /// quality, into `dir`. Needs the login; never gives a lower quality.
     /// Creating the file `cancel` stops it, even in the middle of a download.
     pub async fn upgrade(
@@ -995,7 +651,7 @@ impl Ytm {
         cancel: &Path,
     ) -> Result<Upgrade, String> {
         if !valid_id(video_id) {
-            return Err("not a YouTube Music song".into());
+            return Err("that isn’t a song".into());
         }
         let v = self
             .call(
@@ -1011,8 +667,8 @@ impl Ytm {
         match s(&v, "status").as_str() {
             "upgraded" => {
                 let path = PathBuf::from(s(&v, "path"));
-                // Only ever a file in the folder we asked for, at the best quality.
-                if path.parent() != Some(dir) || !path.is_file() || s(&v, "format") != "141" {
+                // Only ever a file in the folder we asked for.
+                if path.parent() != Some(dir) || !path.is_file() {
                     return Err("the download didn't arrive".into());
                 }
                 Ok(Upgrade::Better(path))
@@ -1024,7 +680,7 @@ impl Ytm {
         }
     }
 
-    /// YouTube Music's lyrics for a song: by its ID when it's known, else
+    /// The add-on's lyrics for a song: by its ID when it's known, else
     /// looked up by title, artist and length (seconds).
     pub async fn lyrics(
         &self,
@@ -1039,7 +695,7 @@ impl Ytm {
     }
 }
 
-/// Lyrics found on YouTube Music: timed LRC when `synced`, else plain.
+/// Lyrics the add-on found: timed LRC when `synced`, else plain.
 pub struct FoundLyrics {
     pub text: String,
     pub synced: bool,
@@ -1051,7 +707,7 @@ fn found_lyrics(v: Option<&Value>) -> Option<FoundLyrics> {
     // Kept to a sane size: it's shown and searched, never run.
     (!text.trim().is_empty() && text.len() < 200_000).then(|| FoundLyrics {
         text,
-        synced: v.get("synced").and_then(Value::as_bool).unwrap_or(false),
+        synced: flag(v, "synced"),
     })
 }
 
@@ -1065,115 +721,55 @@ pub struct Downloaded {
     pub album_artist: String,
     pub track: Option<u32>,
     pub lyrics: Option<FoundLyrics>,
-    /// YouTube's number for the audio format ("141" is 256 kbps AAC).
-    pub format: String,
     /// Signed in, but this one came without the login: why.
     pub signed_out: Option<String>,
 }
 
-/// How many covers are fetched at once.
-const COVERS_AT_ONCE: usize = 6;
+/// How many pictures an add-on is asked for at a time, so the first ones show
+/// before the last have come.
+const COVERS_AT_ONCE: usize = 8;
 
-/// One HTTP client for every cover, so connections are reused instead of
-/// set up again for each picture.
-fn cover_agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(15)))
-            .max_idle_connections_per_host(COVERS_AT_ONCE)
-            .build()
-            .into()
+/// No cover is this big (bytes).
+const LARGEST_COVER: u64 = 20 << 20;
+
+fn cover_key(thumb: &str) -> String {
+    format!("{:016x}", scanner::fnv1a(thumb.as_bytes()))
+}
+
+/// A cover that's already in the cover cache.
+fn cached_cover(thumb: &str, cover_dir: &Path) -> Option<Cover> {
+    let key = cover_key(thumb);
+    let there = cover_dir.join(format!("{key}-256.jpg")).exists();
+    there.then(|| {
+        let palette = std::fs::read_to_string(cover_dir.join(format!("{key}.palette"))).ok();
+        (key, palette)
     })
 }
 
-/// Download cover art into the cover cache; returns (cover key, palette).
-pub fn fetch_cover(url: &str, cover_dir: &Path) -> Option<Cover> {
-    let key = format!("{:016x}", scanner::fnv1a(url.as_bytes()));
-    let path = cover_dir.join(format!("{key}-256.jpg"));
-    let palette_file = cover_dir.join(format!("{key}.palette"));
-    if path.exists() {
-        return Some((key, std::fs::read_to_string(&palette_file).ok()));
-    }
-    // Cover addresses come from YouTube's answers: https only, and never
-    // wait on a server forever.
-    if !url.starts_with("https://") {
+/// Put a picture the add-on fetched into the cover cache.
+fn keep_cover(thumb: &str, picture: &Path, cover_dir: &Path) -> Option<Cover> {
+    if std::fs::metadata(picture).ok()?.len() > LARGEST_COVER {
         return None;
     }
-    let mut res = cover_agent().get(url).call().ok()?;
-    let bytes = res.body_mut().read_to_vec().ok()?;
-    let palette = scanner::cache_cover(&bytes, &key, cover_dir);
+    let key = cover_key(thumb);
+    let palette = scanner::cache_cover(&std::fs::read(picture).ok()?, &key, cover_dir);
     if let Some(p) = &palette {
-        let _ = std::fs::write(&palette_file, p);
+        let _ = std::fs::write(cover_dir.join(format!("{key}.palette")), p);
     }
-    Some((key, palette))
+    // Not a picture after all.
+    let kept = cover_dir.join(format!("{key}-256.jpg")).exists();
+    kept.then_some((key, palette))
 }
 
 /// (cover key, encoded palette) for a downloaded cover.
 pub type Cover = (String, Option<String>);
-
-/// Fetch many covers, a few at a time in the order given: (url, cover) pairs,
-/// each sent as soon as it's there. The channel closes after the last one.
-pub fn stream_covers(
-    urls: Vec<String>,
-    cover_dir: PathBuf,
-) -> async_channel::Receiver<(String, Option<Cover>)> {
-    let (tx, rx) = async_channel::unbounded();
-    // Once each: two threads mustn't write the same picture.
-    let mut seen = HashSet::new();
-    let queue: VecDeque<String> = urls
-        .into_iter()
-        .filter(|u| seen.insert(u.clone()))
-        .collect();
-    let workers = queue.len().min(COVERS_AT_ONCE);
-    let queue = Arc::new(Mutex::new(queue));
-    for _ in 0..workers {
-        let (queue, tx, dir) = (queue.clone(), tx.clone(), cover_dir.clone());
-        std::thread::spawn(move || {
-            loop {
-                let next = queue.lock().ok().and_then(|mut q| q.pop_front());
-                let Some(url) = next else { break };
-                let cover = fetch_cover(&url, &dir);
-                if tx.send_blocking((url, cover)).is_err() {
-                    break;
-                }
-            }
-        });
-    }
-    rx
-}
-
-/// `stream_covers`, waiting for all of them.
-pub async fn fetch_covers(urls: Vec<String>, cover_dir: PathBuf) -> Vec<(String, Option<Cover>)> {
-    let rx = stream_covers(urls, cover_dir);
-    let mut all = Vec::new();
-    while let Ok(found) = rx.recv().await {
-        all.push(found);
-    }
-    all
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_package_brings_its_own_tools() {
-        let base = std::env::temp_dir().join(format!("raag-packaged-{}", std::process::id()));
-        let exe = base.join("usr/bin/raag");
-        assert!(packaged_with(&exe).is_none());
-        let own = base.join("usr/lib/raag");
-        std::fs::create_dir_all(own.join("python/yt_dlp")).unwrap();
-        std::fs::create_dir_all(own.join("bin")).unwrap();
-        // Half of it is no use.
-        assert!(packaged_with(&exe).is_none());
-        std::fs::write(own.join("bin/qjs"), "").unwrap();
-        assert_eq!(packaged_with(&exe).unwrap().js, own.join("bin/qjs"));
-        std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn ids_from_the_network_are_checked() {
+    fn ids_from_an_add_on_are_checked() {
         assert!(valid_id("dQw4w9WgXcQ"));
         assert!(valid_id("MPREb_abc-123"));
         for bad in ["", "abc&list=LM", "../x", "a b", "x\n", "é"] {
@@ -1200,100 +796,101 @@ mod tests {
     }
 
     #[test]
-    fn going_back_to_the_bundled_tools_forgets_only_the_pointer() {
-        let dir = std::env::temp_dir().join(format!("raag-tools-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("2030.1.1")).unwrap();
-        std::fs::write(dir.join("current"), "2030.1.1").unwrap();
-        use_bundled_tools(&dir).unwrap();
-        assert!(!dir.join("current").exists());
-        // The files stay for any helper still running from them.
-        assert!(dir.join("2030.1.1").is_dir());
-        // Already bundled: nothing to do, not an error.
-        use_bundled_tools(&dir).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn every_cover_is_reported_once() {
-        let dir = std::env::temp_dir().join(format!("raag-covers-{}", std::process::id()));
+    fn covers_come_from_the_add_on_and_once_each() {
+        let (launch, work) = radio("covers", None);
+        let dir = work.join("covers");
         std::fs::create_dir_all(&dir).unwrap();
-        let cached = "https://example.com/cached.jpg";
-        let key = format!("{:016x}", scanner::fnv1a(cached.as_bytes()));
-        std::fs::write(dir.join(format!("{key}-256.jpg")), b"").unwrap();
-        // Not https, so never asked of the network.
-        let urls = [cached, "no-1", cached, "no-2"].map(String::from).to_vec();
-        let rx = stream_covers(urls, dir.clone());
-        let mut got = Vec::new();
-        while let Ok((url, cover)) = rx.recv_blocking() {
-            got.push((url, cover.map(|c| c.0)));
-        }
-        got.sort();
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(
-            got,
-            [
-                (cached.to_string(), Some(key)),
-                ("no-1".to_string(), None),
-                ("no-2".to_string(), None),
-            ]
-        );
-    }
-
-    #[test]
-    fn cookies_files_keep_only_a_youtube_login() {
-        let line = |d: &str, name: &str| format!("{d}\tTRUE\t/\tTRUE\t1900000000\t{name}\tv\n");
-        let text = format!(
-            "# Netscape HTTP Cookie File\n# a comment\n\n{}{}#HttpOnly_{}{}",
-            line(".youtube.com", "__Secure-3PAPISID"),
-            line(".google.com", "SID"),
-            line(".youtube.com", "LOGIN_INFO"),
-            line("music.youtube.com", "PREF").replace('\n', "\r\n"),
-        );
-        let (kept, n) = youtube_cookies(&text).unwrap();
-        assert_eq!(n, 3);
-        assert!(!kept.contains("google.com"));
-        assert!(kept.contains("#HttpOnly_.youtube.com"));
-        assert!(!kept.contains('\r'));
-        // Not a cookies file, or YouTube cookies without a login.
-        assert!(youtube_cookies("hello\nworld\n").is_err());
-        assert!(youtube_cookies(&line(".youtube.com", "PREF")).is_err());
-        assert!(youtube_cookies(&line(".notyoutube.com", "__Secure-3PAPISID")).is_err());
-        // SAPISID alone isn't enough for ytmusicapi.
-        assert!(youtube_cookies(&line(".youtube.com", "SAPISID")).is_err());
-    }
-
-    #[test]
-    fn finds_every_browser_install_with_a_login() {
-        let home = std::env::temp_dir().join(format!("raag-browsers-{}", std::process::id()));
-        let touch = |p: &str| {
-            let p = home.join(p);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, b"").unwrap();
+        let source = Source::start(launch);
+        // "elsewhere" answers with a file outside the folder.
+        let want = ["blue", "none", "blue", "elsewhere"].map(String::from);
+        let ask = || {
+            let (source, want, dir) = (source.clone(), want.to_vec(), dir.clone());
+            let mut got = gtk::glib::MainContext::new()
+                .block_on(async move { source.all_covers(want, dir).await });
+            got.sort();
+            got.into_iter()
+                .map(|(t, c)| (t, c.is_some()))
+                .collect::<Vec<_>>()
         };
-        touch(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/Default/Cookies");
-        touch(
-            ".var/app/io.gitlab.librewolf-community/config/librewolf/librewolf/abc.default-release/cookies.sqlite",
-        );
-        touch(".mozilla/firefox/xyz.default/cookies.sqlite");
-        touch("snap/firefox/common/.mozilla/firefox/q.default/cookies.sqlite");
-        touch(".config/google-chrome/Default/Network/Cookies");
-        // A leftover folder without a login isn't listed.
-        std::fs::create_dir_all(home.join(".config/vivaldi/Default")).unwrap();
-        let found = browsers_in(&home);
-        std::fs::remove_dir_all(&home).unwrap();
-        let got: Vec<(&str, &str, &str)> = found
-            .iter()
-            .map(|b| (b.key.as_str(), b.id, b.name.as_str()))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("brave-flatpak", "brave", "Brave"),
-                ("chrome", "chrome", "Google Chrome"),
-                ("firefox", "firefox", "Firefox"),
-                ("firefox-snap", "firefox", "Firefox (Snap)"),
-                ("librewolf-flatpak", "firefox", "LibreWolf"),
-            ]
-        );
+        let expected = [("blue", true), ("elsewhere", false), ("none", false)]
+            .map(|(t, c)| (t.to_string(), c));
+        assert_eq!(ask(), expected);
+        assert!(cached_cover("blue", &dir).is_some());
+        // The second time, the kept one does.
+        assert_eq!(ask(), expected);
+        // What came in is cleared away (the thread is just finishing).
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let left = std::fs::read_dir(&dir).unwrap().flatten();
+        assert_eq!(left.filter(|e| e.path().is_dir()).count(), 0);
+        std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    fn radio(name: &str, login: Option<&str>) -> (Launch, PathBuf) {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/online/fixtures");
+        let work = std::env::temp_dir().join(format!("raag-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(work.join("songs")).unwrap();
+        let addon = addon::installed_in(&fixtures).remove(0);
+        let launch = Launch {
+            addon,
+            login: login.map(str::to_string),
+            cache_dir: work.join("cache"),
+        };
+        (launch, work)
+    }
+
+    #[test]
+    fn an_add_on_is_searched_played_and_downloaded_from() {
+        let (launch, work) = radio("radio", None);
+        let songs = work.join("songs");
+        assert_eq!(launch.addon.name, "Test Radio");
+        let source = Source::start(launch);
+        gtk::glib::MainContext::new().block_on(async {
+            let found = source.search("tone").await.unwrap();
+            // The song with a path for an ID is left out.
+            assert_eq!(found.songs.len(), 2);
+            assert_eq!(found.albums[0].title, "Sine Language");
+            let id = &found.songs[0].video_id;
+            let file = source.fetch(id, &songs).await.unwrap();
+            assert_eq!(file.parent(), Some(songs.as_path()));
+            let got = source.download(id, &songs, true).await.unwrap();
+            assert_eq!((got.title.as_str(), got.track), ("First Tone", Some(1)));
+            assert!(source.fetch("../up", &songs).await.is_err());
+            let album = source.album("sine-language").await.unwrap();
+            assert_eq!(album.subtitle, "The Test Tones · 2026");
+            let words = source.lyrics(None, "First Tone", "", 12).await.unwrap();
+            assert!(words.unwrap().synced);
+            assert_eq!(source.playlists().await.unwrap().len(), 1);
+        });
+        std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn an_add_on_that_falls_over_is_started_again() {
+        let (launch, work) = radio("crash", None);
+        let source = Source::start(launch);
+        gtk::glib::MainContext::new().block_on(async {
+            let error = |r: Result<SearchResults, String>| r.err().unwrap();
+            assert!(error(source.search("wrong").await).contains("the mast fell over"));
+            assert_eq!(
+                error(source.search("crash").await),
+                "Test Radio stopped unexpectedly"
+            );
+            assert_eq!(source.search("tone").await.unwrap().songs.len(), 2);
+        });
+        std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn an_add_on_hears_of_a_login_only_when_signed_in() {
+        for login in [None, Some(""), Some("b")] {
+            let (launch, work) = radio("login", login);
+            let said = Helper::new(launch.clone())
+                .call("reset", Value::Null)
+                .unwrap();
+            assert_eq!(said.get("login").and_then(Value::as_str), login);
+            assert_eq!(launch.logins().unwrap().len(), 2);
+            assert_eq!(launch.version().unwrap().version, "1.0");
+            std::fs::remove_dir_all(&work).unwrap();
+        }
     }
 }

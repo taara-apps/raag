@@ -185,6 +185,9 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+        // Don't wait for the disk after every little write: with WAL, a
+        // power cut can lose the last moments, never the database.
+        conn.execute_batch("PRAGMA synchronous=NORMAL")?;
         conn.execute_batch(SCHEMA)?;
         // Where downloaded lyrics came from ("LRCLIB", "YouTube Music");
         // added later, so older rows have none (they're all LRCLIB).
@@ -867,6 +870,17 @@ impl Db {
         let _ = self
             .conn
             .execute("DELETE FROM settings WHERE key = ?1", [key]);
+    }
+
+    /// Several at once: all of them or none.
+    pub fn set_settings(&self, all: &[(&str, &str)]) {
+        let Ok(tx) = self.conn.unchecked_transaction() else {
+            return;
+        };
+        for (key, value) in all {
+            self.set_setting(key, value);
+        }
+        let _ = tx.commit();
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {

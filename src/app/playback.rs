@@ -516,14 +516,13 @@ impl Ctx {
         let start = index.saturating_sub(100);
         let end = (index + 400).min(queue.len());
         let ids: Vec<String> = queue[start..end].iter().map(|i| i.to_string()).collect();
-        self.db.set_setting("session.queue", &ids.join(","));
-        self.db
-            .set_setting("session.index", &(index - start).to_string());
-        self.db
-            .set_setting("session.pos", &self.player.position_ms().to_string());
-        self.db
-            .set_setting("session.added", &self.player.added().to_string());
-        self.db.set_setting("session.source", &self.source.borrow());
+        self.db.set_settings(&[
+            ("session.queue", &ids.join(",")),
+            ("session.index", &(index - start).to_string()),
+            ("session.pos", &self.player.position_ms().to_string()),
+            ("session.added", &self.player.added().to_string()),
+            ("session.source", &self.source.borrow()),
+        ]);
     }
 
     pub(crate) fn restore_session(&self) {

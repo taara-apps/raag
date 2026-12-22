@@ -12,6 +12,41 @@ pub struct Entry<'a> {
     pub duration_ms: u64,
 }
 
+/// Save a playlist file whole or not at all: the file is the playlist, so
+/// half of one would lose songs.
+pub fn save(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut name = file.file_name().unwrap_or_default().to_owned();
+    name.push(".part");
+    let part = file.with_file_name(name);
+    let written = std::fs::File::create(&part)
+        .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all()))
+        .and_then(|_| std::fs::rename(&part, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
+}
+
+/// Which file each playlist is in, by id. The first of a name has the name
+/// to itself; later ones add their number.
+pub fn files(lists: &[(i64, &str)]) -> std::collections::HashMap<i64, String> {
+    let stems: Vec<(i64, String)> = lists.iter().map(|(id, n)| (*id, file_stem(n))).collect();
+    let taken = |id: i64, stem: &str| {
+        let mut others = stems.iter().filter(|(o, _)| *o < id);
+        others.any(|(_, s)| s.eq_ignore_ascii_case(stem))
+    };
+    let name = |(id, stem): &(i64, String)| {
+        let file = if taken(*id, stem) {
+            format!("{stem} ({id}).m3u8")
+        } else {
+            format!("{stem}.m3u8")
+        };
+        (*id, file)
+    };
+    stems.iter().map(name).collect()
+}
+
 /// The text of a playlist file.
 pub fn write(name: &str, entries: &[Entry]) -> String {
     let mut out = String::from("#EXTM3U\n");
@@ -107,6 +142,31 @@ pub fn file_stem(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saves_all_or_nothing() {
+        let dir = std::env::temp_dir().join(format!("raag-m3u-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Evenings.m3u8");
+        save(&file, "one").unwrap();
+        save(&file, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
+        // Nowhere to put it: the error says so, and nothing is left.
+        assert!(save(&dir.join("gone/Evenings.m3u8"), "three").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_playlist_of_a_name_leaves_the_first_its_file() {
+        let one = files(&[(1, "Gym")]);
+        let two = files(&[(1, "Gym"), (4, "gym"), (5, "Rain")]);
+        assert_eq!(one[&1], "Gym.m3u8");
+        assert_eq!(two[&1], "Gym.m3u8");
+        assert_eq!(two[&4], "gym (4).m3u8");
+        assert_eq!(two[&5], "Rain.m3u8");
+    }
 
     #[test]
     fn writes_and_reads_back() {

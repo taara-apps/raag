@@ -981,6 +981,14 @@ impl Ui {
         self.search_entry.set_text(q);
     }
 
+    /// Ready to type a search.
+    pub fn open_search(&self) {
+        if !self.search_btn.is_active() {
+            self.toggle_search();
+        }
+        self.search_entry.grab_focus();
+    }
+
     /// Search the library for `q` (from GNOME Shell's search).
     pub fn search_for(&self, q: &str) {
         self.close_np();

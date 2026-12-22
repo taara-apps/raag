@@ -9,3 +9,20 @@ Categories=AudioVideo;Audio;Player;
 Keywords=music;player;songs;album;artist;playlist;flac;mp3;
 StartupNotify=true
 MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/mp4;audio/x-m4a;audio/aac;audio/x-wav;audio/x-mpegurl;
+Actions=play-pause;next;search;shuffle;
+
+[Desktop Action play-pause]
+Name=Play or Pause
+Exec=raag --do play-pause
+
+[Desktop Action next]
+Name=Next Song
+Exec=raag --do next
+
+[Desktop Action search]
+Name=Search
+Exec=raag --do search
+
+[Desktop Action shuffle]
+Name=Shuffle All Songs
+Exec=raag --do shuffle

@@ -14,6 +14,7 @@ mod mpris;
 mod online;
 mod player;
 mod prefs;
+mod quick;
 mod shell_search;
 mod smart;
 mod ui;
@@ -114,17 +115,18 @@ fn main() -> glib::ExitCode {
     // GNOME Shell search. Started only for it (no window), Raag stays a
     // little while after the last search, then quits.
     app.set_inactivity_timeout(10_000);
+    let (c, a) = (ctx.clone(), app.downgrade());
+    let start: Rc<dyn Fn() -> Option<Rc<app::Ctx>>> = Rc::new(move || {
+        let app = a.upgrade()?;
+        if c.borrow().is_none() {
+            c.replace(Some(app::Ctx::start(&app)));
+        }
+        c.borrow().clone()
+    });
+    quick::register(&app, start.clone());
     let c = ctx.clone();
     app.connect_startup(move |app| {
-        let (c2, a) = (c.clone(), app.downgrade());
-        let start: Rc<dyn Fn() -> Option<Rc<app::Ctx>>> = Rc::new(move || {
-            let app = a.upgrade()?;
-            if c2.borrow().is_none() {
-                c2.replace(Some(app::Ctx::start(&app)));
-            }
-            c2.borrow().clone()
-        });
-        shell_search::register(app, c.clone(), start);
+        shell_search::register(app, c.clone(), start.clone());
     });
 
     let c = ctx.clone();

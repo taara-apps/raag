@@ -281,6 +281,17 @@ def cmd_search(q):
     return {"songs": songs, "albums": albums, "artists": artists}
 
 
+def cmd_artist_photo(name):
+    """Artists by this name with their photos; the account isn't used."""
+    found = public().search(name, filter="artists", limit=5)
+    return {
+        "artists": [
+            {"name": a.get("artist") or a.get("title") or "", "thumb": big(a.get("thumbnails"))}
+            for a in found
+        ]
+    }
+
+
 def cmd_album(browse_id):
     a = ytm().get_album(browse_id)
     info = {"title": a.get("title"), "id": browse_id, "thumb": big(a.get("thumbnails"))}
@@ -920,6 +931,7 @@ COMMANDS = {
     "search": lambda r: cmd_search(r["arg"]),
     "album": lambda r: cmd_album(r["arg"]),
     "artist": lambda r: cmd_artist(r["arg"]),
+    "artist_photo": lambda r: cmd_artist_photo(r["arg"]),
     "liked": lambda r: cmd_liked(),
     "playlists": lambda r: cmd_playlists(),
     "playlist": lambda r: cmd_playlist(r["arg"]),

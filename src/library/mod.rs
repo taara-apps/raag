@@ -9,6 +9,7 @@ pub mod lyrics_index;
 pub mod m3u;
 pub mod organize;
 pub mod scanner;
+pub mod shape;
 pub mod sound;
 pub mod tags;
 pub mod tone;

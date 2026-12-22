@@ -125,18 +125,6 @@ pub fn plan(input: &Input) -> Plan {
     }
 }
 
-fn title_case(s: &str) -> String {
-    s.split(' ')
-        .map(|w| {
-            let mut c = w.chars();
-            c.next()
-                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// What Home works from, worked out once per plan.
 struct Facts<'a> {
     lib: &'a Library,
@@ -674,7 +662,7 @@ fn shelf_repeat(f: &Facts) -> Option<(Shelf, f32)> {
     let top = hot[0].1;
     Some(shelf(
         "repeat",
-        "On Repeat",
+        "On repeat",
         "Songs you keep coming back to",
         hot.into_iter()
             .take(18)
@@ -696,7 +684,7 @@ fn shelf_new(f: &Facts) -> Option<(Shelf, f32)> {
     fresh.sort_by_key(|a| std::cmp::Reverse(a.added_at));
     Some(shelf(
         "new",
-        "New in Your Library",
+        "New in your library",
         "Added in the last two weeks, not played yet",
         fresh
             .into_iter()
@@ -722,7 +710,7 @@ fn shelf_recent(f: &Facts) -> Option<(Shelf, f32)> {
     (albums.len() >= 3).then(|| {
         shelf(
             "recent",
-            "Recently Played",
+            "Recently played",
             "Albums from the last two weeks",
             albums.into_iter().take(18).collect(),
             0.6,
@@ -780,7 +768,7 @@ fn shelf_forgotten(f: &Facts) -> Option<Shelf> {
     (cards.len() >= 4).then(|| {
         shelf(
             "forgotten",
-            "Forgotten Favourites",
+            "Forgotten favourites",
             "Music you used to play and haven't lately",
             cards,
             0.0,
@@ -895,7 +883,7 @@ fn shelf_different(f: &Facts, input: &Input, rng: &mut fastrand::Rng) -> Option<
     Some(
         shelf(
             "different",
-            "Something Different",
+            "Something different",
             "Songs you've never played, a step away from your usual",
             picks.into_iter().map(Card::Song).collect(),
             0.0,
@@ -940,7 +928,7 @@ fn shelf_because(f: &Facts) -> Option<(Shelf, f32)> {
     albums.sort_by_key(|a| !a.artist.contains(&found.name));
     Some(shelf(
         "because",
-        format!("More from {} and Friends", found.name),
+        format!("More from {} and friends", found.name),
         "Their albums, and the artists they work with",
         albums
             .iter()
@@ -967,7 +955,7 @@ fn shelf_slot(f: &Facts) -> Option<(Shelf, f32)> {
     let part = part_of_day(f.slot);
     Some(shelf(
         "slot",
-        format!("Your {} Songs", title_case(part)),
+        format!("Your {part} songs"),
         format!("What you usually play in the {part}"),
         songs
             .into_iter()
@@ -1007,7 +995,7 @@ fn shelf_deep(f: &Facts) -> Option<(Shelf, f32)> {
     (cuts.len() >= 4).then(|| {
         shelf(
             "deep",
-            format!("Deep Cuts from {name}"),
+            format!("Deep cuts from {name}"),
             "Songs by an artist you love that you've barely played",
             cuts.into_iter().take(18).collect(),
             0.55,
@@ -1028,7 +1016,7 @@ fn shelf_finished(f: &Facts) -> Option<(Shelf, f32)> {
     songs.sort_by_key(|s| std::cmp::Reverse(s.1));
     Some(shelf(
         "finished",
-        "Always Finished",
+        "Always finished",
         "Songs you've never skipped",
         songs
             .into_iter()
@@ -1061,7 +1049,7 @@ fn shelf_artists(f: &Facts) -> Option<(Shelf, f32)> {
     artists.sort_by(|a, b| b.1.total_cmp(&a.1));
     Some(shelf(
         "artists",
-        "Your Top Artists",
+        "Your top artists",
         "Who you've been listening to lately",
         artists
             .into_iter()
@@ -1099,7 +1087,7 @@ fn shelf_together(f: &Facts) -> Option<(Shelf, f32)> {
         if songs.len() >= 4 {
             return Some(shelf(
                 "together",
-                format!("Goes With {}", t.title),
+                format!("Goes with {}", t.title),
                 "Songs you usually play alongside it",
                 songs,
                 0.75,
@@ -1114,7 +1102,7 @@ fn shelf_unfinished(f: &Facts) -> Option<(Shelf, f32)> {
     (albums.len() >= 2).then(|| {
         shelf(
             "unfinished",
-            "Pick Up Where You Left Off",
+            "Pick up where you left off",
             "Albums you started lately and didn't finish",
             albums
                 .iter()
@@ -1130,7 +1118,7 @@ fn shelf_year_ago(f: &Facts) -> Option<(Shelf, f32)> {
     (albums.len() >= 3).then(|| {
         shelf(
             "yearago",
-            "A Year Ago",
+            "A year ago",
             "What you were playing this time last year",
             albums.into_iter().take(18).map(Card::Album).collect(),
             0.8,
@@ -1159,7 +1147,7 @@ fn shelf_unplayed(f: &Facts, taken: &HashSet<i64>) -> Option<(Shelf, f32)> {
     songs.truncate(18);
     Some(shelf(
         "unplayed",
-        "Never Played",
+        "Never played",
         "In your library a while, waiting for a first listen",
         songs.into_iter().map(|(id, _)| Card::Song(id)).collect(),
         0.45,

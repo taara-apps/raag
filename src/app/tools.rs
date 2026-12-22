@@ -27,7 +27,7 @@ impl Ctx {
 
     /// Before a tool touches files: nothing else may be moving them.
     pub(crate) fn start_tool(&self) -> bool {
-        if self.scanning.get() || self.dl_running.get() || self.importing.get() {
+        if self.scanning.get() || self.dl.running.get() || self.importing.get() {
             self.ui()
                 .toast("Wait for the scan or downloads to finish first");
             return false;

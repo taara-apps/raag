@@ -121,6 +121,17 @@ pub struct DownloadJob {
     video_ids: Vec<String>,
 }
 
+/// Songs being downloaded from YouTube Music, one job at a time.
+#[derive(Default)]
+struct SongDownloads {
+    queue: RefCell<std::collections::VecDeque<DownloadJob>>,
+    running: Cell<bool>,
+    /// Video ids queued or downloading.
+    pending: RefCell<HashSet<String>>,
+    /// Download buttons, told when their song's state changes.
+    watchers: RefCell<Vec<(glib::WeakRef<gtk::Widget>, String, DlFn)>>,
+}
+
 /// A playlist you made. Songs are kept by file path, so they survive
 /// rescans and moves made by Organize Library.
 #[derive(Clone, Debug)]
@@ -201,24 +212,20 @@ pub struct Ctx {
     library_was_empty: Cell<bool>,
     now_watchers: RefCell<Vec<(glib::WeakRef<gtk::Widget>, NowFn)>>,
     fav_watchers: RefCell<Vec<FavWatch>>,
-    dl_watchers: RefCell<Vec<(glib::WeakRef<gtk::Widget>, String, DlFn)>>,
     /// YouTube Music: running when it's turned on, gytmdl is installed and
     /// we're not working offline.
     ytm: RefCell<Option<Ytm>>,
     /// Stream URLs by online track id, with when they were fetched.
     streams: RefCell<std::collections::HashMap<i64, (String, i64)>>,
     resolving: RefCell<HashSet<i64>>,
-    dl_queue: RefCell<std::collections::VecDeque<DownloadJob>>,
+    dl: SongDownloads,
     /// A rescan is on its way because a song's file went missing.
     gone_rescan: Cell<bool>,
-    dl_running: Cell<bool>,
     /// Lyrics search: the index, whether it's out of date, and whether a
     /// rebuild is running.
     lyrics_index: RefCell<Rc<crate::library::lyrics_index::LyricsIndex>>,
     lyrics_stale: Cell<bool>,
     lyrics_building: Cell<bool>,
-    /// Video ids queued or downloading.
-    dl_pending: RefCell<HashSet<String>>,
     /// A library tool (organize, fix lyrics) is running.
     pub tool_running: Cell<bool>,
     /// Stop was pressed while songs were being upgraded.
@@ -348,17 +355,14 @@ impl Ctx {
                 last_save: Cell::new(0),
                 now_watchers: RefCell::default(),
                 fav_watchers: RefCell::default(),
-                dl_watchers: RefCell::default(),
                 ytm: RefCell::new(None),
                 streams: RefCell::default(),
                 resolving: RefCell::default(),
-                dl_queue: RefCell::default(),
+                dl: SongDownloads::default(),
                 gone_rescan: Cell::new(false),
-                dl_running: Cell::new(false),
                 lyrics_index: RefCell::default(),
                 lyrics_stale: Cell::new(true),
                 lyrics_building: Cell::new(false),
-                dl_pending: RefCell::default(),
                 tool_running: Cell::new(false),
                 upgrade_stop: Cell::new(false),
                 upgrading: Cell::new(false),

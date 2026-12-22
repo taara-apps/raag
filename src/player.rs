@@ -91,6 +91,9 @@ pub struct Trim {
     pub end: Option<u64>,
 }
 
+/// How fast songs can play, slowest first.
+pub const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
 type Listener = Rc<dyn Fn(&PlayerEvent)>;
 
 struct Inner {
@@ -132,6 +135,8 @@ struct Inner {
     /// Played on into a song that begins with silence: skip it then, once
     /// the end of the song before has left the speakers.
     skip_at: Cell<Option<Instant>>,
+    /// How fast it plays: 1 is as it was recorded.
+    speed: Cell<f64>,
     /// The sleep timer: stop when this song ends.
     last_song: Cell<bool>,
     /// For the songs whose silence is known, by id.
@@ -188,6 +193,9 @@ impl Player {
             )
             .build()?;
         let upmix = gst::ElementFactory::make("audioconvert").build()?;
+        // Faster or slower without voices turning into mice or giants. At
+        // the usual speed it passes everything through.
+        let tempo = gst::ElementFactory::make("scaletempo").build()?;
         // ReplayGain: a volume set from each song's tags as they pass, so a
         // song's gain starts exactly where the song does (gapless too).
         let rg_volume = gst::ElementFactory::make("volume")
@@ -209,7 +217,7 @@ impl Player {
         }
         let filter = gst::Bin::with_name("channels");
         let chain = [
-            &upmix, &rg_volume, &stereo, &mono, &balance, &meter, &spectrum,
+            &upmix, &tempo, &rg_volume, &stereo, &mono, &balance, &meter, &spectrum,
         ];
         filter.add_many(chain)?;
         gst::Element::link_many(chain)?;
@@ -286,6 +294,7 @@ impl Player {
             pending_seek: Cell::new(None),
             resume: Cell::new(None),
             skip_at: Cell::new(None),
+            speed: Cell::new(1.0),
             last_song: Cell::new(false),
             trims: RefCell::default(),
             errors_in_row: Cell::new(0),
@@ -661,12 +670,64 @@ impl Player {
         }
     }
 
+    pub fn speed(&self) -> f64 {
+        self.0.speed.get()
+    }
+
+    /// Play faster or slower, this song and the ones after it.
+    pub fn set_speed(&self, speed: f64) {
+        let speed = speed.clamp(SPEEDS[0], SPEEDS[SPEEDS.len() - 1]);
+        if self.0.speed.replace(speed) == speed {
+            return;
+        }
+        self.prepare_gapless();
+        if self.state() != PlayState::Stopped && self.0.waiting.get().is_none() {
+            // From here on. A song still opening goes where it was headed.
+            let at = self.0.pending_seek.get().unwrap_or_else(|| {
+                self.poll_position();
+                self.0.last_pos.get()
+            });
+            self.0.pending_seek.set(Some(at));
+            // The next song is already on its way, at the old speed: open
+            // this one again without it.
+            if self.0.gapless_fired.lock().unwrap().take().is_some() {
+                self.reopen();
+            } else {
+                self.settle();
+            }
+        }
+    }
+
+    /// Open the playing song again, to go on where `pending_seek` says.
+    fn reopen(&self) {
+        let Some(Resolve::Uri(uri)) = self.current().map(|id| (self.0.resolve)(id)) else {
+            return;
+        };
+        let pb = &self.0.playbin;
+        let _ = pb.set_state(gst::State::Ready);
+        pb.set_property("uri", &uri);
+        let _ = pb.set_state(if self.state() == PlayState::Playing {
+            gst::State::Playing
+        } else {
+            gst::State::Paused
+        });
+    }
+
     fn try_seek(&self, ms: u64) -> bool {
         let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE;
         let done = self
             .0
             .playbin
-            .seek_simple(flags, gst::ClockTime::from_mseconds(ms))
+            // The speed is part of every seek: one without it would go back
+            // to the usual one.
+            .seek(
+                self.0.speed.get(),
+                flags,
+                gst::SeekType::Set,
+                gst::ClockTime::from_mseconds(ms),
+                gst::SeekType::None,
+                gst::ClockTime::NONE,
+            )
             .is_ok();
         if done {
             self.0.last_pos.set(ms);
@@ -1123,7 +1184,12 @@ impl Player {
         self.0.last_pos.set(0);
         self.0.last_dur.set(0);
         let top = Some(self.trim().start).filter(|ms| *ms > 0);
-        self.0.pending_seek.set(resume.map(|(_, ms)| ms).or(top));
+        // At another speed even the start is somewhere to go, as that's
+        // when the speed is set.
+        let fast = (self.0.speed.get() != 1.0).then_some(0);
+        self.0
+            .pending_seek
+            .set(resume.map(|(_, ms)| ms).or(top).or(fast));
         let target = if start {
             gst::State::Playing
         } else {
@@ -1197,7 +1263,8 @@ impl Player {
     }
 
     fn prepare_gapless(&self) {
-        if !self.0.gapless.get() || self.0.last_song.get() {
+        // A song that follows without a gap would begin at the usual speed.
+        if !self.0.gapless.get() || self.0.last_song.get() || self.0.speed.get() != 1.0 {
             *self.0.gapless_next.lock().unwrap() = None;
             return;
         }
@@ -1570,6 +1637,77 @@ mod silence_tests {
             .filter(|ms| *ms < 9_000)
             .count();
         assert_eq!(on_their_own, 2);
+    }
+
+    /// Twice as fast takes half as long, also after a seek, and for the
+    /// songs after it.
+    #[test]
+    #[ignore]
+    fn faster_is_faster() {
+        gst::init().unwrap();
+        let file = std::env::temp_dir().join(format!("raag-speed-{}.wav", std::process::id()));
+        let make = gst::parse::launch(&format!(
+            "audiotestsrc num-buffers=80 samplesperbuffer=4410 ! audio/x-raw,rate=44100 ! \
+             audioconvert ! wavenc ! filesink location={}",
+            file.display()
+        ))
+        .unwrap();
+        make.set_state(gst::State::Playing).unwrap();
+        make.bus()
+            .unwrap()
+            .timed_pop_filtered(gst::ClockTime::from_seconds(10), &[gst::MessageType::Eos])
+            .expect("made the song");
+        make.set_state(gst::State::Null).unwrap();
+        let uri = gst::glib::filename_to_uri(&file, None).unwrap().to_string();
+        let p = Player::new(
+            Box::new(move |_| Resolve::Uri(uri.clone())),
+            Box::new(|_| vec![]),
+            Box::new(|ids, _| ids.to_vec()),
+        )
+        .unwrap();
+        let context = glib::MainContext::default();
+        let run = |ms: u64| {
+            let until = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < until {
+                context.iteration(false);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // How much of the song goes by in a second.
+        let pace = || {
+            run(400);
+            let (from, at) = (p.position_ms(), Instant::now());
+            run(1_000);
+            (p.position_ms() - from) as f64 / at.elapsed().as_millis() as f64
+        };
+        p.play_queue(vec![1, 2, 3], 0);
+        let usual = pace();
+        assert!((0.8..1.2).contains(&usual), "{usual}");
+        p.set_speed(2.0);
+        let fast = pace();
+        assert!((1.7..2.3).contains(&fast), "{fast}");
+        p.seek_ms(1_000);
+        let sought = pace();
+        assert!((1.7..2.3).contains(&sought), "after a seek: {sought}");
+        p.seek_ms(7_000);
+        run(700);
+        assert_eq!(p.current(), Some(2));
+        let next = pace();
+        assert!((1.7..2.3).contains(&next), "the next song: {next}");
+        p.set_speed(0.5);
+        let slow = pace();
+        assert!((0.35..0.65).contains(&slow), "{slow}");
+        // Changed when the song after it was already handed over.
+        p.set_speed(1.0);
+        p.seek_ms(7_400);
+        run(150);
+        p.set_speed(2.0);
+        run(2_000);
+        assert_eq!(p.current(), Some(3));
+        let late = pace();
+        assert!((1.7..2.3).contains(&late), "handed over: {late}");
+        p.shutdown();
+        std::fs::remove_file(&file).unwrap();
     }
 
     /// The sleep timer's "End of This Song", asked for early and when the

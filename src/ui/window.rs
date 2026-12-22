@@ -1747,6 +1747,7 @@ fn set_mode_actions(ctx: &Ctx) {
     for (name, state) in [
         ("shuffle", ctx.player.shuffle().to_variant()),
         ("repeat", repeat.to_variant()),
+        ("speed", ctx.player.speed().to_variant()),
     ] {
         if let Some(a) = ctx
             .app
@@ -4873,6 +4874,15 @@ fn install_actions(ctx: &Rc<Ctx>) {
         })
     });
     app.add_action(&repeat);
+    let speed =
+        gio::SimpleAction::new_stateful("speed", Some(glib::VariantTy::DOUBLE), &1f64.to_variant());
+    let c = ctx.clone();
+    speed.connect_activate(move |_, p| {
+        if let Some(s) = p.and_then(|v| v.get::<f64>()) {
+            c.set_speed(s);
+        }
+    });
+    app.add_action(&speed);
     set_mode_actions(ctx);
     let album = gio::SimpleAction::new("album", Some(glib::VariantTy::STRING));
     let c = ctx.clone();

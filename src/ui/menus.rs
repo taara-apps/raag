@@ -307,6 +307,11 @@ pub fn player(song: &Track) -> gio::Menu {
         repeat.append_item(&item(label, "app.repeat", value.to_variant()));
     }
     modes.append_submenu(Some("Repeat"), &repeat);
+    let speed = gio::Menu::new();
+    for s in crate::player::SPEEDS {
+        speed.append_item(&item(&speed_name(s), "app.speed", s.to_variant()));
+    }
+    modes.append_submenu(Some("Speed"), &speed);
     modes.append(Some("Jump to Chorus"), Some("app.jump-to-chorus"));
     menu.append_section(None, &modes);
     menu.append_section(
@@ -320,6 +325,15 @@ pub fn player(song: &Track) -> gio::Menu {
         ),
     );
     menu
+}
+
+/// "0.75×", "Normal".
+fn speed_name(speed: f64) -> String {
+    if speed == 1.0 {
+        "Normal".into()
+    } else {
+        format!("{speed}×")
+    }
 }
 
 /// More, while choosing songs: what has no button of its own in the bar.

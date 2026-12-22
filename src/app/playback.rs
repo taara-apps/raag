@@ -294,6 +294,13 @@ impl Ctx {
         mpris::set_modes(self);
     }
 
+    /// Play faster or slower, until Raag closes.
+    pub fn set_speed(&self, speed: f64) {
+        self.player.set_speed(speed);
+        self.ui().set_modes(self);
+        mpris::set_modes(self);
+    }
+
     pub fn cycle_repeat(&self) {
         let r = match self.player.repeat() {
             Repeat::Off => Repeat::All,

@@ -93,7 +93,9 @@ impl Ctx {
             When::SongEnds => {
                 let all = self.player.duration_ms();
                 let left = all.saturating_sub(self.player.position_ms());
-                (Duration::from_millis(left), Duration::from_millis(all))
+                // Until it stops, not how much song that is.
+                let real = |ms| Duration::from_millis(ms).div_f64(self.player.speed());
+                (real(left), real(all))
             }
         };
         let part = left.as_secs_f64() / all.as_secs_f64().max(1.0);

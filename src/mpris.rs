@@ -25,6 +25,8 @@ pub fn start(ctx: &Rc<Ctx>) {
             .can_control(true)
             .can_raise(true)
             .can_quit(true)
+            .minimum_rate(crate::player::SPEEDS[0])
+            .maximum_rate(crate::player::SPEEDS[crate::player::SPEEDS.len() - 1])
             .build()
             .await;
         let p = match built {
@@ -76,6 +78,15 @@ pub fn start(ctx: &Rc<Ctx>) {
             let v = v.clamp(0.0, 1.0);
             if (v - c.player.volume()).abs() > 0.005 {
                 c.set_volume(v);
+            }
+        });
+        let c = ctx.clone();
+        p.connect_set_rate(move |_, rate| {
+            // As the interface has it: a rate of 0 is a pause.
+            if rate <= 0.0 {
+                c.player.pause();
+            } else if rate != c.player.speed() {
+                c.set_speed(rate);
             }
         });
         let c = ctx.clone();
@@ -154,7 +165,9 @@ pub fn set_modes(ctx: &Ctx) {
         Repeat::One => LoopStatus::Track,
         Repeat::All => LoopStatus::Playlist,
     };
+    let rate = ctx.player.speed();
     with_player(ctx, async move |p| {
+        let _ = p.set_rate(rate).await;
         let _ = p.set_shuffle(shuffle).await;
         let _ = p.set_loop_status(status).await;
     });

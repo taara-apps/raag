@@ -2353,7 +2353,7 @@ fn welcome_page(ctx: &Rc<Ctx>) -> gtk::Widget {
 }
 
 /// "today at 9:11 AM", "yesterday at 6:02 PM", "on 18 November".
-fn when(ts: i64) -> String {
+pub(crate) fn when(ts: i64) -> String {
     let (Ok(then), Ok(now)) = (
         glib::DateTime::from_unix_local(ts),
         glib::DateTime::now_local(),

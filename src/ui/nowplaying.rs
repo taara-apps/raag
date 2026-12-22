@@ -17,7 +17,7 @@ use crate::library::Track;
 use crate::player::Repeat;
 
 /// Up Next rows built at a time.
-const QUEUE_PAGE: usize = 100;
+const QUEUE_PAGE: usize = 40;
 
 /// What a phone shows: one thing at a time.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]

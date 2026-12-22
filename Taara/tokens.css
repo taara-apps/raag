@@ -1,0 +1,145 @@
+/* Taara — generated from tokens.json */
+:root, [data-theme="light"] {
+  --window: #f1f3f5; /* Behind everything: window, header-bar and player-bar background. In dark it matches view; raised cards keep their 1 px light edge. */
+  --view: #ffffff; /* Content surfaces: cards, lists, popovers, dialogs. */
+  --sidebar: #e9ecef; /* Sidebar pane, a step off the window. */
+  --fill: #e5e8eb; /* Filled controls: secondary buttons, fields, segmented tracks. */
+  --separator: #e3e6ea; /* 1 px dividers between rows and panes. */
+  --control-edge: #8a939c; /* 1 px outline of fields, unchecked boxes and radios, page dots. 3:1 on view. */
+  --track: #d6dade; /* Quiet edges: slider and progress tracks, grabbers, outlined chips. */
+  --text: #182431; /* Body text and icons on window, view and fill. */
+  --text-secondary: #5b6672; /* Captions, counts, notes. 4.5:1 on window and view. */
+  --accent: #241f31; /* Ink. The one accent: primary buttons, selection, on-state, focus ring. Never decoration. */
+  --on-accent: #ffffff; /* Text and icons on accent. */
+  --hover: rgba(36,31,49,0.07); /* Hover wash on rows, menu items and flat buttons. */
+  --tint: rgba(36,31,49,0.14); /* Parent level or "you are here" in secondary navigation; range days. */
+  --danger: #c01c28; /* Destructive text and icons (Delete). Last item, red. */
+  --danger-fill: #e01b24; /* Fill of a destructive button, with white text. */
+  --success: #1b8553; /* Positive state words and gauges (Strong). */
+  --warning: #9c6e03; /* Warning text. */
+  --star: #f5c211; /* Filled rating stars only. */
+  --inkline: #2b2833; /* Dark pills that stay dark in both modes: tooltip, tip, toast. */
+  --shadow-1: 0 1px 3px rgba(24,36,49,.06), 0 6px 18px rgba(24,36,49,.07); /* Level 1: cards and grouped lists. */
+  --shadow-2: 0 4px 12px rgba(24,36,49,.08), 0 16px 40px rgba(24,36,49,.10); /* Level 2: popovers, menus, toasts. */
+  --shadow-3: 0 8px 20px rgba(24,36,49,.10), 0 28px 64px rgba(24,36,49,.16); /* Level 3: dialogs and sheets. */
+}
+[data-theme="dark"] {
+  --window: #1c1c1e;
+  --view: #1c1c1e;
+  --sidebar: #242426;
+  --fill: #2c2c2e;
+  --separator: #38383a;
+  --control-edge: #636366;
+  --track: #3a3a3c;
+  --text: #ffffff;
+  --text-secondary: #98989f;
+  --accent: #deddda;
+  --on-accent: #241f31;
+  --hover: rgba(222,221,218,0.1);
+  --tint: rgba(222,221,218,0.28);
+  --danger: #ff453a;
+  --danger-fill: #c01c28;
+  --success: #30d158;
+  --warning: #ffd60a;
+  --star: #f5c211;
+  --inkline: #2c2c30;
+  --shadow-1: 0 1px 3px rgba(0,0,0,0.18), 0 6px 18px rgba(0,0,0,0.21), 0 0 0 1px rgba(255,255,255,0.09);
+  --shadow-2: 0 4px 12px rgba(0,0,0,0.24), 0 16px 40px rgba(0,0,0,0.30), 0 0 0 1px rgba(255,255,255,0.09);
+  --shadow-3: 0 8px 20px rgba(0,0,0,0.30), 0 28px 64px rgba(0,0,0,0.48), 0 0 0 1px rgba(255,255,255,0.09);
+}
+:root {
+  --space-1: 4px; /* Tightest gap: icon to label. */
+  --space-2: 8px; /* Gap between related controls. */
+  --space-3: 12px; /* Row padding, gap in a card. */
+  --space-4: 16px; /* Card and list padding. */
+  --space-6: 24px; /* Tile padding, gap between groups. */
+  --space-8: 32px; /* Gap between sections. */
+  --space-12: 48px; /* Page margin on wide windows. */
+  --radius-xs: 4px; /* Tiny things: kbd keys, small swatches and badges under 20 px. */
+  --radius-sm: 8px; /* Small things: check boxes, rows in a sidebar, code entry. */
+  --radius-md: 12px; /* Windows, boxes, text areas. */
+  --radius-lg: 16px; /* Cards, grouped lists, covers. */
+  --radius-xl: 24px; /* Popovers, dialogs, sheets, tiles. */
+  --radius-pill: 999px; /* Every control: buttons, fields, chips, toggles. */
+  --control-button: 34px; /* Button and icon-button height. */
+  --control-search: 36px; /* Search field height. */
+  --control-field: 40px; /* Text field height. */
+  --target-touch: 44px; /* Minimum touch target on phones. */
+  --icon-stroke: 1.8px; /* Line weight of every icon. */
+  --motion-base: 350ms; /* Standard transition; Friction curve, no bounce; off with Reduce Motion. */
+  --motion-limit: 5s; /* Nothing moves longer than this on its own. */
+  --font-sans: Lexend, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --text-headline: 400 32px/40px var(--font-sans); /* Page titles. */
+  --text-title: 600 20px/28px var(--font-sans); /* Section and album titles. */
+  --text-heading: 600 16px/22px var(--font-sans); /* Group headings above lists. */
+  --text-body: 400 16px/24px var(--font-sans); /* Reading text: lyrics, notes, empty states. */
+  --text-callout: 400 14px/20px var(--font-sans); /* List rows, fields, menu items. */
+  --text-label: 600 14px/20px var(--font-sans); /* Buttons and labels, Header Caps on buttons. */
+  --text-caption: 400 12px/16px var(--font-sans); /* Captions and counts; tabular figures for changing numbers. */
+  --text-caption-2: 400 11px/14px var(--font-sans); /* Small captions and badges; tell apart from caption by weight and colour too. */
+  --text-code: 400 12px/18px var(--font-mono); /* Code blocks and file names in a dark block. */
+}
+.headline {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.title {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.heading {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.callout {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.caption-2 {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}

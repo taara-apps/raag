@@ -1,0 +1,2369 @@
+{
+  "manifestVersion": 3,
+  "name": "Taara",
+  "namespace": "Taara",
+  "files": [
+    "App-icons.md",
+    "Quality.md",
+    "assets/App-icons/README.md",
+    "assets/Icons/LICENSE-lucide.txt",
+    "assets/Icons/README.md",
+    "assets/Icons/icons.json",
+    "components/AboutWindow/README.md",
+    "components/AccentColour/README.md",
+    "components/ActionBar/README.md",
+    "components/AlbumHeader/README.md",
+    "components/AlertDialog/README.md",
+    "components/AlphabetIndex/README.md",
+    "components/Autocomplete/README.md",
+    "components/Avatar/README.md",
+    "components/BackNavigation/README.md",
+    "components/Badge/README.md",
+    "components/Banner/README.md",
+    "components/BigNumber/README.md",
+    "components/BottomSheet/README.md",
+    "components/BottomToolbar/README.md",
+    "components/Breadcrumb/README.md",
+    "components/Button/README.md",
+    "components/ButtonGroup/README.md",
+    "components/CalendarMonth/README.md",
+    "components/Card/README.md",
+    "components/Carousel/README.md",
+    "components/Chart/README.md",
+    "components/CheckBox/README.md",
+    "components/ChipsAndTags/README.md",
+    "components/CodeBlock/README.md",
+    "components/CodeEntry/README.md",
+    "components/CollapsingTitle/README.md",
+    "components/ColourPicker/README.md",
+    "components/ColumnBrowser/README.md",
+    "components/ComboBox/README.md",
+    "components/ContextMenuWithPreview/README.md",
+    "components/CopyField/README.md",
+    "components/DatePicker/README.md",
+    "components/DateRangePicker/README.md",
+    "components/DetailsList/README.md",
+    "components/Dialog/README.md",
+    "components/DocumentTabs/README.md",
+    "components/DotBadge/README.md",
+    "components/DragToReorder/README.md",
+    "components/DrawingTools/README.md",
+    "components/Dropdown/README.md",
+    "components/DualList/README.md",
+    "components/EditableLabel/README.md",
+    "components/ElevationAndShadows/README.md",
+    "components/EmojiPicker/README.md",
+    "components/EmptyState/README.md",
+    "components/Expander/README.md",
+    "components/FieldRows/README.md",
+    "components/FileDropZone/README.md",
+    "components/FloatingActionButton/README.md",
+    "components/FocusRing/README.md",
+    "components/FontPicker/README.md",
+    "components/FormLayout/README.md",
+    "components/Gauge/README.md",
+    "components/GridView/README.md",
+    "components/GroupedList/README.md",
+    "components/HeaderBar/README.md",
+    "components/HomeScreenWidget/README.md",
+    "components/IconButton/README.md",
+    "components/IconStyle/README.md",
+    "components/Icons/README.md",
+    "components/ImageFrame/README.md",
+    "components/InlineConfirm/README.md",
+    "components/InlineLoading/README.md",
+    "components/JumpLinks/README.md",
+    "components/KeyboardKey/README.md",
+    "components/Link/README.md",
+    "components/LiveActivity/README.md",
+    "components/Lyrics/README.md",
+    "components/Marquee/README.md",
+    "components/MediaControls/README.md",
+    "components/MediaTile/README.md",
+    "components/Menu/README.md",
+    "components/MenuBar/README.md",
+    "components/MenuButton/README.md",
+    "components/Mosaic/README.md",
+    "components/Motion/README.md",
+    "components/NavigationRail/README.md",
+    "components/NestedMenu/README.md",
+    "components/NowPlaying/README.md",
+    "components/OrbitBar/README.md",
+    "components/OverlaidControls/README.md",
+    "components/PageIndicator/README.md",
+    "components/Pagination/README.md",
+    "components/PasswordField/README.md",
+    "components/PlayingBar/README.md",
+    "components/PlayingIndicator/README.md",
+    "components/Popover/README.md",
+    "components/PreferencesWindow/README.md",
+    "components/ProgressBar/README.md",
+    "components/PullToRefresh/README.md",
+    "components/QRCode/README.md",
+    "components/Queue/README.md",
+    "components/QuickActions/README.md",
+    "components/RadioButton/README.md",
+    "components/RangeSlider/README.md",
+    "components/Rating/README.md",
+    "components/ResultPage/README.md",
+    "components/RichTextToolbar/README.md",
+    "components/RingProgress/README.md",
+    "components/Scrollbar/README.md",
+    "components/SearchField/README.md",
+    "components/SearchWithScopes/README.md",
+    "components/SectionHeader/README.md",
+    "components/SelectionHighlight/README.md",
+    "components/SelectionMode/README.md",
+    "components/SelectionToolbar/README.md",
+    "components/Separator/README.md",
+    "components/ShareSheet/README.md",
+    "components/ShortcutsWindow/README.md",
+    "components/SidePanel/README.md",
+    "components/Sidebar/README.md",
+    "components/Skeleton/README.md",
+    "components/Slider/README.md",
+    "components/Spinner/README.md",
+    "components/SplitButton/README.md",
+    "components/SplitView/README.md",
+    "components/StatusBar/README.md",
+    "components/Stepper/README.md",
+    "components/Steps/README.md",
+    "components/SurfacesAndColourScheme/README.md",
+    "components/SwipeActions/README.md",
+    "components/Switch/README.md",
+    "components/SystemNotification/README.md",
+    "components/TabOverview/README.md",
+    "components/Table/README.md",
+    "components/TextArea/README.md",
+    "components/TextField/README.md",
+    "components/TextStyles/README.md",
+    "components/TimePicker/README.md",
+    "components/TimelineList/README.md",
+    "components/Tip/README.md",
+    "components/Toast/README.md",
+    "components/ToggleButton/README.md",
+    "components/ToggleGroup/README.md",
+    "components/TokenField/README.md",
+    "components/Tooltip/README.md",
+    "components/Tree/README.md",
+    "components/Typeface/README.md",
+    "components/ViewSwitcher/README.md",
+    "components/WelcomeScreen/README.md",
+    "components/WheelPicker/README.md",
+    "components/WindowFrame/README.md",
+    "guidelines/Accessibility.md",
+    "guidelines/App-naming.md",
+    "guidelines/Branding.md",
+    "guidelines/Inputs.md",
+    "guidelines/Layout-and-adaptiveness.md",
+    "guidelines/More-foundations.md",
+    "guidelines/Patterns-content-and-system.md",
+    "guidelines/Patterns-everyday.md",
+    "guidelines/Platform-labels.md",
+    "guidelines/Platforms.md",
+    "guidelines/Resources.md",
+    "guidelines/Writing-style.md",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "AboutWindow",
+      "group": "Presentation",
+      "summary": "App icon, name, developer, version as a pill, then rows: Website, Report an Issue, Support Taara."
+    },
+    {
+      "name": "AccentColour",
+      "group": "Foundations",
+      "summary": "No colour at all: black in light, white in dark."
+    },
+    {
+      "name": "ActionBar",
+      "group": "Menus and actions",
+      "summary": "A rounded bar floating above the content while items are selected."
+    },
+    {
+      "name": "AlbumHeader",
+      "group": "Content",
+      "summary": "Cover left; title, artist and year, song count and length; Play All primary with Shuffle and More beside it."
+    },
+    {
+      "name": "AlertDialog",
+      "group": "Presentation",
+      "summary": "Only when the loss is large or can’t be undone."
+    },
+    {
+      "name": "AlphabetIndex",
+      "group": "Navigation and search",
+      "summary": "A strip of letters along the right edge of long lists."
+    },
+    {
+      "name": "Autocomplete",
+      "group": "Selection and input",
+      "summary": "Suggestions in a 24 px popover under the field; 36 px rows."
+    },
+    {
+      "name": "Avatar",
+      "group": "Content",
+      "summary": "Round, with the person’s photo, or white initials on a grey gradient."
+    },
+    {
+      "name": "BackNavigation",
+      "group": "Navigation and search",
+      "summary": "A circle Back button at the left of the header bar on detail pages."
+    },
+    {
+      "name": "Badge",
+      "group": "Status",
+      "summary": "Red circle with a number for counts that need attention."
+    },
+    {
+      "name": "Banner",
+      "group": "Status",
+      "summary": "A rounded card at the top for a state that lasts and needs action: one clear action button and a way to close it."
+    },
+    {
+      "name": "BigNumber",
+      "group": "Content",
+      "summary": "Three or four big numbers side by side with dividers, each with a label under it."
+    },
+    {
+      "name": "BottomSheet",
+      "group": "Presentation",
+      "summary": "Phones only: a short list of actions on one item."
+    },
+    {
+      "name": "BottomToolbar",
+      "group": "Menus and actions",
+      "summary": "Phones only: 3–5 icon buttons along the bottom for the open item, each with a tooltip."
+    },
+    {
+      "name": "Breadcrumb",
+      "group": "Navigation and search",
+      "summary": "Earlier levels are chips that go back to that level; the current place is bold text with no chip."
+    },
+    {
+      "name": "Button",
+      "group": "Menus and actions",
+      "summary": "34 px pill; verb labels in Header Caps."
+    },
+    {
+      "name": "ButtonGroup",
+      "group": "Menus and actions",
+      "summary": "A few related actions, such as Previous, Play, Next, joined into one pill."
+    },
+    {
+      "name": "CalendarMonth",
+      "group": "Content",
+      "summary": "Din’s month view: a 7-column grid with a dot under each day that has events; today is an ink circle and the chosen day is outlined."
+    },
+    {
+      "name": "Card",
+      "group": "Layout and organisation",
+      "summary": "A raised 24 px card with a soft shadow for a self-contained summary with an action."
+    },
+    {
+      "name": "Carousel",
+      "group": "Layout and organisation",
+      "summary": "16 px slides; the next one peeks in at the edge so people see there is more."
+    },
+    {
+      "name": "Chart",
+      "group": "Content",
+      "summary": "A heatmap in ink and its tints only, with a one-line text summary under it."
+    },
+    {
+      "name": "CheckBox",
+      "group": "Selection and input",
+      "summary": "Square = pick many; 20 px, 8 px corners."
+    },
+    {
+      "name": "ChipsAndTags",
+      "group": "Selection and input",
+      "summary": "Filter a list."
+    },
+    {
+      "name": "CodeBlock",
+      "group": "Content",
+      "summary": "Monospace in a dark block, even in light mode."
+    },
+    {
+      "name": "CodeEntry",
+      "group": "Selection and input",
+      "summary": "One 40 px field with the digits spaced out and a line for each one still to type."
+    },
+    {
+      "name": "CollapsingTitle",
+      "group": "Navigation and search",
+      "summary": "Phones: a big 32 px title sits in the viewing area and shrinks into the header bar as you scroll."
+    },
+    {
+      "name": "ColourPicker",
+      "group": "Selection and input",
+      "summary": "Preset swatches first, named for screen readers; the chosen one shows a check."
+    },
+    {
+      "name": "ColumnBrowser",
+      "group": "Layout and organisation",
+      "summary": "One level per column, chevrons at the right."
+    },
+    {
+      "name": "ComboBox",
+      "group": "Selection and input",
+      "summary": "A dropdown you can type into: pick a value or add a new one."
+    },
+    {
+      "name": "ContextMenuWithPreview",
+      "group": "Menus and actions",
+      "summary": "Phones: long-press lifts the item over a blurred page with its menu under it."
+    },
+    {
+      "name": "CopyField",
+      "group": "Selection and input",
+      "summary": "A read-only filled field with a Copy button at the end."
+    },
+    {
+      "name": "DatePicker",
+      "group": "Selection and input",
+      "summary": "24 px popover."
+    },
+    {
+      "name": "DateRangePicker",
+      "group": "Selection and input",
+      "summary": "Same 24 px calendar as the Date picker; start and end get the ink fill, the days between get the tint."
+    },
+    {
+      "name": "DetailsList",
+      "group": "Layout and organisation",
+      "summary": "Label with its icon on the left, value in bold on the right."
+    },
+    {
+      "name": "Dialog",
+      "group": "Presentation",
+      "summary": "For a short focused task."
+    },
+    {
+      "name": "DocumentTabs",
+      "group": "Navigation and search",
+      "summary": "Open files in one window as tabs sized to their names; the open tab is raised and always shows its full name and close button."
+    },
+    {
+      "name": "DotBadge",
+      "group": "Status",
+      "summary": "A small red dot when something is new but there is nothing to count."
+    },
+    {
+      "name": "DragToReorder",
+      "group": "Layout and organisation",
+      "summary": "Handle at the right."
+    },
+    {
+      "name": "DrawingTools",
+      "group": "Content",
+      "summary": "Tools are icon buttons in a floating pill at the top of the canvas; the chosen tool uses the toggle-button on state."
+    },
+    {
+      "name": "Dropdown",
+      "group": "Menus and actions",
+      "summary": "36 px pill showing the current value."
+    },
+    {
+      "name": "DualList",
+      "group": "Selection and input",
+      "summary": "One list; each row has a 34 px + or − that moves it in or out."
+    },
+    {
+      "name": "EditableLabel",
+      "group": "Selection and input",
+      "summary": "Looks like text; on hover or focus it gets the hover token and a pencil, and a click turns it into a field."
+    },
+    {
+      "name": "ElevationAndShadows",
+      "group": "Foundations",
+      "summary": "Level 1 cards; level 2 popovers, menus, Inkline pills; level 3 dialogs and sheets."
+    },
+    {
+      "name": "EmojiPicker",
+      "group": "Selection and input",
+      "summary": "24 px popover."
+    },
+    {
+      "name": "EmptyState",
+      "group": "Status",
+      "summary": "Says what the page is for and gives two or three first steps."
+    },
+    {
+      "name": "Expander",
+      "group": "Layout and organisation",
+      "summary": "Each section is its own 16 px card that opens to show more."
+    },
+    {
+      "name": "FieldRows",
+      "group": "Layout and organisation",
+      "summary": "Text, number and choice fields built into grouped-list rows, for settings."
+    },
+    {
+      "name": "FileDropZone",
+      "group": "Selection and input",
+      "summary": "16 px box that always has a Choose File… button inside, so it works without dragging."
+    },
+    {
+      "name": "FloatingActionButton",
+      "group": "Menus and actions",
+      "summary": "Taara has NO floating action button."
+    },
+    {
+      "name": "FocusRing",
+      "group": "Foundations",
+      "summary": "2 px in the accent colour with a 2 px gap, on every control during keyboard use."
+    },
+    {
+      "name": "FontPicker",
+      "group": "Selection and input",
+      "summary": "Each font shown in its own face, with search on top and a check on the current one."
+    },
+    {
+      "name": "FormLayout",
+      "group": "Layout and organisation",
+      "summary": "Desktop dialogs: labels right-aligned in one column, fields in the next."
+    },
+    {
+      "name": "Gauge",
+      "group": "Status",
+      "summary": "A level in a few segments, such as password strength, with a word as well as colour: Weak, Fair, Strong."
+    },
+    {
+      "name": "GridView",
+      "group": "Layout and organisation",
+      "summary": "For things people recognise by picture."
+    },
+    {
+      "name": "GroupedList",
+      "group": "Layout and organisation",
+      "summary": "Soft shadow, no border, 16 px."
+    },
+    {
+      "name": "HeaderBar",
+      "group": "Navigation and search",
+      "summary": "Same colour as the window, centred title."
+    },
+    {
+      "name": "HomeScreenWidget",
+      "group": "System experiences",
+      "summary": "A small square on the home screen with one job."
+    },
+    {
+      "name": "IconButton",
+      "group": "Menus and actions",
+      "summary": "34 px circles, only for well-known actions: back, menu, search, close, play."
+    },
+    {
+      "name": "IconStyle",
+      "group": "Foundations",
+      "summary": "1.8 px outline icons: 16 px in rows and buttons, 20 px in header bars, 48 px on empty pages."
+    },
+    {
+      "name": "Icons",
+      "group": "Foundations",
+      "summary": "The Taara icon library: 2,205 line icons for anyone building an app on Taara."
+    },
+    {
+      "name": "ImageFrame",
+      "group": "Content",
+      "summary": "A picture with rounded corners and nothing on top."
+    },
+    {
+      "name": "InlineConfirm",
+      "group": "Status",
+      "summary": "Taara’s default: do small actions at once and offer Undo in a toast."
+    },
+    {
+      "name": "InlineLoading",
+      "group": "Status",
+      "summary": "The spinner sits inside the busy control, such as the search field."
+    },
+    {
+      "name": "JumpLinks",
+      "group": "Navigation and search",
+      "summary": "The sections of a long page."
+    },
+    {
+      "name": "KeyboardKey",
+      "group": "Content",
+      "summary": "Each key in a light fill box with 4 px corners, written as the keyboard shows it: Ctrl, Shift, Esc."
+    },
+    {
+      "name": "Link",
+      "group": "Menus and actions",
+      "summary": "Ink, underlined, with a small arrow."
+    },
+    {
+      "name": "LiveActivity",
+      "group": "System experiences",
+      "summary": "Shows the playing song outside the app window."
+    },
+    {
+      "name": "Lyrics",
+      "group": "Content",
+      "summary": "24 px sheet under the player."
+    },
+    {
+      "name": "Marquee",
+      "group": "Content",
+      "summary": "Long titles end with an ellipsis and stay still; they scroll once only when the pointer or focus is on them."
+    },
+    {
+      "name": "MediaControls",
+      "group": "Content",
+      "summary": "Shuffle, Previous, Play/Pause (the filled one), Next and Repeat under the seek bar; then volume, and a row of secondary options: Lyrics, Sleep Timer, Output, Q…"
+    },
+    {
+      "name": "MediaTile",
+      "group": "Layout and organisation",
+      "summary": "Cover with 16 px corners; title and artist under it, never on it."
+    },
+    {
+      "name": "Menu",
+      "group": "Menus and actions",
+      "summary": "24 px corners, 36 px rows, pill-shaped tinted hover."
+    },
+    {
+      "name": "MenuBar",
+      "group": "Menus and actions",
+      "summary": "Taara has NO menu bar; menus live in the header bar."
+    },
+    {
+      "name": "MenuButton",
+      "group": "Menus and actions",
+      "summary": "The main menu is the hamburger at the right of the header bar."
+    },
+    {
+      "name": "Mosaic",
+      "group": "Layout and organisation",
+      "summary": "Photos keep their shapes in equal-width columns with even gaps, 8 px corners."
+    },
+    {
+      "name": "Motion",
+      "group": "Foundations",
+      "summary": "The Friction curve over 350 ms."
+    },
+    {
+      "name": "NavigationRail",
+      "group": "Navigation and search",
+      "summary": "Between phone and desktop (600–900 px): icons with short labels down the left edge."
+    },
+    {
+      "name": "NestedMenu",
+      "group": "Menus and actions",
+      "summary": "Each level is its own 24 px menu beside the item that opened it."
+    },
+    {
+      "name": "NowPlaying",
+      "group": "Content",
+      "summary": "Big cover that stays still, title with Like, wave timeline, controls with Output and Queue at the ends; lyrics sheet below."
+    },
+    {
+      "name": "OrbitBar",
+      "group": "Navigation and search",
+      "summary": "Phones only."
+    },
+    {
+      "name": "OverlaidControls",
+      "group": "Content",
+      "summary": "Photo and video viewers: dark round 34 px buttons over the picture."
+    },
+    {
+      "name": "PageIndicator",
+      "group": "Presentation",
+      "summary": "The current page is a stretched pill, so it shows by shape as well as colour."
+    },
+    {
+      "name": "Pagination",
+      "group": "Navigation and search",
+      "summary": "Round page numbers; Previous and Next are icon buttons at the ends."
+    },
+    {
+      "name": "PasswordField",
+      "group": "Selection and input",
+      "summary": "40 px pill with a show button."
+    },
+    {
+      "name": "PlayingBar",
+      "group": "Content",
+      "summary": "The mini player above the Orbit bar on phones and along the window bottom on desktop."
+    },
+    {
+      "name": "PlayingIndicator",
+      "group": "Content",
+      "summary": "Three bars replace the track number of the playing song; still when paused or with Reduce Motion."
+    },
+    {
+      "name": "Popover",
+      "group": "Presentation",
+      "summary": "A 24 px surface that opens from a button, with no arrow."
+    },
+    {
+      "name": "PreferencesWindow",
+      "group": "Presentation",
+      "summary": "Sidebar of sections on the left, grouped rows on the right."
+    },
+    {
+      "name": "ProgressBar",
+      "group": "Status",
+      "summary": "4 px pill: the fill, a gap, and a dot at the end of the track."
+    },
+    {
+      "name": "PullToRefresh",
+      "group": "Presentation",
+      "summary": "Phones: pulling a list down rescans the library folders."
+    },
+    {
+      "name": "QRCode",
+      "group": "Content",
+      "summary": "On a card with a title that says where it leads, with the link written under it so people can copy it."
+    },
+    {
+      "name": "Queue",
+      "group": "Layout and organisation",
+      "summary": "Now playing, Next from you (⋯ menu + drag handle), then what plays after."
+    },
+    {
+      "name": "QuickActions",
+      "group": "System experiences",
+      "summary": "Long-press the app icon (or right-click it in the dock/taskbar) for 2–4 shortcuts into the app."
+    },
+    {
+      "name": "RadioButton",
+      "group": "Selection and input",
+      "summary": "Ink circle with an on_accent dot."
+    },
+    {
+      "name": "RangeSlider",
+      "group": "Selection and input",
+      "summary": "Two ink thumbs on one track, each with a 34 px target; values shown above in tabular figures."
+    },
+    {
+      "name": "Rating",
+      "group": "Selection and input",
+      "summary": "28 px."
+    },
+    {
+      "name": "ResultPage",
+      "group": "Status",
+      "summary": "There are NO success pages in Taara apps."
+    },
+    {
+      "name": "RichTextToolbar",
+      "group": "Menus and actions",
+      "summary": "A pill of toggle buttons above a 12 px text area."
+    },
+    {
+      "name": "RingProgress",
+      "group": "Status",
+      "summary": "A ring for one value in a small space: ink on fill with the number inside."
+    },
+    {
+      "name": "Scrollbar",
+      "group": "Presentation",
+      "summary": "An overlay bar that stays visible while scrolling and widens to 8 px with a track on hover, so position and length are always findable."
+    },
+    {
+      "name": "SearchField",
+      "group": "Navigation and search",
+      "summary": "36 px pill."
+    },
+    {
+      "name": "SearchWithScopes",
+      "group": "Navigation and search",
+      "summary": "Search field with filter chips under it; results grouped by type."
+    },
+    {
+      "name": "SectionHeader",
+      "group": "Layout and organisation",
+      "summary": "A 16 px heading above a grouped list, with at most one action at the right (like New)."
+    },
+    {
+      "name": "SelectionHighlight",
+      "group": "Foundations",
+      "summary": "Selected rows and text: ink fill with on_accent text."
+    },
+    {
+      "name": "SelectionMode",
+      "group": "Layout and organisation",
+      "summary": "Long-press or a Select button turns rows into check boxes."
+    },
+    {
+      "name": "SelectionToolbar",
+      "group": "Menus and actions",
+      "summary": "A light pill over selected text with icons and labels: Copy, Edit, Look Up, More."
+    },
+    {
+      "name": "Separator",
+      "group": "Layout and organisation",
+      "summary": "A 1 px line in the separator colour."
+    },
+    {
+      "name": "ShareSheet",
+      "group": "Menus and actions",
+      "summary": "Local only: copy, save to a folder or open with another app."
+    },
+    {
+      "name": "ShortcutsWindow",
+      "group": "Presentation",
+      "summary": "A search field filters shortcuts."
+    },
+    {
+      "name": "SidePanel",
+      "group": "Presentation",
+      "summary": "Docks to the right edge and pushes the content over — no dimming, 0 px corners."
+    },
+    {
+      "name": "Sidebar",
+      "group": "Navigation and search",
+      "summary": "Main places, 3 to 10 items."
+    },
+    {
+      "name": "Skeleton",
+      "group": "Status",
+      "summary": "Placeholder shapes in the layout of the content, 8 px corners, while a list or grid loads."
+    },
+    {
+      "name": "Slider",
+      "group": "Selection and input",
+      "summary": "For values like volume where an exact number doesn’t matter."
+    },
+    {
+      "name": "Spinner",
+      "group": "Status",
+      "summary": "A thicker arc."
+    },
+    {
+      "name": "SplitButton",
+      "group": "Menus and actions",
+      "summary": "One pill."
+    },
+    {
+      "name": "SplitView",
+      "group": "Layout and organisation",
+      "summary": "Sidebar in the window colour, content in the view colour, side by side over 900 px."
+    },
+    {
+      "name": "StatusBar",
+      "group": "System experiences",
+      "summary": "Desktop editors only: a thin strip at the window bottom with counts and state in caption size."
+    },
+    {
+      "name": "Stepper",
+      "group": "Selection and input",
+      "summary": "36 px pill."
+    },
+    {
+      "name": "Steps",
+      "group": "Navigation and search",
+      "summary": "Done and current steps use the ink fill (done shows a check); steps to come are grey numbers."
+    },
+    {
+      "name": "SurfacesAndColourScheme",
+      "group": "Foundations",
+      "summary": "Window sits behind views; views and cards are a step lighter."
+    },
+    {
+      "name": "SwipeActions",
+      "group": "Layout and organisation",
+      "summary": "Menu first: every row has a ⋯ or right-click menu."
+    },
+    {
+      "name": "Switch",
+      "group": "Selection and input",
+      "summary": "52 × 28."
+    },
+    {
+      "name": "SystemNotification",
+      "group": "System experiences",
+      "summary": "Only for things that happen while the app is in the background."
+    },
+    {
+      "name": "TabOverview",
+      "group": "Navigation and search",
+      "summary": "A grid of open tabs shown as 16 px cards."
+    },
+    {
+      "name": "Table",
+      "group": "Layout and organisation",
+      "summary": "For comparing columns."
+    },
+    {
+      "name": "TextArea",
+      "group": "Selection and input",
+      "summary": "For more than one line: a filled box with 12 px corners."
+    },
+    {
+      "name": "TextField",
+      "group": "Selection and input",
+      "summary": "40 px filled pill with a 1 px edge; focused = ink outline."
+    },
+    {
+      "name": "TextStyles",
+      "group": "Foundations",
+      "summary": "Six sizes: 32 titles, 20 section titles, 16 headings, 14 body and labels (labels 600), 12 captions, 11 small captions and badges."
+    },
+    {
+      "name": "TimePicker",
+      "group": "Selection and input",
+      "summary": "24 px popover with hour, minute and AM/PM wheels in tabular figures."
+    },
+    {
+      "name": "TimelineList",
+      "group": "Layout and organisation",
+      "summary": "Events in date order."
+    },
+    {
+      "name": "Tip",
+      "group": "Presentation",
+      "summary": "An Inkline pill next to the control, which gets the flush Starlight ring."
+    },
+    {
+      "name": "Toast",
+      "group": "Status",
+      "summary": "Dark Inkline pill near the bottom with Undo."
+    },
+    {
+      "name": "ToggleButton",
+      "group": "Menus and actions",
+      "summary": "For an on/off state that applies at once."
+    },
+    {
+      "name": "ToggleGroup",
+      "group": "Selection and input",
+      "summary": "36 px."
+    },
+    {
+      "name": "TokenField",
+      "group": "Selection and input",
+      "summary": "Each value is a chip with its own close button inside a pill field."
+    },
+    {
+      "name": "Tooltip",
+      "group": "Presentation",
+      "summary": "An Inkline pill with one to four words, plus the shortcut if there is one."
+    },
+    {
+      "name": "Tree",
+      "group": "Layout and organisation",
+      "summary": "Folders and files with icons, indented 16 px per level; 36 px dense rows."
+    },
+    {
+      "name": "Typeface",
+      "group": "Foundations",
+      "summary": "Lexend: wide letters, easy to read."
+    },
+    {
+      "name": "ViewSwitcher",
+      "group": "Navigation and search",
+      "summary": "2 to 4 top-level views of the same content."
+    },
+    {
+      "name": "WelcomeScreen",
+      "group": "Presentation",
+      "summary": "First run only: one page with one main button, then straight to the Empty state."
+    },
+    {
+      "name": "WheelPicker",
+      "group": "Selection and input",
+      "summary": "Phones only."
+    },
+    {
+      "name": "WindowFrame",
+      "group": "Presentation",
+      "summary": "Round 12 px corners drawn by the system; the header bar is part of the window."
+    }
+  ],
+  "assetGroups": [
+    {
+      "name": "App icons",
+      "order": [
+        "raag.png",
+        "taara.png",
+        "din.png",
+        "lekha.png",
+        "panna.png",
+        "yaad.png",
+        "peti.png",
+        "tools.png",
+        "oldraag.png"
+      ],
+      "files": [
+        {
+          "path": "assets/App icons/raag.png",
+          "id": "3aff12a72846ecbec0ceebbb006b5423"
+        },
+        {
+          "path": "assets/App icons/taara.png",
+          "id": "89d5249cbd19f128622c11932f40a6f0"
+        },
+        {
+          "path": "assets/App icons/din.png",
+          "id": "0da4d38acb35a804d56962f15a86a209"
+        },
+        {
+          "path": "assets/App icons/lekha.png",
+          "id": "54d4d8ce4edf5a00e7ab5927b5edb393"
+        },
+        {
+          "path": "assets/App icons/panna.png",
+          "id": "4015a7fbf08707925ec07e40d2f54524"
+        },
+        {
+          "path": "assets/App icons/yaad.png",
+          "id": "54baece835b57f9f5d7013344f175ca5"
+        },
+        {
+          "path": "assets/App icons/peti.png",
+          "id": "0e52fc5dab6b20517a5853c2380418c9"
+        },
+        {
+          "path": "assets/App icons/tools.png",
+          "id": "eefadcd732d94234aeb2822aabd53c37"
+        },
+        {
+          "path": "assets/App icons/oldraag.png",
+          "id": "213e37e9f787661ff0b0d44e79fd27b0"
+        }
+      ]
+    },
+    {
+      "name": "Icons",
+      "tile": "xs",
+      "order": [
+        "core/archive.svg",
+        "core/arrow-down-up.svg",
+        "core/arrow-down.svg",
+        "core/arrow-left.svg",
+        "core/arrow-right.svg",
+        "core/arrow-up.svg",
+        "core/at-sign.svg",
+        "core/battery-medium.svg",
+        "core/bell-off.svg",
+        "core/bell.svg",
+        "core/bluetooth.svg",
+        "core/bold.svg",
+        "core/book-open.svg",
+        "core/bookmark.svg",
+        "core/calendar.svg",
+        "core/camera.svg",
+        "core/check.svg",
+        "core/chevron-down.svg",
+        "core/chevron-left.svg",
+        "core/chevron-right.svg",
+        "core/chevron-up.svg",
+        "core/circle-check.svg",
+        "core/circle-question-mark.svg",
+        "core/circle-x.svg",
+        "core/clipboard.svg",
+        "core/clock.svg",
+        "core/cloud.svg",
+        "core/code.svg",
+        "core/contrast.svg",
+        "core/copy.svg",
+        "core/disc.svg",
+        "core/download.svg",
+        "core/ellipsis-vertical.svg",
+        "core/ellipsis.svg",
+        "core/equalizer.svg",
+        "core/external-link.svg",
+        "core/eye-off.svg",
+        "core/eye.svg",
+        "core/file-text.svg",
+        "core/file.svg",
+        "core/flag.svg",
+        "core/folder-open.svg",
+        "core/folder.svg",
+        "core/funnel.svg",
+        "core/gauge.svg",
+        "core/globe.svg",
+        "core/headphones.svg",
+        "core/heart.svg",
+        "core/house.svg",
+        "core/image.svg",
+        "core/info.svg",
+        "core/italic.svg",
+        "core/keyboard.svg",
+        "core/laptop.svg",
+        "core/layout-grid.svg",
+        "core/link.svg",
+        "core/list-music.svg",
+        "core/list.svg",
+        "core/lock-open.svg",
+        "core/lock.svg",
+        "core/lyrics.svg",
+        "core/mail.svg",
+        "core/map-pin.svg",
+        "core/maximize.svg",
+        "core/menu.svg",
+        "core/message-square.svg",
+        "core/mic.svg",
+        "core/minimize.svg",
+        "core/minus.svg",
+        "core/moon.svg",
+        "core/music.svg",
+        "core/panel-left.svg",
+        "core/paperclip.svg",
+        "core/pause.svg",
+        "core/pencil.svg",
+        "core/phone.svg",
+        "core/pin.svg",
+        "core/play.svg",
+        "core/plus.svg",
+        "core/power.svg",
+        "core/printer.svg",
+        "core/quote.svg",
+        "core/radio-receiver.svg",
+        "core/redo-2.svg",
+        "core/refresh-cw.svg",
+        "core/repeat-1.svg",
+        "core/repeat.svg",
+        "core/save.svg",
+        "core/scissors.svg",
+        "core/search.svg",
+        "core/send.svg",
+        "core/settings.svg",
+        "core/share.svg",
+        "core/shield.svg",
+        "core/shuffle.svg",
+        "core/skip-back.svg",
+        "core/skip-forward.svg",
+        "core/sleep-timer.svg",
+        "core/sliders-horizontal.svg",
+        "core/smartphone.svg",
+        "core/speaker.svg",
+        "core/star.svg",
+        "core/stop.svg",
+        "core/sun.svg",
+        "core/tag.svg",
+        "core/text-align-start.svg",
+        "core/trash.svg",
+        "core/triangle-exclamation-point.svg",
+        "core/type.svg",
+        "core/underline.svg",
+        "core/undo-2.svg",
+        "core/upload.svg",
+        "core/user-plus.svg",
+        "core/user.svg",
+        "core/users.svg",
+        "core/video.svg",
+        "core/volume-1.svg",
+        "core/volume-2.svg",
+        "core/volume-x.svg",
+        "core/wifi.svg",
+        "core/x.svg",
+        "core/zoom-in.svg",
+        "core/zoom-out.svg",
+        "sprite.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Icons/core/archive.svg",
+          "id": "e4708b76c16bba2d80fa707db02092fd"
+        },
+        {
+          "path": "assets/Icons/core/arrow-down-up.svg",
+          "id": "bd377a375eb6e5e564abb26936f6fc6c"
+        },
+        {
+          "path": "assets/Icons/core/arrow-down.svg",
+          "id": "31e8c75895bdcb933acab5301b799820"
+        },
+        {
+          "path": "assets/Icons/core/arrow-left.svg",
+          "id": "d4568ac99fb64b1d5fc97659b4e4e890"
+        },
+        {
+          "path": "assets/Icons/core/arrow-right.svg",
+          "id": "371db7e9152513e9a0503daad7332a87"
+        },
+        {
+          "path": "assets/Icons/core/arrow-up.svg",
+          "id": "a1833ec2194bd34ed15360bf59f2541e"
+        },
+        {
+          "path": "assets/Icons/core/at-sign.svg",
+          "id": "7fb77ea158c991f583d1a3b9e2d9af6f"
+        },
+        {
+          "path": "assets/Icons/core/battery-medium.svg",
+          "id": "32e6840fecfe711b866cabe9c5338b94"
+        },
+        {
+          "path": "assets/Icons/core/bell-off.svg",
+          "id": "99dc8fcaa3a59a07b8efb71a4028534b"
+        },
+        {
+          "path": "assets/Icons/core/bell.svg",
+          "id": "d5c34e106d21a0f64faa72f0a8aad359"
+        },
+        {
+          "path": "assets/Icons/core/bluetooth.svg",
+          "id": "782b5372bc915d6beb27ece23fef227f"
+        },
+        {
+          "path": "assets/Icons/core/bold.svg",
+          "id": "cca432899ff75bacc34061ebb1aee6fd"
+        },
+        {
+          "path": "assets/Icons/core/book-open.svg",
+          "id": "5bcd8dcf496b0861df2cdb40311ea0ba"
+        },
+        {
+          "path": "assets/Icons/core/bookmark.svg",
+          "id": "98fd2dad1188c2cfb0ed102a03b98e5d"
+        },
+        {
+          "path": "assets/Icons/core/calendar.svg",
+          "id": "e48e7c7cbb323000fa6c1c05f1909354"
+        },
+        {
+          "path": "assets/Icons/core/camera.svg",
+          "id": "bf6030ae031d8a79c6f5040571e0c866"
+        },
+        {
+          "path": "assets/Icons/core/check.svg",
+          "id": "30b266e868deaaf9c42d3889d4c0d239"
+        },
+        {
+          "path": "assets/Icons/core/chevron-down.svg",
+          "id": "92886680b4ddda409eb20011452b6652"
+        },
+        {
+          "path": "assets/Icons/core/chevron-left.svg",
+          "id": "f4e3544140a7778cc4cee9fba5367464"
+        },
+        {
+          "path": "assets/Icons/core/chevron-right.svg",
+          "id": "b7b25df4ec95174db8ab9e6970ddc374"
+        },
+        {
+          "path": "assets/Icons/core/chevron-up.svg",
+          "id": "99e01f1b529861d2dfd13355f40853e1"
+        },
+        {
+          "path": "assets/Icons/core/circle-check.svg",
+          "id": "d02ce759abdbff5abcb9c4c27167abe6"
+        },
+        {
+          "path": "assets/Icons/core/circle-question-mark.svg",
+          "id": "0df9ac278aa0d64a4bd2623e32113f59"
+        },
+        {
+          "path": "assets/Icons/core/circle-x.svg",
+          "id": "81a359f02014d7198698f675ba0dc050"
+        },
+        {
+          "path": "assets/Icons/core/clipboard.svg",
+          "id": "8088577243d178784a708584e8db6bc3"
+        },
+        {
+          "path": "assets/Icons/core/clock.svg",
+          "id": "9c75826ea48f3b3b51b6f702ab0a0ddd"
+        },
+        {
+          "path": "assets/Icons/core/cloud.svg",
+          "id": "06186aa4b92af06ff1e5da5d87736ce8"
+        },
+        {
+          "path": "assets/Icons/core/code.svg",
+          "id": "63c1d789fb0bc9684cec713d55dd6f8e"
+        },
+        {
+          "path": "assets/Icons/core/contrast.svg",
+          "id": "035a29967345ec341c56fa6944feccb1"
+        },
+        {
+          "path": "assets/Icons/core/copy.svg",
+          "id": "f07c0fb736b4279dcec26cdf30e5a5f8"
+        },
+        {
+          "path": "assets/Icons/core/disc.svg",
+          "id": "6e0964fe070206fae390045b22a51f07"
+        },
+        {
+          "path": "assets/Icons/core/download.svg",
+          "id": "78bc7389af9472cf751d89cc15679564"
+        },
+        {
+          "path": "assets/Icons/core/ellipsis-vertical.svg",
+          "id": "2029c55311900f048f8dd4e6cab250c0"
+        },
+        {
+          "path": "assets/Icons/core/ellipsis.svg",
+          "id": "d676dff66470485a716c0c754b0d7f03"
+        },
+        {
+          "path": "assets/Icons/core/equalizer.svg",
+          "id": "d28d09749c900a490b7ae0522bd03ae5"
+        },
+        {
+          "path": "assets/Icons/core/external-link.svg",
+          "id": "ce5f9d2813044d178cc599938d610cd4"
+        },
+        {
+          "path": "assets/Icons/core/eye-off.svg",
+          "id": "b8d234b5091aa0683a63ff58b366f5d8"
+        },
+        {
+          "path": "assets/Icons/core/eye.svg",
+          "id": "effc19bca347ea1567946baa0760d72d"
+        },
+        {
+          "path": "assets/Icons/core/file-text.svg",
+          "id": "06f468de83cb5bfed071ec826fe8e8fc"
+        },
+        {
+          "path": "assets/Icons/core/file.svg",
+          "id": "20b2e7399330624a44251e0d41391c62"
+        },
+        {
+          "path": "assets/Icons/core/flag.svg",
+          "id": "2720ee79da3c51c045a68747c3abc298"
+        },
+        {
+          "path": "assets/Icons/core/folder-open.svg",
+          "id": "8f49f07f8b21510f372d8f577be29544"
+        },
+        {
+          "path": "assets/Icons/core/folder.svg",
+          "id": "e12b6c75c95f07bdf0db945b93fea1dc"
+        },
+        {
+          "path": "assets/Icons/core/funnel.svg",
+          "id": "090aadcdc554a698bd8bde7e07af3e13"
+        },
+        {
+          "path": "assets/Icons/core/gauge.svg",
+          "id": "236638ba285f6e243d81d0c5ec1d21c5"
+        },
+        {
+          "path": "assets/Icons/core/globe.svg",
+          "id": "7a4a52101de910fe23f91638243c9449"
+        },
+        {
+          "path": "assets/Icons/core/headphones.svg",
+          "id": "7cc5b3645aacfd736cdd9463e00acd90"
+        },
+        {
+          "path": "assets/Icons/core/heart.svg",
+          "id": "d6ef38860a140718989452496470d6a9"
+        },
+        {
+          "path": "assets/Icons/core/house.svg",
+          "id": "dcae74bcfbcaa0479b8dff33d85d357f"
+        },
+        {
+          "path": "assets/Icons/core/image.svg",
+          "id": "f20b17de24f45499480825aef7649ed2"
+        },
+        {
+          "path": "assets/Icons/core/info.svg",
+          "id": "b8a76fabf3ac7f322409b4431d334d20"
+        },
+        {
+          "path": "assets/Icons/core/italic.svg",
+          "id": "51e2005f19923dd6ecc7d4effe2a540f"
+        },
+        {
+          "path": "assets/Icons/core/keyboard.svg",
+          "id": "43d255879b0f3979183a3b946911f247"
+        },
+        {
+          "path": "assets/Icons/core/laptop.svg",
+          "id": "a78e3866a0a7b980b287d8ad1537e03c"
+        },
+        {
+          "path": "assets/Icons/core/layout-grid.svg",
+          "id": "66a30411b9b3f3f7e6360e5b3162365f"
+        },
+        {
+          "path": "assets/Icons/core/link.svg",
+          "id": "aaf4ab49101ce26ff1dd74e3e0aa79ac"
+        },
+        {
+          "path": "assets/Icons/core/list-music.svg",
+          "id": "6b61f67afdc5d17ce78bb520f9af3767"
+        },
+        {
+          "path": "assets/Icons/core/list.svg",
+          "id": "a40677e26a0bed0059c49195384f7eb1"
+        },
+        {
+          "path": "assets/Icons/core/lock-open.svg",
+          "id": "615a96ed7b1accea8b01bac69bdc2561"
+        },
+        {
+          "path": "assets/Icons/core/lock.svg",
+          "id": "e3fbd0ece770bd96c13916c9a7e1e358"
+        },
+        {
+          "path": "assets/Icons/core/lyrics.svg",
+          "id": "ad9a65e26414f5dc23ba187ffae3167e"
+        },
+        {
+          "path": "assets/Icons/core/mail.svg",
+          "id": "26e44451aa18086c7dc15d468830b685"
+        },
+        {
+          "path": "assets/Icons/core/map-pin.svg",
+          "id": "11a1e2df5c9a207926b6d26983b592e3"
+        },
+        {
+          "path": "assets/Icons/core/maximize.svg",
+          "id": "e346113615713cd8db044e1d642e19da"
+        },
+        {
+          "path": "assets/Icons/core/menu.svg",
+          "id": "93bf305fa19024a3cf9d2237567c00f3"
+        },
+        {
+          "path": "assets/Icons/core/message-square.svg",
+          "id": "3aedb12040960a20b302566056e984df"
+        },
+        {
+          "path": "assets/Icons/core/mic.svg",
+          "id": "85126e7d59fa16c771e0bf5ce12edcca"
+        },
+        {
+          "path": "assets/Icons/core/minimize.svg",
+          "id": "c5233f916e00462e0ee07fcd88f7f402"
+        },
+        {
+          "path": "assets/Icons/core/minus.svg",
+          "id": "68a12b5a50e659894c7286308378989d"
+        },
+        {
+          "path": "assets/Icons/core/moon.svg",
+          "id": "5d6adcc15dd69de73d5977fbf1d12afb"
+        },
+        {
+          "path": "assets/Icons/core/music.svg",
+          "id": "4a61a1e5a30a3b06255bd06d50e7b667"
+        },
+        {
+          "path": "assets/Icons/core/panel-left.svg",
+          "id": "094af1058367ff790274393b4026ea55"
+        },
+        {
+          "path": "assets/Icons/core/paperclip.svg",
+          "id": "c110f224c34e252208cdfce150b82f58"
+        },
+        {
+          "path": "assets/Icons/core/pause.svg",
+          "id": "34412e71ebc9a1668971f56de8c2c9bd"
+        },
+        {
+          "path": "assets/Icons/core/pencil.svg",
+          "id": "c9dc8ac38dd5261b61bc49ad16b13394"
+        },
+        {
+          "path": "assets/Icons/core/phone.svg",
+          "id": "c703b9c257834a9a5250e3c2e43bc998"
+        },
+        {
+          "path": "assets/Icons/core/pin.svg",
+          "id": "d397fe460d66f1133f2c750249f32a8f"
+        },
+        {
+          "path": "assets/Icons/core/play.svg",
+          "id": "9aeb8f8cd33f6426efd98f57ba5148e4"
+        },
+        {
+          "path": "assets/Icons/core/plus.svg",
+          "id": "94dcf940db46e637a67f91316058b720"
+        },
+        {
+          "path": "assets/Icons/core/power.svg",
+          "id": "df19dd9189c3824ff324ea82e636c555"
+        },
+        {
+          "path": "assets/Icons/core/printer.svg",
+          "id": "c0d738f409ab79a82de43b9e4a391b8a"
+        },
+        {
+          "path": "assets/Icons/core/quote.svg",
+          "id": "d5dd080f1cbaed4d8c907ff1261dbee6"
+        },
+        {
+          "path": "assets/Icons/core/radio-receiver.svg",
+          "id": "b6439d8ca25a78eac0209b0b2752d46b"
+        },
+        {
+          "path": "assets/Icons/core/redo-2.svg",
+          "id": "178d5462311954dc5af20020bee6a0a4"
+        },
+        {
+          "path": "assets/Icons/core/refresh-cw.svg",
+          "id": "128f6b389e4f6cd7bca95010ed63a919"
+        },
+        {
+          "path": "assets/Icons/core/repeat-1.svg",
+          "id": "4e6e6bf5d6b27489b06337294fbc90ca"
+        },
+        {
+          "path": "assets/Icons/core/repeat.svg",
+          "id": "bfd865853cab2f6cde9f4d2cd41f8976"
+        },
+        {
+          "path": "assets/Icons/core/save.svg",
+          "id": "64a852ee382e8cd7fbd47df19a570333"
+        },
+        {
+          "path": "assets/Icons/core/scissors.svg",
+          "id": "b8670af79fc9d9af247aeac0b71defb3"
+        },
+        {
+          "path": "assets/Icons/core/search.svg",
+          "id": "84c16acf39639d923771d2f06f7bcefc"
+        },
+        {
+          "path": "assets/Icons/core/send.svg",
+          "id": "769db07ee798142b37bbd636fed5d90e"
+        },
+        {
+          "path": "assets/Icons/core/settings.svg",
+          "id": "c33326dc061697099ce26c251f27b51e"
+        },
+        {
+          "path": "assets/Icons/core/share.svg",
+          "id": "c0f24500c42402ad285d9983bcf548c4"
+        },
+        {
+          "path": "assets/Icons/core/shield.svg",
+          "id": "1ca857b02ea2c705dddcf0a267e9c2a5"
+        },
+        {
+          "path": "assets/Icons/core/shuffle.svg",
+          "id": "d42d74332d463969d1f1f9024aa0dfd3"
+        },
+        {
+          "path": "assets/Icons/core/skip-back.svg",
+          "id": "59e0fd13f3b0ccd515b9db2475d3f311"
+        },
+        {
+          "path": "assets/Icons/core/skip-forward.svg",
+          "id": "fc249b086cf9ce6120d744bccc2caff5"
+        },
+        {
+          "path": "assets/Icons/core/sleep-timer.svg",
+          "id": "bd3cf696d38a3bf2ff80f9814449342e"
+        },
+        {
+          "path": "assets/Icons/core/sliders-horizontal.svg",
+          "id": "f0207bea610ef0844bda82b4cb629407"
+        },
+        {
+          "path": "assets/Icons/core/smartphone.svg",
+          "id": "648e67360f36a3d7cb9f70927560d09c"
+        },
+        {
+          "path": "assets/Icons/core/speaker.svg",
+          "id": "929cb375075d7b2fd195a89f1f5f52b5"
+        },
+        {
+          "path": "assets/Icons/core/star.svg",
+          "id": "de61376fce58367ca4ce6709eb6f824c"
+        },
+        {
+          "path": "assets/Icons/core/stop.svg",
+          "id": "19bc54ffac01e5316db1a9e2491a9aa5"
+        },
+        {
+          "path": "assets/Icons/core/sun.svg",
+          "id": "3e00558b486b6ecc0f39f2b4c077c66a"
+        },
+        {
+          "path": "assets/Icons/core/tag.svg",
+          "id": "af31d5be42e6ca29f01aa2a371da314a"
+        },
+        {
+          "path": "assets/Icons/core/text-align-start.svg",
+          "id": "aa354a5ae0083e9aedfc18249068ee17"
+        },
+        {
+          "path": "assets/Icons/core/trash.svg",
+          "id": "571f65d29a1cb7cf19942f00395bf2eb"
+        },
+        {
+          "path": "assets/Icons/core/triangle-exclamation-point.svg",
+          "id": "f236f67fcc4ef84ef373405d73b57d27"
+        },
+        {
+          "path": "assets/Icons/core/type.svg",
+          "id": "28a07c9cf8814ad98375bc441f587f1e"
+        },
+        {
+          "path": "assets/Icons/core/underline.svg",
+          "id": "0cbb8e5c2fac32c52edf477122e1b442"
+        },
+        {
+          "path": "assets/Icons/core/undo-2.svg",
+          "id": "6e22bbe58a5e692d81b63a533a4953dd"
+        },
+        {
+          "path": "assets/Icons/core/upload.svg",
+          "id": "d210c27bad463f059f44b55e2632fcef"
+        },
+        {
+          "path": "assets/Icons/core/user-plus.svg",
+          "id": "99fbf36a97491de0ec90ac82e89ffbbe"
+        },
+        {
+          "path": "assets/Icons/core/user.svg",
+          "id": "6a3907abc95ae6e221acee77299320d7"
+        },
+        {
+          "path": "assets/Icons/core/users.svg",
+          "id": "7a0c552ec775a84bb3fed260230ebdd8"
+        },
+        {
+          "path": "assets/Icons/core/video.svg",
+          "id": "51e60f7972ac30172243d25d67ab6c44"
+        },
+        {
+          "path": "assets/Icons/core/volume-1.svg",
+          "id": "c21dde9d00bee81409be4088ee4b3bbc"
+        },
+        {
+          "path": "assets/Icons/core/volume-2.svg",
+          "id": "b42f51e375bb8b9641bfb9b7aae84dd6"
+        },
+        {
+          "path": "assets/Icons/core/volume-x.svg",
+          "id": "e60958ed3728c82ab6690b8d3329095a"
+        },
+        {
+          "path": "assets/Icons/core/wifi.svg",
+          "id": "455d544640492d9cca80eecac8649fc3"
+        },
+        {
+          "path": "assets/Icons/core/x.svg",
+          "id": "fe4a7531c69f928d29d661e3c6d71aba"
+        },
+        {
+          "path": "assets/Icons/core/zoom-in.svg",
+          "id": "ebc2e66dd53d80e9c22aac2ddb01eb0c"
+        },
+        {
+          "path": "assets/Icons/core/zoom-out.svg",
+          "id": "cbd9a4ebb68555f62e1bf1b198180da1"
+        },
+        {
+          "path": "assets/Icons/sprite.svg",
+          "id": "639d32d55dec294b7970c89d95d46ac7"
+        }
+      ]
+    },
+    {
+      "name": "App-icons"
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/App icons/din.png": {
+        "store": "blob",
+        "id": "0da4d38acb35a804d56962f15a86a209",
+        "bytes": 17538,
+        "type": "image/png"
+      },
+      "assets/App icons/lekha.png": {
+        "store": "blob",
+        "id": "54d4d8ce4edf5a00e7ab5927b5edb393",
+        "bytes": 21312,
+        "type": "image/png"
+      },
+      "assets/App icons/oldraag.png": {
+        "store": "blob",
+        "id": "213e37e9f787661ff0b0d44e79fd27b0",
+        "bytes": 19838,
+        "type": "image/png"
+      },
+      "assets/App icons/panna.png": {
+        "store": "blob",
+        "id": "4015a7fbf08707925ec07e40d2f54524",
+        "bytes": 21346,
+        "type": "image/png"
+      },
+      "assets/App icons/peti.png": {
+        "store": "blob",
+        "id": "0e52fc5dab6b20517a5853c2380418c9",
+        "bytes": 18639,
+        "type": "image/png"
+      },
+      "assets/App icons/raag.png": {
+        "store": "blob",
+        "id": "3aff12a72846ecbec0ceebbb006b5423",
+        "bytes": 28489,
+        "type": "image/png"
+      },
+      "assets/App icons/taara.png": {
+        "store": "blob",
+        "id": "89d5249cbd19f128622c11932f40a6f0",
+        "bytes": 12455,
+        "type": "image/png"
+      },
+      "assets/App icons/tools.png": {
+        "store": "blob",
+        "id": "eefadcd732d94234aeb2822aabd53c37",
+        "bytes": 46283,
+        "type": "image/png"
+      },
+      "assets/App icons/yaad.png": {
+        "store": "blob",
+        "id": "54baece835b57f9f5d7013344f175ca5",
+        "bytes": 19065,
+        "type": "image/png"
+      },
+      "assets/Icons/core/archive.svg": {
+        "store": "blob",
+        "id": "e4708b76c16bba2d80fa707db02092fd",
+        "bytes": 304,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/arrow-down-up.svg": {
+        "store": "blob",
+        "id": "bd377a375eb6e5e564abb26936f6fc6c",
+        "bytes": 261,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/arrow-down.svg": {
+        "store": "blob",
+        "id": "31e8c75895bdcb933acab5301b799820",
+        "bytes": 223,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/arrow-left.svg": {
+        "store": "blob",
+        "id": "d4568ac99fb64b1d5fc97659b4e4e890",
+        "bytes": 224,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/arrow-right.svg": {
+        "store": "blob",
+        "id": "371db7e9152513e9a0503daad7332a87",
+        "bytes": 223,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/arrow-up.svg": {
+        "store": "blob",
+        "id": "a1833ec2194bd34ed15360bf59f2541e",
+        "bytes": 223,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/at-sign.svg": {
+        "store": "blob",
+        "id": "7fb77ea158c991f583d1a3b9e2d9af6f",
+        "bytes": 297,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/battery-medium.svg": {
+        "store": "blob",
+        "id": "32e6840fecfe711b866cabe9c5338b94",
+        "bytes": 287,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/bell-off.svg": {
+        "store": "blob",
+        "id": "99dc8fcaa3a59a07b8efb71a4028534b",
+        "bytes": 310,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/bell.svg": {
+        "store": "blob",
+        "id": "d5c34e106d21a0f64faa72f0a8aad359",
+        "bytes": 278,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/bluetooth.svg": {
+        "store": "blob",
+        "id": "782b5372bc915d6beb27ece23fef227f",
+        "bytes": 227,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/bold.svg": {
+        "store": "blob",
+        "id": "cca432899ff75bacc34061ebb1aee6fd",
+        "bytes": 257,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/book-open.svg": {
+        "store": "blob",
+        "id": "5bcd8dcf496b0861df2cdb40311ea0ba",
+        "bytes": 298,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/bookmark.svg": {
+        "store": "blob",
+        "id": "98fd2dad1188c2cfb0ed102a03b98e5d",
+        "bytes": 255,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/calendar.svg": {
+        "store": "blob",
+        "id": "e48e7c7cbb323000fa6c1c05f1909354",
+        "bytes": 282,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/camera.svg": {
+        "store": "blob",
+        "id": "bf6030ae031d8a79c6f5040571e0c866",
+        "bytes": 327,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/check.svg": {
+        "store": "blob",
+        "id": "30b266e868deaaf9c42d3889d4c0d239",
+        "bytes": 222,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/chevron-down.svg": {
+        "store": "blob",
+        "id": "92886680b4ddda409eb20011452b6652",
+        "bytes": 214,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/chevron-left.svg": {
+        "store": "blob",
+        "id": "f4e3544140a7778cc4cee9fba5367464",
+        "bytes": 215,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/chevron-right.svg": {
+        "store": "blob",
+        "id": "b7b25df4ec95174db8ab9e6970ddc374",
+        "bytes": 214,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/chevron-up.svg": {
+        "store": "blob",
+        "id": "99e01f1b529861d2dfd13355f40853e1",
+        "bytes": 215,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/circle-check.svg": {
+        "store": "blob",
+        "id": "d02ce759abdbff5abcb9c4c27167abe6",
+        "bytes": 266,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/circle-question-mark.svg": {
+        "store": "blob",
+        "id": "0df9ac278aa0d64a4bd2623e32113f59",
+        "bytes": 363,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/circle-x.svg": {
+        "store": "blob",
+        "id": "81a359f02014d7198698f675ba0dc050",
+        "bytes": 261,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/clipboard.svg": {
+        "store": "blob",
+        "id": "8088577243d178784a708584e8db6bc3",
+        "bytes": 309,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/clock.svg": {
+        "store": "blob",
+        "id": "9c75826ea48f3b3b51b6f702ab0a0ddd",
+        "bytes": 257,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/cloud.svg": {
+        "store": "blob",
+        "id": "06186aa4b92af06ff1e5da5d87736ce8",
+        "bytes": 275,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/code.svg": {
+        "store": "blob",
+        "id": "63c1d789fb0bc9684cec713d55dd6f8e",
+        "bytes": 227,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/contrast.svg": {
+        "store": "blob",
+        "id": "035a29967345ec341c56fa6944feccb1",
+        "bytes": 279,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/copy.svg": {
+        "store": "blob",
+        "id": "f07c0fb736b4279dcec26cdf30e5a5f8",
+        "bytes": 312,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/disc.svg": {
+        "store": "blob",
+        "id": "6e0964fe070206fae390045b22a51f07",
+        "bytes": 266,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/download.svg": {
+        "store": "blob",
+        "id": "78bc7389af9472cf751d89cc15679564",
+        "bytes": 231,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/ellipsis-vertical.svg": {
+        "store": "blob",
+        "id": "2029c55311900f048f8dd4e6cab250c0",
+        "bytes": 393,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/ellipsis.svg": {
+        "store": "blob",
+        "id": "d676dff66470485a716c0c754b0d7f03",
+        "bytes": 393,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/equalizer.svg": {
+        "store": "blob",
+        "id": "d28d09749c900a490b7ae0522bd03ae5",
+        "bytes": 238,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/external-link.svg": {
+        "store": "blob",
+        "id": "ce5f9d2813044d178cc599938d610cd4",
+        "bytes": 277,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/eye-off.svg": {
+        "store": "blob",
+        "id": "b8d234b5091aa0683a63ff58b366f5d8",
+        "bytes": 360,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/eye.svg": {
+        "store": "blob",
+        "id": "effc19bca347ea1567946baa0760d72d",
+        "bytes": 308,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/file-text.svg": {
+        "store": "blob",
+        "id": "06f468de83cb5bfed071ec826fe8e8fc",
+        "bytes": 321,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/file.svg": {
+        "store": "blob",
+        "id": "20b2e7399330624a44251e0d41391c62",
+        "bytes": 289,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/flag.svg": {
+        "store": "blob",
+        "id": "2720ee79da3c51c045a68747c3abc298",
+        "bytes": 233,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/folder-open.svg": {
+        "store": "blob",
+        "id": "8f49f07f8b21510f372d8f577be29544",
+        "bytes": 343,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/folder.svg": {
+        "store": "blob",
+        "id": "e12b6c75c95f07bdf0db945b93fea1dc",
+        "bytes": 275,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/funnel.svg": {
+        "store": "blob",
+        "id": "090aadcdc554a698bd8bde7e07af3e13",
+        "bytes": 230,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/gauge.svg": {
+        "store": "blob",
+        "id": "236638ba285f6e243d81d0c5ec1d21c5",
+        "bytes": 258,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/globe.svg": {
+        "store": "blob",
+        "id": "7a4a52101de910fe23f91638243c9449",
+        "bytes": 335,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/headphones.svg": {
+        "store": "blob",
+        "id": "7cc5b3645aacfd736cdd9463e00acd90",
+        "bytes": 344,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/heart.svg": {
+        "store": "blob",
+        "id": "d6ef38860a140718989452496470d6a9",
+        "bytes": 284,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/house.svg": {
+        "store": "blob",
+        "id": "dcae74bcfbcaa0479b8dff33d85d357f",
+        "bytes": 267,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/image.svg": {
+        "store": "blob",
+        "id": "f20b17de24f45499480825aef7649ed2",
+        "bytes": 313,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/info.svg": {
+        "store": "blob",
+        "id": "b8a76fabf3ac7f322409b4431d334d20",
+        "bytes": 324,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/italic.svg": {
+        "store": "blob",
+        "id": "51e2005f19923dd6ecc7d4effe2a540f",
+        "bytes": 227,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/keyboard.svg": {
+        "store": "blob",
+        "id": "43d255879b0f3979183a3b946911f247",
+        "bytes": 553,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/laptop.svg": {
+        "store": "blob",
+        "id": "a78e3866a0a7b980b287d8ad1537e03c",
+        "bytes": 269,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/layout-grid.svg": {
+        "store": "blob",
+        "id": "66a30411b9b3f3f7e6360e5b3162365f",
+        "bytes": 408,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/link.svg": {
+        "store": "blob",
+        "id": "aaf4ab49101ce26ff1dd74e3e0aa79ac",
+        "bytes": 316,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/list-music.svg": {
+        "store": "blob",
+        "id": "6b61f67afdc5d17ce78bb520f9af3767",
+        "bytes": 284,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/list.svg": {
+        "store": "blob",
+        "id": "a40677e26a0bed0059c49195384f7eb1",
+        "bytes": 437,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/lock-open.svg": {
+        "store": "blob",
+        "id": "615a96ed7b1accea8b01bac69bdc2561",
+        "bytes": 288,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/lock.svg": {
+        "store": "blob",
+        "id": "e3fbd0ece770bd96c13916c9a7e1e358",
+        "bytes": 286,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/lyrics.svg": {
+        "store": "blob",
+        "id": "ad9a65e26414f5dc23ba187ffae3167e",
+        "bytes": 328,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/mail.svg": {
+        "store": "blob",
+        "id": "26e44451aa18086c7dc15d468830b685",
+        "bytes": 269,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/map-pin.svg": {
+        "store": "blob",
+        "id": "11a1e2df5c9a207926b6d26983b592e3",
+        "bytes": 305,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/maximize.svg": {
+        "store": "blob",
+        "id": "e346113615713cd8db044e1d642e19da",
+        "bytes": 240,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/menu.svg": {
+        "store": "blob",
+        "id": "93bf305fa19024a3cf9d2237567c00f3",
+        "bytes": 225,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/message-square.svg": {
+        "store": "blob",
+        "id": "3aedb12040960a20b302566056e984df",
+        "bytes": 287,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/mic.svg": {
+        "store": "blob",
+        "id": "85126e7d59fa16c771e0bf5ce12edcca",
+        "bytes": 300,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/minimize.svg": {
+        "store": "blob",
+        "id": "c5233f916e00462e0ee07fcd88f7f402",
+        "bytes": 240,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/minus.svg": {
+        "store": "blob",
+        "id": "68a12b5a50e659894c7286308378989d",
+        "bytes": 210,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/moon.svg": {
+        "store": "blob",
+        "id": "5d6adcc15dd69de73d5977fbf1d12afb",
+        "bytes": 249,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/music.svg": {
+        "store": "blob",
+        "id": "4a61a1e5a30a3b06255bd06d50e7b667",
+        "bytes": 310,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/panel-left.svg": {
+        "store": "blob",
+        "id": "094af1058367ff790274393b4026ea55",
+        "bytes": 264,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/paperclip.svg": {
+        "store": "blob",
+        "id": "c110f224c34e252208cdfce150b82f58",
+        "bytes": 298,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/pause.svg": {
+        "store": "blob",
+        "id": "34412e71ebc9a1668971f56de8c2c9bd",
+        "bytes": 297,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/pencil.svg": {
+        "store": "blob",
+        "id": "c9dc8ac38dd5261b61bc49ad16b13394",
+        "bytes": 271,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/phone.svg": {
+        "store": "blob",
+        "id": "c703b9c257834a9a5250e3c2e43bc998",
+        "bytes": 302,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/pin.svg": {
+        "store": "blob",
+        "id": "d397fe460d66f1133f2c750249f32a8f",
+        "bytes": 246,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/play.svg": {
+        "store": "blob",
+        "id": "9aeb8f8cd33f6426efd98f57ba5148e4",
+        "bytes": 282,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/plus.svg": {
+        "store": "blob",
+        "id": "94dcf940db46e637a67f91316058b720",
+        "bytes": 218,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/power.svg": {
+        "store": "blob",
+        "id": "df19dd9189c3824ff324ea82e636c555",
+        "bytes": 232,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/printer.svg": {
+        "store": "blob",
+        "id": "c0d738f409ab79a82de43b9e4a391b8a",
+        "bytes": 342,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/quote.svg": {
+        "store": "blob",
+        "id": "d5dd080f1cbaed4d8c907ff1261dbee6",
+        "bytes": 256,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/radio-receiver.svg": {
+        "store": "blob",
+        "id": "b6439d8ca25a78eac0209b0b2752d46b",
+        "bytes": 331,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/redo-2.svg": {
+        "store": "blob",
+        "id": "178d5462311954dc5af20020bee6a0a4",
+        "bytes": 259,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/refresh-cw.svg": {
+        "store": "blob",
+        "id": "128f6b389e4f6cd7bca95010ed63a919",
+        "bytes": 281,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/repeat-1.svg": {
+        "store": "blob",
+        "id": "4e6e6bf5d6b27489b06337294fbc90ca",
+        "bytes": 335,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/repeat.svg": {
+        "store": "blob",
+        "id": "bfd865853cab2f6cde9f4d2cd41f8976",
+        "bytes": 298,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/save.svg": {
+        "store": "blob",
+        "id": "64a852ee382e8cd7fbd47df19a570333",
+        "bytes": 303,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/scissors.svg": {
+        "store": "blob",
+        "id": "b8670af79fc9d9af247aeac0b71defb3",
+        "bytes": 315,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/search.svg": {
+        "store": "blob",
+        "id": "84c16acf39639d923771d2f06f7bcefc",
+        "bytes": 257,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/send.svg": {
+        "store": "blob",
+        "id": "769db07ee798142b37bbd636fed5d90e",
+        "bytes": 239,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/settings.svg": {
+        "store": "blob",
+        "id": "c33326dc061697099ce26c251f27b51e",
+        "bytes": 631,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/share.svg": {
+        "store": "blob",
+        "id": "c0f24500c42402ad285d9983bcf548c4",
+        "bytes": 281,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/shield.svg": {
+        "store": "blob",
+        "id": "1ca857b02ea2c705dddcf0a267e9c2a5",
+        "bytes": 262,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/shuffle.svg": {
+        "store": "blob",
+        "id": "d42d74332d463969d1f1f9024aa0dfd3",
+        "bytes": 250,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/skip-back.svg": {
+        "store": "blob",
+        "id": "59e0fd13f3b0ccd515b9db2475d3f311",
+        "bytes": 225,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/skip-forward.svg": {
+        "store": "blob",
+        "id": "fc249b086cf9ce6120d744bccc2caff5",
+        "bytes": 225,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/sleep-timer.svg": {
+        "store": "blob",
+        "id": "bd3cf696d38a3bf2ff80f9814449342e",
+        "bytes": 281,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/sliders-horizontal.svg": {
+        "store": "blob",
+        "id": "f0207bea610ef0844bda82b4cb629407",
+        "bytes": 308,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/smartphone.svg": {
+        "store": "blob",
+        "id": "648e67360f36a3d7cb9f70927560d09c",
+        "bytes": 273,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/speaker.svg": {
+        "store": "blob",
+        "id": "929cb375075d7b2fd195a89f1f5f52b5",
+        "bytes": 349,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/star.svg": {
+        "store": "blob",
+        "id": "de61376fce58367ca4ce6709eb6f824c",
+        "bytes": 276,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/stop.svg": {
+        "store": "blob",
+        "id": "19bc54ffac01e5316db1a9e2491a9aa5",
+        "bytes": 243,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/sun.svg": {
+        "store": "blob",
+        "id": "3e00558b486b6ecc0f39f2b4c077c66a",
+        "bytes": 347,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/tag.svg": {
+        "store": "blob",
+        "id": "af31d5be42e6ca29f01aa2a371da314a",
+        "bytes": 273,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/text-align-start.svg": {
+        "store": "blob",
+        "id": "aa354a5ae0083e9aedfc18249068ee17",
+        "bytes": 233,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/trash.svg": {
+        "store": "blob",
+        "id": "571f65d29a1cb7cf19942f00395bf2eb",
+        "bytes": 307,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/triangle-exclamation-point.svg": {
+        "store": "blob",
+        "id": "f236f67fcc4ef84ef373405d73b57d27",
+        "bytes": 378,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/type.svg": {
+        "store": "blob",
+        "id": "28a07c9cf8814ad98375bc441f587f1e",
+        "bytes": 228,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/underline.svg": {
+        "store": "blob",
+        "id": "0cbb8e5c2fac32c52edf477122e1b442",
+        "bytes": 233,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/undo-2.svg": {
+        "store": "blob",
+        "id": "6e22bbe58a5e692d81b63a533a4953dd",
+        "bytes": 258,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/upload.svg": {
+        "store": "blob",
+        "id": "d210c27bad463f059f44b55e2632fcef",
+        "bytes": 230,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/user-plus.svg": {
+        "store": "blob",
+        "id": "99fbf36a97491de0ec90ac82e89ffbbe",
+        "bytes": 286,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/user.svg": {
+        "store": "blob",
+        "id": "6a3907abc95ae6e221acee77299320d7",
+        "bytes": 268,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/users.svg": {
+        "store": "blob",
+        "id": "7a0c552ec775a84bb3fed260230ebdd8",
+        "bytes": 318,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/video.svg": {
+        "store": "blob",
+        "id": "51e60f7972ac30172243d25d67ab6c44",
+        "bytes": 276,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/volume-1.svg": {
+        "store": "blob",
+        "id": "c21dde9d00bee81409be4088ee4b3bbc",
+        "bytes": 263,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/volume-2.svg": {
+        "store": "blob",
+        "id": "b42f51e375bb8b9641bfb9b7aae84dd6",
+        "bytes": 287,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/volume-x.svg": {
+        "store": "blob",
+        "id": "e60958ed3728c82ab6690b8d3329095a",
+        "bytes": 263,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/wifi.svg": {
+        "store": "blob",
+        "id": "455d544640492d9cca80eecac8649fc3",
+        "bytes": 346,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/x.svg": {
+        "store": "blob",
+        "id": "fe4a7531c69f928d29d661e3c6d71aba",
+        "bytes": 222,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/zoom-in.svg": {
+        "store": "blob",
+        "id": "ebc2e66dd53d80e9c22aac2ddb01eb0c",
+        "bytes": 293,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/core/zoom-out.svg": {
+        "store": "blob",
+        "id": "cbd9a4ebb68555f62e1bf1b198180da1",
+        "bytes": 284,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/sprite.svg": {
+        "store": "blob",
+        "id": "639d32d55dec294b7970c89d95d46ac7",
+        "bytes": 572212,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 812218
+  }
+}

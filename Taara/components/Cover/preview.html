@@ -1,0 +1,34 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;background:var(--window)}
+.cover{position:relative;width:960px;height:288px;overflow:hidden;background:var(--window);font-family:var(--font-sans, Lexend, system-ui, sans-serif)}
+svg{position:absolute;left:0;top:0}
+.accent{fill:var(--accent)} .star{fill:var(--star)} .edge{fill:var(--control-edge)} .danger{fill:var(--danger)} .ground{fill:var(--window)}
+.r-xl{rx:var(--radius-xl)} .r-lg{rx:var(--radius-lg)}
+.name{position:absolute;left:48px;bottom:68px;margin:0;font-size:120px;line-height:.92;font-weight:600;color:var(--text);letter-spacing:-0.02em;max-width:440px}
+.tag{position:absolute;left:52px;bottom:32px;margin:0;font-size:14px;color:var(--text-secondary);max-width:440px}
+@supports (corner-shape: superellipse(1.5)){:root{--r4:5px;--r8:11px;--r12:16px;--r16:22px;--r24:32px}*,*::before,*::after{corner-shape:superellipse(1.5)}}</style></head>
+<body><div class="cover">
+<svg width="960" height="288" viewBox="0 0 960 288" aria-hidden="true">
+<!-- blocks: accent slab 192×312 (radius-xl, bleeds off the top), star pill 216×96 (half-height ends), control-edge box 192×120 (radius-xl), danger disc 48 (small: a signal colour) -->
+<!-- arrangement: one tall ink slab with satellites, all right of x = 480, staggered like Taara's floating surfaces -->
+<!-- pattern: discs and pills (soft, friendly, every control a pill): 9 ground discs and 2 pills cut out of the ink slab, 4 columns × 3 rows -->
+<!-- scales: pitch 48 = space-12, gaps 24 = space-6, slab and box corners radius-xl (24), pill ends 48 = half its 96 height -->
+<rect class="accent r-xl" x="528" y="-24" width="192" height="288"/>
+<g class="ground">
+<circle cx="564" cy="48" r="10"/><circle cx="612" cy="48" r="10"/><circle cx="660" cy="48" r="10"/>
+<circle cx="564" cy="96" r="10"/><circle cx="612" cy="96" r="10"/><circle cx="660" cy="96" r="10"/>
+<circle cx="564" cy="144" r="10"/><circle cx="612" cy="144" r="10"/><circle cx="660" cy="144" r="10"/>
+<rect x="554" y="182" width="116" height="20" rx="10"/>
+<rect x="554" y="214" width="68" height="20" rx="10"/>
+</g>
+<rect class="star" x="744" y="24" width="216" height="96" rx="48"/>
+<rect class="edge r-xl" x="744" y="144" width="192" height="120"/>
+<circle class="danger" cx="792" cy="204" r="24"/>
+</svg>
+<h1 class="name">Taara</h1>
+<p class="tag">Ink on a light blue-grey surface.</p>
+</div></body></html>

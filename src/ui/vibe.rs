@@ -6,10 +6,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use gtk::gdk;
 
 use crate::color::Palette;
+use crate::library::shape::Shape;
 
 pub const BARS: usize = 28;
 type Clock = Box<dyn Fn() -> Option<u64>>;
@@ -20,6 +22,58 @@ const COVER_MS: f32 = 800.0;
 /// The cover itself cross-fades faster than the glow behind it (Motion:
 /// about 300 ms at most).
 const COVER_SWAP_MS: f32 = 250.0;
+
+/// How fast a bar that has let go falls: slowly at first, then faster, as
+/// things do (heights a second, each second).
+const GRAVITY: f32 = 4.4;
+
+/// A falling bar: where it let go, and how long ago.
+#[derive(Clone, Copy, Default)]
+struct Fall {
+    from: f32,
+    secs: f32,
+}
+
+impl Fall {
+    /// Move `level` towards `target`: up at once, down by falling.
+    fn step(&mut self, level: f32, target: f32, dt: f32) -> f32 {
+        if target >= level {
+            let level = level + (target - level) * (dt * 28.0).min(1.0);
+            *self = Fall {
+                from: level,
+                secs: 0.0,
+            };
+            return level;
+        }
+        self.secs += dt;
+        (self.from - GRAVITY * self.secs * self.secs / 2.0).max(target)
+    }
+}
+
+/// Quiet songs should move as much as loud ones: this much is added to the
+/// sound (dB) before it's shown. It's found quickly as a song starts, then
+/// only drifts, so a quiet verse stays quieter than its chorus.
+#[derive(Clone, Copy, Default)]
+struct Lift {
+    db: f32,
+    found: bool,
+}
+
+impl Lift {
+    /// `peak`: the tallest bar wanted just now, where 1 is full height.
+    fn step(&mut self, peak: f32, silent: bool, dt: f32) {
+        if silent {
+            return;
+        }
+        if peak > 1.0 {
+            self.db -= 12.0 * dt;
+            self.found = true;
+        } else {
+            self.db += if self.found { 0.5 } else { 30.0 } * dt;
+        }
+        self.db = self.db.clamp(-20.0, 40.0);
+    }
+}
 
 pub struct Vibe {
     pal_from: Cell<Palette>,
@@ -39,7 +93,18 @@ pub struct Vibe {
     frames: RefCell<VecDeque<(u64, Vec<f32>)>>,
     raw: RefCell<Vec<f32>>,
     pub bars: RefCell<[f32; BARS]>,
+    falls: RefCell<[Fall; BARS]>,
+    lift: Cell<Lift>,
     pub bass: Cell<f32>,
+    /// How strongly the voice sounds right now, syllable by syllable, and
+    /// how surely someone is singing at all (both 0–1).
+    pub voice: Cell<f32>,
+    pub singing: Cell<f32>,
+    /// The loudest the voice has been lately (dB).
+    voice_top: Cell<f32>,
+    /// The playing song's shape, when known, and where it is (ms).
+    shape: RefCell<Option<Rc<Shape>>>,
+    pub pos: Cell<u64>,
     pub energy: Cell<f32>,
 
     pub playing: Cell<bool>,
@@ -80,7 +145,14 @@ impl Default for Vibe {
             frames: RefCell::default(),
             raw: RefCell::default(),
             bars: RefCell::new([0.0; BARS]),
+            falls: RefCell::new([Fall::default(); BARS]),
+            lift: Cell::default(),
             bass: Cell::new(0.0),
+            voice: Cell::new(0.0),
+            singing: Cell::new(0.0),
+            voice_top: Cell::new(-80.0),
+            shape: RefCell::default(),
+            pos: Cell::new(0),
             energy: Cell::new(0.0),
             playing: Cell::new(false),
             breath: Cell::new(0.92),
@@ -197,6 +269,11 @@ impl Vibe {
 
     pub fn push_spectrum(&self, running_time: u64, magnitudes: Vec<f32>) {
         let mut f = self.frames.borrow_mut();
+        // The clock starts over after a seek: what was waiting is old news,
+        // and would hold up the rest.
+        if f.back().is_some_and(|(last, _)| running_time < *last) {
+            f.clear();
+        }
         f.push_back((running_time, magnitudes));
         while f.len() > 30 {
             f.pop_front();
@@ -204,6 +281,31 @@ impl Vibe {
         drop(f);
         self.animating.set(true);
         self.wake();
+    }
+
+    /// Another song: find how loud it is again.
+    pub fn new_song(&self) {
+        let db = self.lift.get().db;
+        self.lift.set(Lift { db, found: false });
+        self.voice_top.set(-80.0);
+        self.pos.set(0);
+    }
+
+    /// The playing song's shape, which says when someone is singing.
+    pub fn set_shape(&self, shape: Option<Rc<Shape>>) {
+        self.shape.replace(shape);
+    }
+
+    /// The sound in three bars, low to high, for the little equalizers.
+    pub fn little_bars(&self) -> [f32; 3] {
+        let bars = self.bars.borrow();
+        // Up to 250 Hz, up to 2.5 kHz, and the rest.
+        [0..8, 8..19, 19..BARS].map(|r| {
+            let n = r.len() as f32;
+            let part = &bars[r];
+            let top = part.iter().copied().fold(0.0, f32::max);
+            (top + part.iter().sum::<f32>() / n) / 2.0
+        })
     }
 
     /// The spectrum was switched off: let the bars fall.
@@ -296,8 +398,17 @@ impl Vibe {
         }
         let playing = self.playing.get();
         let raw = self.raw.borrow();
-        let norm = |db: f32| ((db + 80.0) / 80.0).clamp(0.0, 1.0);
+        let mut lift = self.lift.get();
+        let norm = |db: f32| {
+            // Silence stays silence, however much is added.
+            if db <= -79.0 {
+                return 0.0;
+            }
+            ((db + lift.db + 80.0) / 80.0).clamp(0.0, 1.2)
+        };
         let mut bars = self.bars.borrow_mut();
+        let mut falls = self.falls.borrow_mut();
+        let mut peak = 0f32;
         let n = raw.len();
         let mut energy = 0.0;
         for (i, bar) in bars.iter_mut().enumerate() {
@@ -312,15 +423,13 @@ impl Vibe {
                     .fold(-80.0f32, f32::max);
                 let v = ((norm(v) - 0.18) / 0.82).max(0.0);
                 // Gentle treble lift so the right side isn't flat.
-                (v.powf(1.3) * (1.0 + i as f32 / BARS as f32 * 0.6)).min(1.0)
+                let v = v.powf(1.3) * (1.0 + i as f32 / BARS as f32 * 0.6);
+                peak = peak.max(v);
+                v.min(1.0)
             } else {
                 0.0
             };
-            if target > *bar {
-                *bar += (target - *bar) * (dt * 28.0).min(1.0);
-            } else {
-                *bar = (*bar - dt * 1.6).max(target);
-            }
+            *bar = falls[i].step(*bar, target, dt);
             energy += *bar;
             if *bar > 0.002 {
                 moving = true;
@@ -328,7 +437,7 @@ impl Vibe {
         }
         self.energy.set(energy / BARS as f32);
         let bass_target = if playing && motion && n > 2 {
-            ((norm(raw[0].max(raw[1])) - 0.35) / 0.65).max(0.0)
+            ((norm(raw[0].max(raw[1])) - 0.35) / 0.65).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -341,8 +450,34 @@ impl Vibe {
             (bass - dt * 2.2).max(bass_target)
         };
         self.bass.set(bass);
+
+        // The voice: 300 Hz to 3 kHz, against the loudest it's been lately.
+        let (mut voice, mut sings) = (0.0, 0.0);
+        if playing && motion && n > 32 {
+            let power: f32 = raw[3..32].iter().map(|db| 10f32.powf(db / 10.0)).sum();
+            let level = 10.0 * power.max(1e-8).log10();
+            let top = (self.voice_top.get() - 2.0 * dt).max(level).max(-70.0);
+            self.voice_top.set(top);
+            sings = match self.shape.borrow().as_ref() {
+                Some(s) => smoothstep((s.voice_at(self.pos.get()) - 0.3) / 0.35),
+                // Not known for this song: follow the sound itself.
+                None => 1.0,
+            };
+            voice = ((level - (top - 14.0)) / 14.0).clamp(0.0, 1.0) * sings;
+        }
+        let ease = |cell: &Cell<f32>, to: f32, up: f32, down: f32| {
+            let (v, rate) = (cell.get(), if to > cell.get() { up } else { down });
+            cell.set(v + (to - v) * (dt * rate).min(1.0));
+        };
+        ease(&self.voice, voice, 24.0, 9.0);
+        ease(&self.singing, sings, 4.0, 2.5);
+        if playing && n > 0 {
+            lift.step(peak, peak <= 0.0, dt);
+            self.lift.set(lift);
+        }
         drop(raw);
         drop(bars);
+        drop(falls);
 
         // Springy breath: the cover leans in when music plays.
         let target = if playing { 1.0 } else { 0.92 };
@@ -365,5 +500,88 @@ impl Vibe {
         }
         self.animating.set(moving);
         moving
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tallest bar, each 1/60 s, of `secs` of a sound at `db`.
+    fn play(v: &Vibe, from: &mut i64, secs: f32, db: f32) -> f32 {
+        v.set_playing(true);
+        let mut top = 0f32;
+        for _ in 0..(secs * 60.0) as usize {
+            *from += 16_667;
+            v.push_spectrum(0, vec![db; 256]);
+            v.tick(*from);
+            top = v.bars.borrow().iter().copied().fold(0.0, f32::max);
+        }
+        top
+    }
+
+    #[test]
+    fn quiet_songs_move_as_much_as_loud_ones() {
+        for db in [-15.0, -30.0, -55.0] {
+            let (v, mut at) = (Vibe::default(), 1);
+            let top = play(&v, &mut at, 4.0, db);
+            assert!(top > 0.85, "{db} dB reached only {top}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_part_stays_quieter_and_silence_is_still() {
+        let (v, mut at) = (Vibe::default(), 1);
+        let loud = play(&v, &mut at, 4.0, -25.0);
+        let quiet = play(&v, &mut at, 3.0, -50.0);
+        assert!(quiet < loud - 0.2, "{quiet} {loud}");
+        assert!(play(&v, &mut at, 3.0, -80.0) < 0.01);
+    }
+
+    #[test]
+    fn a_seek_does_not_hold_up_the_bars() {
+        let v = Vibe::default();
+        v.set_clock(|| Some(1_000));
+        v.set_playing(true);
+        v.push_spectrum(9_000_000, vec![-80.0; 256]);
+        v.push_spectrum(500, vec![-20.0; 256]);
+        v.tick(1);
+        v.tick(20_000);
+        assert!(v.bars.borrow()[5] > 0.0);
+    }
+
+    #[test]
+    fn bars_fall_slowly_then_faster() {
+        let mut f = Fall::default();
+        let mut level = 0.0;
+        for _ in 0..60 {
+            level = f.step(level, 1.0, 1.0 / 60.0);
+        }
+        let start = level;
+        let heights: Vec<f32> = (0..4)
+            .map(|_| {
+                for _ in 0..9 {
+                    level = f.step(level, 0.0, 1.0 / 60.0);
+                }
+                level
+            })
+            .collect();
+        assert!(start - heights[0] < heights[0] - heights[1], "{heights:?}");
+        assert!(heights.windows(2).all(|w| w[1] <= w[0]));
+    }
+
+    #[test]
+    fn the_voice_rests_when_nobody_sings() {
+        let voice = |sung: u8| {
+            let (v, mut at) = (Vibe::default(), 1);
+            let bytes = [vec![200; 300], vec![sung; 300]].concat();
+            v.set_shape(Shape::from_bytes(&bytes).map(Rc::new));
+            v.pos.set(10_000);
+            play(&v, &mut at, 2.0, -30.0);
+            (v.voice.get(), v.singing.get())
+        };
+        let (on, off) = (voice(230), voice(10));
+        assert!(on.0 > 0.8 && on.1 > 0.9, "{on:?}");
+        assert!(off.0 < 0.05 && off.1 < 0.05, "{off:?}");
     }
 }

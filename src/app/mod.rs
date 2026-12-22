@@ -215,7 +215,8 @@ impl Ctx {
             let _ = std::fs::remove_file(glib::user_runtime_dir().join("raag-ytm-cookies.txt"));
         }
         crate::debug::mark("activate");
-        let mut lib = Library::build(db.load_tracks().unwrap_or_default());
+        let mut lib =
+            Library::build_merged(db.load_tracks().unwrap_or_default(), &db.artist_merges());
         lib.apply_sounds(&db.load_sounds());
         if library::detailed_listening(&prefs) {
             lib.apply_tones(&db.load_tones());

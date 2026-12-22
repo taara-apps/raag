@@ -193,7 +193,10 @@ impl Source {
         glib::spawn_future_local(async move {
             let lib = gio::spawn_blocking(|| {
                 let db = crate::library::db::Db::open(&crate::config::Paths::new().db).ok()?;
-                Some(Library::build(db.load_tracks().unwrap_or_default()))
+                Some(Library::build_merged(
+                    db.load_tracks().unwrap_or_default(),
+                    &db.artist_merges(),
+                ))
             })
             .await
             .ok()

@@ -31,8 +31,7 @@ free and open source under the GNU General Public License, version 3 or later
 **Lyrics**
 
 - Synced lyrics from a `.lrc` file next to the song, from the song's own
-  tags, or found online: on lrclib.net, and on YouTube Music when it's on
-  (songs downloaded from there get theirs straight away). Timed lyrics found
+  tags, or found online: on lrclib.net. Timed lyrics found
   online are saved beside the song as a `.lrc` file. When only plain lyrics
   exist, Raag listens for the singing and places each line by ear (roughly:
   expect a line to be a few seconds off).
@@ -76,14 +75,6 @@ free and open source under the GNU General Public License, version 3 or later
   do.
 - Skips long silence where songs begin and end, but leaves albums alone.
 
-**YouTube Music (optional, off by default)**
-
-- Search, stream and download from YouTube Music without an account, or sign
-  in through your browser for your likes, playlists and Premium quality. See
-  [YouTube Music](#youtube-music).
-- Unofficial, and against YouTube's Terms of Service. Read the
-  [disclaimer](#disclaimer) before you turn it on.
-
 ## Install and run
 
 The downloads are on the
@@ -96,8 +87,7 @@ computers.
 | Ubuntu 26.04 or later, Debian testing | `raag-<version>-x86_64.deb` | `sudo apt install ./raag-*.deb` |
 | Any other distro, or an older one | `raag-<version>.flatpak` | `flatpak install ./raag-*.flatpak` |
 
-Everything Raag needs comes with it or is installed along with it, YouTube
-Music's tools included;
+Everything Raag needs comes with it or is installed along with it;
 [the whole list](build-aux/packages/DEPENDENCIES.md) says what each part is
 for. On a system that's too old, the RPM and the deb say so and change
 nothing: take the Flatpak there.
@@ -132,7 +122,7 @@ Building takes a few minutes the first time.
 - **libadwaita 1.8 or later**, which came with GNOME 49. That rules out some
   current releases; see the table below.
 - **GTK 4**, **GStreamer** with the base and good plugins, and the libav
-  plugin to play AAC (`.m4a`) files, which is what YouTube Music downloads are.
+  plugin to play AAC (`.m4a`) files.
 - **`pactl` or PipeWire's tools** (`pw-dump`) for the list of outputs in the
   Audio Output panel.
 - **Rust 1.96 or later**. Some distros package an older one; if
@@ -277,11 +267,9 @@ flatpak run io.github.taara_apps.Raag.Devel
 It's a development build, `io.github.taara_apps.Raag.Devel`, with a striped
 header bar, so it installs next to a release and shows up separately in the
 app grid. It keeps its own library and settings. Nothing runs outside the
-sandbox: the Flatpak bundles what YouTube Music needs (ytmusicapi, yt-dlp and
-QuickJS, see `build-aux/python-youtube.json` and `build-aux/quickjs.json`),
-lists outputs with the runtime's `pactl`, and opens Sound settings over
-D-Bus. For signing in it may read the known browser profile folders, read-only,
-and the keyring entry a Chrome-family browser keeps its cookie key in.
+sandbox: Raag lists outputs with the runtime's `pactl` and opens Sound settings over D-Bus. Of
+your files it can reach the Music and Downloads folders, and the ones you
+choose.
 
 ## Brand: Taara
 
@@ -327,7 +315,7 @@ Raag differs from the kit in three ways, by the app owner's choice:
 - **The player bar** keeps the song card with the line being sung, the full
   set of controls, a seek line with times, the queue and volume.
 - **The sidebar** lists Songs, Albums, Artists and Favourites, then your
-  playlists and YouTube Music's (when it's on). Its rows pick the matching
+  playlists. Its rows pick the matching
   option in the All/Mixes/Albums/Artists switch in the header.
 
 ## How it's built
@@ -338,7 +326,7 @@ Raag differs from the kit in three ways, by the app owner's choice:
                         │   (app.rs, the main thread)  │
                         └──┬───────┬───────┬───────┬───┘
                            │       │       │       │
-                       library   smart   player  online ──► Python helper ──► YouTube Music
+                       library   smart   player  online ──► an add-on, if you installed one
                        scan,     names,  GStreamer worker    (JSON lines on
                        watch,    mixes,  playbin3, thread     stdin/stdout)
                        SQLite,   search, spectrum,
@@ -363,8 +351,7 @@ That keeps the window responsive without locks around shared state.
   `~/.local/share/raag/library.db`. Covers are cached in `~/.cache/raag/`.
 - `mod.rs` turns raw rows into clean tracks with canonical artists and grouped
   versions. `watcher.rs` notices new files, `organize.rs` and `import.rs` move
-  them, and `lyrics.rs` and `lrclib.rs` find lyrics (YouTube Music's come
-  through the helper).
+  them, and `lyrics.rs` and `lrclib.rs` find lyrics.
 - `sound.rs` measures how songs sound the quick way, `tone.rs` with
   `bliss-audio`.
 - `lyrics_index.rs` keeps every song's lyrics in memory for search, in their
@@ -410,21 +397,12 @@ That keeps the window responsive without locks around shared state.
   as GResources, along with the settings schema it compiles for `cargo run`.
 - Styling is in `data/style.css`, using libadwaita's named colours.
 
-**YouTube Music** (`src/online/`, `data/ytmusic_helper.py`)
+**Add-ons** (`src/online/`)
 
-- Raag runs a small Python helper with `ytmusicapi` and `yt-dlp`. In the
-  Flatpak they're bundled, with QuickJS for YouTube's JavaScript challenges,
-  and the RPM and deb bring the same in `/usr/lib/raag`;
-  elsewhere the helper uses the private Python environment the install scripts
-  make in `~/.local/share/raag/youtube-env` (with Deno), or else the Python of
-  your own gytmdl install.
-  The helper starts with `-I`, so it ignores your environment and current
-  folder.
-- Raag and the helper talk in JSON lines over stdin and stdout, one request at
-  a time, from a single worker thread. Everything that comes back is checked
-  (IDs, URLs) before Raag uses it.
-- Streams are fetched to `~/.cache/raag/streams` and played from there,
-  trimmed to 300 MB.
+- An add-on is a program in its own folder. Raag starts it only when it's
+  turned on and needed, and talks to it in JSON lines over stdin and stdout
+  from a worker thread. Everything that comes back is checked (IDs, addresses,
+  where files are) before Raag uses it. `docs/addons.md` has the details.
 
 **Settings** (`src/prefs.rs`) are in GSettings, under
 `io.github.taara_apps.Raag`, so you can read and change them from a terminal:
@@ -444,70 +422,21 @@ Raag starts in **Work Offline** mode (Preferences → Online) and makes no
 network connections until you turn it off. After that:
 
 - **Lyrics**: for songs without timed lyrics, Raag sends the song's title,
-  artist, album and length to lrclib.net, and its title, artist and length
-  to YouTube Music when that's on. You can turn this off on its own.
-- **YouTube Music**: only when **Use YouTube Music** is on. Without an
-  account, no browser data is read.
-- **Updating YouTube tools**: only when you press **Update** under
-  Preferences → Online → YouTube Tools. Raag then downloads the newest
-  `yt-dlp` and its solver from pypi.org, checks them against PyPI's
-  checksums and runs them. **Use Bundled** goes back to the versions that
-  came with Raag.
-- **Signing in**: your login is read from your browser's cookie store when
-  needed and kept in memory only. It is never written to a file.
+  artist, album and length to lrclib.net. You can turn this off on its own.
+- **Checking for updates**: asks GitHub for the newest version, when you ask
+  or, if you turn it on, once a day.
+- **An add-on** you installed and turned on connects to whatever it was made
+  for. Raag passes it what you search for and play there, and, when it
+  offers lyrics or photos, the names of your songs and artists.
 
 There is no telemetry, no account with Raag, and no server of its own.
 
-## YouTube Music
+## Add-ons
 
-Search all of YouTube Music, stream it and download what you want to keep.
-The Flatpak, the RPM and the deb have everything this needs. The install scripts (`install.sh` in a
-release, `scripts/install-local.sh` from source) set it all up for you in
-`~/.local/share/raag/youtube-env`: `ytmusicapi`, `yt-dlp` and Deno for
-YouTube's JavaScript challenges, about 140 MB, nothing outside that folder.
-Add `--no-youtube` to skip it. If you'd rather, a
-[gytmdl](https://github.com/glomatico/gytmdl) installed with pipx works too.
-
-- Downloads are tagged with title, artists, album, track number, year and
-  cover, and filed as `Album Artist/Album/NN Title.m4a`. Existing files are
-  never replaced.
-- **Without an account** (the default), downloads are AAC at 128 kbps.
-- **Sign In With Your Account** adds your likes and playlists to the sidebar,
-  and downloads at 256 kbps AAC when your account is Premium and the song
-  has it (128 kbps otherwise). Pick the browser
-  you're signed in to music.youtube.com with: Firefox or a browser built on it
-  (LibreWolf, Zen, Floorp, Waterfox), or Brave, Chrome, Chromium, Edge, Opera,
-  Vivaldi or Whale, installed natively, as a Flatpak or as a Snap.
-  Outside the Flatpak, Chromium-based browsers also need `secretstorage`; the
-  install scripts include it (with gytmdl: `pipx inject gytmdl secretstorage`).
-- Downloads go to `~/Music/Music Download/YouTube Music/`.
-
-### Disclaimer
-
-> [!IMPORTANT]
-> **Raag is not affiliated with YouTube.** It is an independent project, not
-> made, endorsed or supported by YouTube or Google. "YouTube" and "YouTube
-> Music" are trademarks of Google LLC, named here only to say what the feature
-> connects to.
-
-- **It goes against YouTube's Terms of Service.** They don't allow downloading,
-  or playing through unofficial apps like this one, without YouTube's
-  permission. If you sign in, YouTube could limit or close your account.
-- **The music belongs to the people who made it.** Raag gives you no rights to
-  any song. Only download what you're allowed to, such as your own uploads,
-  music in the public domain, or songs whose licence or owner permits it. Don't
-  share or sell the files.
-- **The law depends on where you live.** Streaming or downloading this way may
-  be against it. Checking that, and what you do with the feature, is up to you.
-- **Raag hosts no music.** It has no server. Your computer connects to YouTube
-  directly.
-- **It may stop working at any time,** whenever YouTube changes something. Like
-  the rest of Raag, it comes with [no warranty](#license).
-
-It's off until you turn it on, and Raag is a complete music player without it.
-If you enjoy an artist, buy their music or go and see them play.
-
-This is a plain explanation, not legal advice.
+Raag plays the music on your computer. An add-on is a separate program that
+can bring in music from somewhere else. Raag comes with none, and doesn't
+recommend any: each one is its maker's, and what it connects to is between
+you and them. [How they work, and how to make one](docs/addons.md).
 
 ## Development
 
@@ -517,7 +446,7 @@ This is a plain explanation, not legal advice.
 | `src/library/` | scanning, tags, SQLite, folder watching, lyrics, organizing |
 | `src/smart/` | name cleanup, listening stats, mixes, search, transliteration |
 | `src/player.rs`, `src/audio.rs` | GStreamer playback, outputs and devices |
-| `src/online/`, `data/ytmusic_helper.py` | YouTube Music |
+| `src/online/`, `docs/addons.md` | add-ons |
 | `src/ui/` | window, pages, Now Playing, lyrics, drawn widgets |
 | `src/prefs.rs`, `data/*.gschema.xml` | settings |
 | `data/ui/` | interface files in Blueprint, compiled into the program by `build.rs` |

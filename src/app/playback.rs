@@ -170,13 +170,7 @@ impl Ctx {
             return;
         }
         let at = self.player.enqueue(ids);
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!(
-                "Added {label} to the queue"
-            )))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(&format!("Added {label} to the queue"));
         self.undo_adding(toast, at, ids);
     }
 
@@ -186,11 +180,7 @@ impl Ctx {
             return;
         }
         let at = self.player.enqueue_next_many(ids);
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!("{label} will play next")))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(&format!("{label} will play next"));
         self.undo_adding(toast, at, ids);
     }
 
@@ -214,14 +204,10 @@ impl Ctx {
         if gone.is_empty() {
             return;
         }
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!(
-                "Cleared {} from the queue",
-                crate::ui::widgets::plural(gone.len(), "song")
-            )))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast(&format!(
+            "Cleared {} from the queue",
+            crate::ui::widgets::plural(gone.len(), "song")
+        ));
         let player = self.player.clone();
         toast.connect_button_clicked(move |_| {
             player.enqueue_next_many(&gone);
@@ -241,14 +227,8 @@ impl Ctx {
             return;
         }
         let title = self.lib.borrow().get(id).map(|t| t.title.clone());
-        let toast = adw::Toast::builder()
-            .title(glib::markup_escape_text(&format!(
-                "Removed “{}”",
-                title.unwrap_or_default()
-            )))
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast =
+            crate::ui::common::undo_toast(&format!("Removed “{}”", title.unwrap_or_default()));
         let player = self.player.clone();
         toast.connect_button_clicked(move |_| player.insert(at, id, yours));
         self.ui().add_toast(toast);
@@ -436,7 +416,7 @@ impl Ctx {
         }
         self.vibe.new_song();
         // First, so the lyrics are placed right away when that's known.
-        self.hear_shapes();
+        self.hear();
         self.ui().set_track(self, track.as_ref());
         self.background_status();
         self.emit_now();
@@ -492,23 +472,17 @@ impl Ctx {
                 --sidebar-bg-color: {side};
                 --popover-bg-color: {pop};
                 --dialog-bg-color: {win};
-                --cad-tint: {tint};
             }}
-            .pbar {{ background-image: linear-gradient(90deg, {pb1}, {pb2} 55%, {head}); }}
-            .cad-sidebar {{ background-image: linear-gradient(180deg, {side}, {side2}); }}
-            .cad-tile-sel {{ background-color: alpha({sel}, 0.22); }}",
+            .pbar {{ background-image: linear-gradient(90deg, {pb1}, {pb2} 55%, {head}); }}",
             accent_d = c(0.84, 0.12),
             accent_bg = c(0.5, 0.16),
             win = c(0.21, 0.035),
             view = c(0.18, 0.03),
             head = c(0.23, 0.045),
             side = c(0.25, 0.055),
-            side2 = c2(0.23, 0.05),
             pop = c(0.29, 0.05),
-            tint = c(0.68, 0.17),
             pb1 = c(0.32, 0.09),
             pb2 = c2(0.26, 0.05),
-            sel = c(0.62, 0.15),
         );
         self.accent.load_from_string(&css);
     }

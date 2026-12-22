@@ -5,6 +5,7 @@ pub mod eq;
 pub mod font;
 pub mod gestures;
 pub mod home;
+pub mod icon_theme;
 
 pub mod icons;
 pub mod lyrics;

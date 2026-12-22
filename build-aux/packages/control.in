@@ -6,9 +6,8 @@ Installed-Size: @SIZE@
 Section: sound
 Priority: optional
 Homepage: https://github.com/taara-apps/raag
-Depends: libc6 (>= 2.42), libgcc-s1, libglib2.0-0t64 (>= 2.86), libgtk-4-1 (>= 4.20), libadwaita-1-0 (>= 1.8), libpango-1.0-0 (>= 1.56), libcairo2, libgraphene-1.0-0, libgstreamer1.0-0 (>= 1.26), gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-pulseaudio, libsoup-3.0-0, glib-networking, dconf-gsettings-backend | gsettings-backend, adwaita-icon-theme, hicolor-icon-theme, python3 (>= 3.10), python3-gi, python3-pil, gir1.2-secret-1, pulseaudio-utils, pipewire-bin
+Depends: libc6 (>= 2.42), libgcc-s1, libglib2.0-0t64 (>= 2.86), libgtk-4-1 (>= 4.20), libadwaita-1-0 (>= 1.8), libpango-1.0-0 (>= 1.56), libcairo2, libgraphene-1.0-0, libgstreamer1.0-0 (>= 1.26), gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-pulseaudio, dconf-gsettings-backend | gsettings-backend, adwaita-icon-theme, hicolor-icon-theme, pulseaudio-utils, pipewire-bin
 Recommends: xdg-desktop-portal-gnome | xdg-desktop-portal-gtk, pipewire-pulse | pulseaudio, desktop-file-utils, gtk-update-icon-cache
-Suggests: gnome-keyring
 Description: music player for the GNOME desktop
  Raag plays the music files already on your computer, browsed by album,
  artist and song, with gapless playback, playlists, lyrics and a Home that

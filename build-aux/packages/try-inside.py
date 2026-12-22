@@ -2,7 +2,6 @@
 (see scripts/check-packages.sh). Uses what the package asked for and nothing
 else. Prints a line for each thing tried; exits 1 when any failed."""
 
-import json
 import os
 import pathlib
 import subprocess
@@ -28,16 +27,9 @@ def before():
         say(b"taara_apps.Raag" in pathlib.Path("/usr/share", f).read_bytes(), "settings are set up")
     for tool in ("pactl", "pw-dump"):
         say(any(os.access(f"{d}/{tool}", os.X_OK) for d in os.environ["PATH"].split(":")), tool)
-    env = dict(os.environ, RAAG_JS_RUNTIME="quickjs", RAAG_JS_PATH="/usr/lib/raag/bin/qjs",
-               RAAG_BUNDLE_DIR="/usr/lib/raag/python")
-    asked = '{"id":1,"cmd":"check"}\n{"id":2,"cmd":"version"}\n'
-    r = subprocess.run(["/usr/bin/python3", "-I", "-X", "pycache_prefix=/tmp/pyc", "/aux/ytmusic_helper.py"],
-                       input=asked, env=env, capture_output=True, text=True)
-    lines = [json.loads(x) for x in r.stdout.splitlines()]
-    say(len(lines) == 2 and lines[0].get("data") == [], "YouTube Music's tools", (lines or [r.stderr[-300:]])[0].get("data") if lines else r.stderr[-300:])
-    say(len(lines) == 2 and lines[1]["ok"], "yt-dlp", lines[1].get("data") if len(lines) == 2 else "")
-    js = subprocess.run(["/usr/lib/raag/bin/qjs", "-e", "console.log(6*7)"], capture_output=True, text=True).stdout.strip()
-    say(js == "42", "QuickJS runs", js)
+    # Raag brings no other programs, and no music from anywhere else.
+    more = [str(p) for p in pathlib.Path("/usr/lib/raag").rglob("*") if p.name != "package"]
+    say(not more, "nothing else is packed", more[:3] or "")
 
 
 def playing():

@@ -73,7 +73,8 @@ remove "$local_share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 remove "$schemas/$id.gschema.xml"
 remove "$local_share/gnome-shell/search-providers/$id.search-provider.ini"
 remove "$local_share/dbus-1/services/$id.service"
-remove "$data/youtube-env"
+# What versions before 0.4 set up.
+for old in youtube-env youtube-tools youtube-cookies.txt; do remove "$data/$old"; done
 
 # Recompile the other apps' schemas. With none left, glib-compile-schemas
 # does nothing and would leave Raag in the compiled file, so delete that.

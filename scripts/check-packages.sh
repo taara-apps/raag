@@ -31,7 +31,8 @@ if command -v dnf >/dev/null; then
   add() { log dnf install -y --setopt=install_weak_deps=False "$@"; }
   remove() { log dnf remove -y raag; }
   pkg=$(ls /release/raag-*.rpm)
-  extra="weston dbus-daemon pulseaudio-utils pipewire-pulseaudio"
+  extra="weston dbus-daemon pipewire-pulseaudio"
+  py="python3 python3-gobject-base"
 else
   export DEBIAN_FRONTEND=noninteractive
   add() { log apt-get install -y --no-install-recommends "$@"; }
@@ -39,10 +40,12 @@ else
   pkg=$(ls /release/raag-*.deb)
   log apt-get update
   extra="weston dbus-daemon"
+  py="python3 python3-gi"
 fi
 add "$pkg"
 echo "  ok   installs"
 export LC_ALL=C.UTF-8
+add $py  # for the checks: Raag needs none
 python3 /aux/try-inside.py before || failed=1
 add $extra pipewire wireplumber $(command -v dnf >/dev/null || echo pipewire-pulse)
 export XDG_RUNTIME_DIR=/tmp/run HOME=/tmp/home; mkdir -p -m 700 /tmp/run /tmp/home/Music
@@ -60,7 +63,7 @@ left=$(find /usr /etc -path "*[Rr]aag*" -not -path "/usr/share/doc/*" 2>/dev/nul
 [ -z "$left" ] && echo "  ok   uninstalls without a trace" || { echo "  FAIL left behind: $left"; failed=1; }
 exit ${failed:-0}'
 
-mounts=(-v "$out:/release:ro" -v "$work/songs:/songs:ro" -v "$PWD/build-aux/packages/try-inside.py:/aux/try-inside.py:ro" -v "$PWD/data/ytmusic_helper.py:/aux/ytmusic_helper.py:ro")
+mounts=(-v "$out:/release:ro" -v "$work/songs:/songs:ro" -v "$PWD/build-aux/packages/try-inside.py:/aux/try-inside.py:ro")
 failed=0
 for system in "${systems[@]}"; do
   echo "$system"

@@ -8,12 +8,11 @@ set -Eeuo pipefail
 export LC_ALL=C
 here="$(cd "$(dirname "$0")" && pwd)"
 assume_yes=0
-want_youtube=1
 for arg in "$@"; do
   case "$arg" in
     -y | --yes) assume_yes=1 ;;
-    --no-youtube) want_youtube=0 ;;
-    -h | --help) echo "Usage: ./install.sh [--yes] [--no-youtube]  (--yes: update an installed Raag without asking, never add a second copy; --no-youtube: skip the YouTube Music tools)"; exit 0 ;;
+    --no-youtube) ;; # older versions of Raag ask for this when they update
+    -h | --help) echo "Usage: ./install.sh [--yes]  (--yes: update an installed Raag without asking, never add a second copy)"; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -219,7 +218,7 @@ fi
 # The rest only makes things work less well; install anyway, and say so.
 if command -v gst-inspect-1.0 >/dev/null 2>&1; then
   have_gst_any mpg123audiodec avdec_mp3 || soft "MP3 files can't be played: no MP3 decoder for GStreamer." $(pk gstreamer1-plugin-libav gstreamer1.0-libav gst-libav gstreamer-plugins-libav)
-  have_gst_any avdec_aac faad || soft "M4A and AAC files (and every YouTube Music download) can't be played: no AAC decoder for GStreamer." $(pk gstreamer1-plugin-libav gstreamer1.0-libav gst-libav gstreamer-plugins-libav)
+  have_gst_any avdec_aac faad || soft "M4A and AAC files can't be played: no AAC decoder for GStreamer." $(pk gstreamer1-plugin-libav gstreamer1.0-libav gst-libav gstreamer-plugins-libav)
   have_gst_any flacdec avdec_flac || soft "FLAC files can't be played: no FLAC decoder for GStreamer." $(pk gstreamer1-plugins-good gstreamer1.0-plugins-good gst-plugins-good gstreamer-plugins-good)
   have_gst_any vorbisdec avdec_vorbis || soft "Ogg Vorbis files can't be played: no Vorbis decoder for GStreamer." $(pk gstreamer1-plugins-base gstreamer1.0-plugins-base gst-plugins-base gstreamer-plugins-base)
   have_gst_any opusdec avdec_opus || soft "Opus files can't be played: no Opus decoder for GStreamer." $(pk gstreamer1-plugins-base gstreamer1.0-plugins-base gst-plugins-base gstreamer-plugins-base)
@@ -316,33 +315,6 @@ install -Dm644 "$here/share/glib-2.0/schemas/$id.gschema.xml" "$share/glib-2.0/s
 glib-compile-schemas "$share/glib-2.0/schemas"
 gtk-update-icon-cache -q -t "$share/icons/hicolor" 2>/dev/null || true
 update-desktop-database -q "$share/applications" 2>/dev/null || true
-
-# YouTube Music tools: Raag's own private Python environment with ytmusicapi,
-# yt-dlp and a JavaScript engine (Deno), so YouTube Music works without any
-# further setup. Nothing outside ~/.local/share/raag is touched. Skipped with
-# --no-youtube; a failure here never stops the install, but is listed at the end.
-if [ "$want_youtube" = 1 ]; then
-  step="setting up the YouTube Music tools"
-  env_dir="${XDG_DATA_HOME:-$share}/raag/youtube-env"
-  yt_log=$(mktemp)
-  echo "Setting up the YouTube Music tools (this downloads about 140 MB)…"
-  again="(After fixing it, run ./install.sh again.)"
-  if ! command -v python3 >/dev/null 2>&1; then
-    soft "YouTube Music isn't set up: Python 3 isn't installed. $again" $(pk python3 python3 python python3)
-  elif ! python3 -m venv --clear "$env_dir" >"$yt_log" 2>&1 || ! "$env_dir/bin/python3" -m pip --version >>"$yt_log" 2>&1; then
-    soft "YouTube Music isn't set up: Python can't make its own environment here ($(tail -1 "$yt_log" | cut -c1-120)). $again" $(pk "python3-pip" "python3-venv python3-pip" "python-pip" "python3-pip")
-  elif "$env_dir/bin/python3" -m pip install --quiet --disable-pip-version-check ytmusicapi yt-dlp yt-dlp-ejs mutagen requests secretstorage deno >"$yt_log" 2>&1; then
-    if "$env_dir/bin/python3" -c "import yt_dlp, yt_dlp_ejs, ytmusicapi, mutagen.mp4, requests" >"$yt_log" 2>&1; then
-      note "YouTube Music tools are ready. Turn YouTube Music on in Preferences, Online."
-    else
-      notes+=("YouTube Music tools were downloaded but don't start: $(tail -1 "$yt_log" | cut -c1-140)"$'\n'"Fix: run ./install.sh again; if it repeats, open an issue with that line.")
-    fi
-  else
-    reason=$(grep -iE "error|could not|failed|no matching|connection|resolve" "$yt_log" | tail -2 | cut -c1-160 || true)
-    notes+=("The YouTube Music tools couldn't be downloaded. Raag plays your own music fine without them."$'\n'"Why: ${reason:-see below}"$'\n'"Fix: check your internet connection, then run ./install.sh again to retry. (Or skip them with --no-youtube.)")
-  fi
-  rm -f "$yt_log"
-fi
 
 # So Raag's Check for Updates knows how to say to update this copy.
 mkdir -p "${XDG_DATA_HOME:-$share}/raag"

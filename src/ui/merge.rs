@@ -2,6 +2,7 @@
 //! singers they work with (for composers and producers). It only changes how
 //! Raag shows them; the files and their tags stay as they are.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -35,7 +36,7 @@ fn artist_row(ctx: &Rc<Ctx>, name: &str, about: &str) -> adw::ActionRow {
         .subtitle(about)
         .activatable(true)
         .build();
-    let cover = CoverThumb::new(36);
+    let cover = CoverThumb::new(32);
     cover.frame.add_css_class("round");
     cover.frame.set_valign(gtk::Align::Center);
     let first = {
@@ -51,10 +52,12 @@ fn artist_row(ctx: &Rc<Ctx>, name: &str, about: &str) -> adw::ActionRow {
     row
 }
 
+/// As tall as what's in it, up to a point.
 fn dialog(title: &str, content: &gtk::Widget, top: Option<&gtk::Widget>) -> adw::Dialog {
     let sw = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
+        .propagate_natural_height(true)
+        .max_content_height(520)
         .child(content)
         .build();
     let view = adw::ToolbarView::builder().content(&sw).build();
@@ -64,8 +67,7 @@ fn dialog(title: &str, content: &gtk::Widget, top: Option<&gtk::Widget>) -> adw:
     }
     adw::Dialog::builder()
         .title(title)
-        .content_width(480)
-        .content_height(600)
+        .content_width(520)
         .child(&view)
         .build()
 }
@@ -73,9 +75,9 @@ fn dialog(title: &str, content: &gtk::Widget, top: Option<&gtk::Widget>) -> adw:
 fn column() -> gtk::Box {
     gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(12)
-        .margin_start(16)
-        .margin_end(16)
+        .spacing(16)
+        .margin_start(24)
+        .margin_end(24)
         .margin_top(8)
         .margin_bottom(24)
         .build()
@@ -89,12 +91,7 @@ pub fn open(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
         .placeholder_text("Search artists")
         .hexpand(true)
         .build();
-    let bar = gtk::Box::builder()
-        .margin_start(16)
-        .margin_end(16)
-        .margin_top(8)
-        .margin_bottom(8)
-        .build();
+    let bar = gtk::Box::builder().css_classes(["dialog-search"]).build();
     bar.append(&search);
     let content = column();
     let about = gtk::Label::builder()
@@ -110,7 +107,7 @@ pub fn open(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
     // Filled again for each search.
     let found = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(12)
+        .spacing(16)
         .build();
     content.append(&found);
     let dialog = dialog(
@@ -119,19 +116,71 @@ pub fn open(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
         Some(bar.upcast_ref()),
     );
 
+    // Who's chosen: None for nobody yet, Some(None) for "Not a singer".
+    let into: Rc<RefCell<Option<Option<String>>>> = Rc::default();
+    let go = gtk::Button::builder()
+        .css_classes(["suggested-action", "text-button"])
+        .build();
+    let cancel = gtk::Button::with_label("Cancel");
+    let say = {
+        let (go, into) = (go.downgrade(), into.clone());
+        move || {
+            let Some(go) = go.upgrade() else { return };
+            let into = into.borrow();
+            go.set_sensitive(into.is_some());
+            go.set_label(&match into.as_ref() {
+                Some(Some(name)) => format!("Merge Into {name}"),
+                Some(None) => "Show Under the Singers".into(),
+                None => "Merge".into(),
+            });
+        }
+    };
+    say();
+    if let Some(view) = dialog.child().and_downcast::<adw::ToolbarView>() {
+        view.add_bottom_bar(&super::window::dialog_buttons(&cancel, &go));
+    }
+    let d = dialog.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(d) = d.upgrade() {
+            d.close();
+        }
+    });
+    let (c, d, from, chosen) = (
+        ctx.clone(),
+        dialog.downgrade(),
+        artist.name.clone(),
+        into.clone(),
+    );
+    go.connect_clicked(move |_| {
+        let Some(into) = chosen.take() else { return };
+        if let Some(d) = d.upgrade() {
+            d.close();
+        }
+        c.merge_artist(&from, into.as_deref());
+    });
+
     let fill = {
-        let (c, d, artist) = (ctx.clone(), dialog.downgrade(), artist.clone());
+        let (c, artist) = (ctx.clone(), artist.clone());
         move |q: &str| {
             while let Some(w) = found.first_child() {
                 found.remove(&w);
             }
-            let choose = |row: &adw::ActionRow, into: Option<String>| {
-                let (c, d, from) = (c.clone(), d.clone(), artist.name.clone());
-                row.connect_activated(move |_| {
-                    if let Some(d) = d.upgrade() {
-                        d.close();
+            // The first of the group; the rest join it.
+            let group = gtk::CheckButton::new();
+            let choose = |row: &adw::ActionRow, who: Option<String>| {
+                let radio = gtk::CheckButton::builder()
+                    .group(&group)
+                    .valign(gtk::Align::Center)
+                    .active(into.borrow().as_ref() == Some(&who))
+                    .build();
+                row.add_prefix(&radio);
+                row.set_activatable_widget(Some(&radio));
+                let (into, say) = (into.clone(), say.clone());
+                radio.connect_toggled(move |r| {
+                    if r.is_active() {
+                        into.replace(Some(who.clone()));
+                        say();
                     }
-                    c.merge_artist(&from, into.as_deref());
                 });
             };
             let q = q.trim();
@@ -150,14 +199,14 @@ pub fn open(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
                 }
                 let apart = list();
                 let row = adw::ActionRow::builder()
-                    .title("Not a Singer")
+                    .title("Not a singer")
                     .subtitle("Show each song under the others on it. Songs that name nobody else stay here.")
                     .activatable(true)
                     .build();
                 choose(&row, None);
                 apart.append(&row);
                 found.append(&apart);
-                found.append(&heading("Works With"));
+                found.append(&heading("Works with"));
                 let l = list();
                 for (name, n) in artist.collaborators.iter().take(MOST) {
                     let row = artist_row(&c, name, &format!("{} together", plural(*n, "song")));
@@ -244,7 +293,7 @@ pub fn smart(ctx: &Rc<Ctx>) -> Option<adw::Dialog> {
                     .active(true)
                     .valign(gtk::Align::Center)
                     .build();
-                row.add_suffix(&check);
+                row.add_prefix(&check);
                 row.set_activatable_widget(Some(&check));
                 l.append(&row);
                 (name, check)
@@ -252,17 +301,14 @@ pub fn smart(ctx: &Rc<Ctx>) -> Option<adw::Dialog> {
             .collect(),
     );
     content.append(&l);
-    let dialog = dialog("Smart Merge", content.upcast_ref(), None);
+    let dialog = dialog("Smart merge", content.upcast_ref(), None);
     let go = gtk::Button::builder()
         .css_classes(["suggested-action", "text-button"])
         .build();
     let cancel = gtk::Button::builder().label("Cancel").build();
     let foot = gtk::Box::builder()
         .spacing(8)
-        .margin_start(16)
-        .margin_end(16)
-        .margin_top(12)
-        .margin_bottom(12)
+        .css_classes(["dialog-foot"])
         .build();
     // Easier to tick a few than to untick a hundred.
     let all = gtk::Button::builder()
@@ -352,5 +398,5 @@ pub fn manage(ctx: &Rc<Ctx>, parent: &impl IsA<gtk::Widget>) {
         l.append(&row);
     }
     content.append(&l);
-    dialog("Merged Artists", content.upcast_ref(), None).present(Some(parent));
+    dialog("Merged artists", content.upcast_ref(), None).present(Some(parent));
 }

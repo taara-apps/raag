@@ -12,7 +12,7 @@ use adw::prelude::*;
 use gtk::gio;
 
 use super::common::label;
-use super::widgets::mosaic;
+use super::widgets::{mosaic, on_width};
 use crate::app::Ctx;
 
 /// The Library rows: (section, title, icon). "all" is the Songs row.
@@ -34,9 +34,9 @@ pub const PARTS: [(&str, &str); 9] = [
     ("albums", "Albums"),
     ("artists", "Artists"),
     ("favs", "Favourites"),
-    ("own", "Your Playlists"),
-    ("youtube", "YouTube Music Playlists"),
-    ("counts", "Song Counts"),
+    ("own", "Your playlists"),
+    ("youtube", "YouTube Music playlists"),
+    ("counts", "Song counts"),
 ];
 
 pub fn shows(ctx: &Ctx, part: &str) -> bool {
@@ -62,6 +62,8 @@ pub fn main_menu() -> gio::MenuModel {
 pub struct Sidebar {
     /// The sidebar's content (its header is in window.blp).
     pub root: gtk::ScrolledWindow,
+    /// Phones: Preferences and About, under Library.
+    more: gtk::ListBox,
     lib_head: gtk::Label,
     nav: gtk::ListBox,
     nav_rows: RefCell<HashMap<&'static str, gtk::ListBoxRow>>,
@@ -92,19 +94,36 @@ impl Sidebar {
                 .css_classes(["navigation-sidebar"])
                 .build()
         };
-        let (nav, own, youtube) = (list(), list(), list());
+        let (nav, own, youtube, more) = (list(), list(), list(), list());
         let lib_head = label("Library", &["sidebar-heading", "dim-label"]);
         let pl_head = label("Playlists", &["sidebar-heading", "dim-label"]);
         let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
         col.add_css_class("above-bars");
+        col.add_css_class("places");
         for w in [
             lib_head.upcast_ref::<gtk::Widget>(),
             nav.upcast_ref(),
             pl_head.upcast_ref(),
             own.upcast_ref(),
             youtube.upcast_ref(),
+            more.upcast_ref(),
         ] {
             col.append(w);
+        }
+        // What the main menu has, where there's no room for its button.
+        for (name, icon_name, action) in [
+            ("Preferences", "emblem-system-symbolic", "app.preferences"),
+            (
+                "Check for Updates",
+                "media-playlist-repeat-symbolic",
+                "app.check-updates",
+            ),
+            ("About Raag", "dialog-information-symbolic", "app.about"),
+        ] {
+            let row = row(icon(icon_name), name, None);
+            row.set_action_name(Some(action));
+            row.set_selectable(false);
+            more.append(&row);
         }
         let root = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -114,6 +133,7 @@ impl Sidebar {
 
         let sb = Rc::new(Sidebar {
             root,
+            more,
             lib_head,
             nav,
             nav_rows: RefCell::default(),
@@ -165,6 +185,13 @@ impl Sidebar {
         sb
     }
 
+    /// Nothing here is where you are (searching).
+    pub fn unselect(&self) {
+        for l in [&self.nav, &self.own, &self.youtube] {
+            l.unselect_all();
+        }
+    }
+
     fn unselect_except(&self, keep: &gtk::ListBox) {
         for l in [&self.nav, &self.own, &self.youtube] {
             if l != keep {
@@ -205,17 +232,19 @@ impl Sidebar {
         let lists = part != Some(Part::Library);
         let any_lib = part != Some(Part::Playlists)
             && SECTIONS.iter().any(|(k, _, _)| shows(ctx, part_of(k)));
-        self.lib_head.set_visible(any_lib);
+        // On phones the page's title says it.
+        self.lib_head.set_visible(any_lib && part.is_none());
         self.nav.set_visible(any_lib);
         // The bar at the bottom of a phone has Home already.
         if let Some(home) = self.nav_rows.borrow().get("home") {
             home.set_visible(part.is_none() && shows(ctx, "home"));
         }
+        self.more.set_visible(part == Some(Part::Library));
         let own = lists && shows(ctx, "own") && !self.own_ids.borrow().is_empty();
         self.own.set_visible(own);
         let yt = lists && shows(ctx, "youtube") && self.has_youtube.get();
         self.youtube.set_visible(yt);
-        self.pl_head.set_visible(own || yt);
+        self.pl_head.set_visible((own || yt) && part.is_none());
     }
 
     /// Counts next to Songs, Albums, Artists and Favourites.
@@ -361,5 +390,9 @@ fn row(art: gtk::Widget, text: &str, count: Option<&gtk::Label>) -> gtk::ListBox
     if let Some(n) = count {
         b.append(n);
     }
+    // Phones: a list of places to go.
+    let go = gtk::Image::from_icon_name("go-next-symbolic");
+    on_width(&go, |g, wide| g.set_visible(!wide));
+    b.append(&go);
     gtk::ListBoxRow::builder().child(&b).build()
 }

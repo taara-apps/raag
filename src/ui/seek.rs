@@ -97,7 +97,8 @@ mod imp {
                 20
             };
             match o {
-                gtk::Orientation::Horizontal => (60, 300, -1, -1),
+                // No wider than the smallest cover, which it sits under.
+                gtk::Orientation::Horizontal => (60, 200, -1, -1),
                 _ => (h, h, -1, -1),
             }
         }

@@ -161,7 +161,7 @@ pub fn recent_page(
     let (sw, content) = super::pages::page(640, 24, 8);
     let list = recent(ctx);
     let head = gtk::Box::builder().spacing(8).build();
-    let h = label("Recent Searches", &["title-3"]);
+    let h = label("Recent searches", &["section-title"]);
     h.set_hexpand(true);
     h.set_accessible_role(gtk::AccessibleRole::Heading);
     head.append(&h);
@@ -176,7 +176,7 @@ pub fn recent_page(
     content.append(&head);
     let rows = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["track-list"])
+        .css_classes(["recent-list"])
         .build();
     for q in &list {
         let line = gtk::Box::builder().spacing(12).margin_start(12).build();

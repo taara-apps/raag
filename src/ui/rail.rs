@@ -21,12 +21,22 @@ impl Rail {
     pub fn new(ctx: &Rc<Ctx>) -> Self {
         let col = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
+            .spacing(16)
             .accessible_role(gtk::AccessibleRole::Navigation)
             .build();
         let places = SECTIONS
             .into_iter()
             .chain([(PLAYLISTS, "Playlists", "view-list-symbolic")]);
+        // The whole sidebar, over the page.
+        let whole = gtk::Button::builder()
+            .icon_name("sidebar-show-symbolic")
+            .tooltip_text("Show Sidebar")
+            .action_name("app.toggle-sidebar")
+            .halign(gtk::Align::Center)
+            .css_classes(["flat", "circular", "whole"])
+            .build();
+        whole.update_property(&[gtk::accessible::Property::Label("Show Sidebar")]);
+        col.append(&whole);
         let buttons = places
             .map(|(key, name, icon)| {
                 let image = super::sidebar::symbol(icon);

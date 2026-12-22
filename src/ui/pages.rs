@@ -217,14 +217,19 @@ impl GridPage {
             let me = me.clone();
             gtk::glib::idle_add_local_once(move || {
                 if let Some(p) = me.upgrade() {
-                    let width = p.root.width();
-                    p.albums.fit(width);
-                    p.artists.fit(width);
-                    p.mixes.fit(width);
+                    p.fit();
                 }
             });
         });
         page
+    }
+
+    /// As many covers side by side as there's room for now.
+    pub fn fit(&self) {
+        let width = self.root.width();
+        self.albums.fit(width);
+        self.artists.fit(width);
+        self.mixes.fit(width);
     }
 
     /// Albums, which are in order of name: letters down the side.

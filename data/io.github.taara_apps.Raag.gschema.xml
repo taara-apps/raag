@@ -113,6 +113,11 @@
       <summary>Album colours</summary>
       <description>Tint the app with the cover of the song that's playing, on a dark background.</description>
     </key>
+    <key name="compact" type="b">
+      <default>false</default>
+      <summary>Compact mode</summary>
+      <description>Smaller rows and gaps, so more songs fit. Not on phones, or without a mouse.</description>
+    </key>
     <key name="system-icons" type="b">
       <default>false</default>
       <summary>Use system icons</summary>

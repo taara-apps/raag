@@ -328,6 +328,8 @@ impl TrackTable {
                 return;
             };
             let b = heart_button(34, &["flat", "circular", "ract"]);
+            // As big as the table's rows allow (style.css).
+            b.set_size_request(-1, -1);
             let c2 = c.clone();
             b.connect_clicked(move |b| {
                 if let Some(id) = cell_song(b.upcast_ref()) {

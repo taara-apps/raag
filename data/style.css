@@ -419,7 +419,7 @@ headerbar { min-height: 52px; }
 .recent-list > row { min-height: 36px; border-radius: 9999px; }
 
 /* "New", on what came with an update, until it's used. */
-.new-chip { font-size: 10px; font-weight: 700; padding: 0 5px; margin-top: -5px; min-height: 14px; border-radius: 9999px; background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.new-chip { font-size: 10px; font-weight: 700; padding: 0 5px; margin-top: -8px; min-height: 14px; border-radius: 9999px; background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 
 /* Audio Output panel */
 popover.output-popover > contents { padding: 16px; }
@@ -606,6 +606,9 @@ gridview.card-gridview { background: none; padding: 24px calc(var(--page-x) - 12
 listview.song-page { padding: 0 var(--page-x) calc(48px + var(--bars) + var(--actions)); }
 listview.song-page > header { padding: 0; margin: 0; background: none; border: none; box-shadow: none; font: inherit; color: inherit; }
 gridview.card-gridview > child { padding: 0 12px 32px; border-radius: 16px; }
+
+/* A song in a list. */
+.song-line { padding: 8px 0; }
 
 .version-chip {
   font-size: 0.78em;
@@ -821,6 +824,7 @@ window.album-colours .np-play {
 /* Spacing is 4, 8, 12, 16, 24, 32 or 48. Every page starts 48 px from its
    side, 24 on narrower windows and 16 on phones. */
 window { --page-x: 48px; }
+window.dense { --page-x: 32px; }
 window.narrow { --page-x: 24px; }
 window.small-window { --page-x: 16px; }
 .page-column, .page-edge, .table-page { margin-left: var(--page-x); margin-right: var(--page-x); }
@@ -855,6 +859,7 @@ scrolledwindow.table-card { border-radius: 16px; background-color: var(--card-bg
 .track-table > header > button:first-child, .track-table > listview > row > cell:first-child { padding-left: 12px; }
 .track-table > header > button:last-child, .track-table > listview > row > cell:last-child { padding-right: 12px; }
 .track-table .numeric { font-size: 12px; }
+.track-table .heart { min-width: 34px; min-height: 34px; padding: 0; }
 .track-table .ract { opacity: 0; transition: opacity 350ms cubic-bezier(.2,0,.2,1); }
 .track-table row:hover .ract, .track-table .ract.on, .track-table .ract:focus-visible, .track-table .ract:checked { opacity: 1; }
 /* SelectionMode: a chosen album card gets the accent outline. */
@@ -868,3 +873,18 @@ scrolledwindow.table-card { border-radius: 16px; background-color: var(--card-bg
   border-radius: 16px;
   background-color: color-mix(in srgb, var(--window-bg-color) 85%, transparent);
 }
+
+/* Compact mode (Preferences → General): smaller rows and gaps, for a mouse.
+   The window only wears .dense when there is one, and never as a phone. */
+.dense button.text-button, .dense button.image-text-button { min-height: 28px; }
+.dense headerbar { min-height: 46px; }
+.dense searchbar entry, .dense entry.search { min-height: 30px; }
+.dense toggle-group { padding: 1px; }
+.dense popover.menu modelbutton { min-height: 28px; }
+.dense .navigation-sidebar > row { min-height: 30px; margin-bottom: 2px; }
+.dense .sidebar-heading { margin-top: 12px; margin-bottom: 4px; }
+.dense .track-table > listview > row, .dense .track-table > listview > row > cell { min-height: 30px; }
+.dense .track-table .ract, .dense .track-table menubutton.ract > button { min-width: 28px; min-height: 28px; padding: 0; }
+.dense .song-line { padding: 3px 0; }
+.dense gridview.card-gridview { padding: 16px calc(var(--page-x) - 8px) calc(16px + var(--bars) + var(--actions)); }
+.dense gridview.card-gridview > child { padding: 0 8px 16px; }

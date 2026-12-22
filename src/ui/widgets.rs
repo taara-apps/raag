@@ -803,8 +803,7 @@ pub struct SongCell {
 pub fn song_cell(quiet: &str) -> SongCell {
     let line = gtk::Box::builder()
         .spacing(12)
-        .margin_top(8)
-        .margin_bottom(8)
+        .css_classes(["song-line"])
         .build();
     let cover = CoverThumb::new(40);
     cover.frame.add_css_class("small");
@@ -860,8 +859,7 @@ impl SongRow {
             .spacing(12)
             .margin_start(16)
             .margin_end(16)
-            .margin_top(8)
-            .margin_bottom(8)
+            .css_classes(["song-line"])
             .build();
         let num_stack = gtk::Stack::builder().width_request(24).build();
         let num = gtk::Label::builder()
@@ -1423,20 +1421,24 @@ impl<T: 'static> CardGrid<T> {
     }
 
     /// As many columns as fit in `width`, sharing all of it: the covers are
-    /// 180 px or a little more.
+    /// 180 px or a little more (144 in compact mode).
     pub fn fit(&self, width: i32) {
         if width < 100 {
             return;
         }
         // The page's edges and the gap between cards (style.css).
-        let narrow = self.view.root().is_some_and(|r| r.has_css_class("narrow"));
-        let (edge, gap) = match (is_wide(), narrow) {
-            (false, _) => (16, 16),
-            (_, true) => (24, 24),
+        let has = |class| self.view.root().is_some_and(|r| r.has_css_class(class));
+        let (narrow, dense) = (has("narrow"), has("dense"));
+        let (edge, gap) = match (is_wide(), narrow, dense) {
+            (false, ..) => (16, 16),
+            (_, true, true) => (24, 16),
+            (_, _, true) => (32, 16),
+            (_, true, _) => (24, 24),
             _ => (48, 24),
         };
+        let least = if dense { 144 } else { 180 };
         let room = width - 2 * edge;
-        let columns = ((room + gap) / (180 + gap)).clamp(2, 12);
+        let columns = ((room + gap) / (least + gap)).clamp(2, 12);
         let size = ((room - gap * (columns - 1)) / columns).clamp(80, 280);
         if self.view.max_columns() != columns as u32 {
             self.view.set_min_columns(1);

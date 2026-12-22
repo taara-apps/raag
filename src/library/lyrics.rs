@@ -3,9 +3,11 @@
 //! tags, and finally plain lyrics (found online, else from the tags) with
 //! estimated timing.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::Track;
+use super::shape::Shape;
 
 #[derive(Debug, Clone)]
 pub struct Line {
@@ -204,6 +206,89 @@ fn estimate(text: &str, dur_ms: u64) -> Vec<Line> {
     lines
 }
 
+/// A break between two lines shorter than this isn't shown (ms).
+const SHORT_BREAK: u64 = 6_000;
+
+/// `lines` with guessed times (from `estimate`), placed where the song is
+/// heard to be sung instead, with the long breaks in between. `None` when
+/// that can't be told.
+pub fn place(lines: &[Line], shape: &Shape) -> Option<Vec<Line>> {
+    let sung: Vec<&str> = lines
+        .iter()
+        .map(|l| l.text.as_str())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let chars: Vec<usize> = sung.iter().map(|l| l.chars().count()).collect();
+    let spans = shape.lay_out(&chars)?;
+    let mut out = Vec::with_capacity(lines.len());
+    let mut until = 0;
+    for (text, span) in sung.into_iter().zip(spans) {
+        if span.start >= until + SHORT_BREAK || (out.is_empty() && span.start > 3_000) {
+            out.push(Line {
+                ms: until,
+                text: String::new(),
+            });
+        }
+        out.push(Line {
+            ms: span.start,
+            text: text.to_string(),
+        });
+        until = span.end;
+    }
+    Some(out)
+}
+
+/// Where the chorus begins, each time: the lines that come back most, as a
+/// block of two to four. Empty when nothing is sung twice.
+pub fn chorus(lines: &[Line]) -> Vec<u64> {
+    let sung: Vec<(u64, String)> = lines
+        .iter()
+        .map(|l| (l.ms, crate::smart::names::key(&l.text)))
+        .filter(|(_, text)| !text.is_empty())
+        .collect();
+    let mut best: Vec<u64> = vec![];
+    let mut most = 0;
+    for size in [4, 3, 2] {
+        if sung.len() < size * 2 {
+            continue;
+        }
+        let mut seen: HashMap<Vec<&str>, Vec<usize>> = HashMap::new();
+        for (i, block) in sung.windows(size).enumerate() {
+            let words: Vec<&str> = block.iter().map(|(_, t)| t.as_str()).collect();
+            let at = seen.entry(words).or_default();
+            // Not counting it twice where it overlaps itself.
+            if at.last().is_none_or(|last| last + size <= i) {
+                at.push(i);
+            }
+        }
+        // The same block sung again straight away is one chorus, not two.
+        let apart = |at: &[usize]| -> Vec<usize> {
+            let mut out: Vec<usize> = vec![];
+            let mut last = None;
+            for i in at {
+                if last.is_none_or(|l: usize| l + size < *i) {
+                    out.push(*i);
+                }
+                last = Some(*i);
+            }
+            out
+        };
+        for at in seen.values() {
+            let at = apart(at);
+            let worth = at.len() * (size + 1);
+            let earlier = at
+                .first()
+                .zip(best.first())
+                .is_some_and(|(i, b)| sung[*i].0 < *b);
+            if at.len() >= 2 && (worth > most || (worth == most && earlier)) {
+                most = worth;
+                best = at.iter().map(|i| sung[*i].0).collect();
+            }
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +301,51 @@ mod tests {
         assert_eq!(l[2].ms, 62_000);
         assert_eq!(l.len(), 4);
         assert!(parse_lrc("just words\nmore words").is_none());
+    }
+
+    fn timed(words: &str) -> Vec<Line> {
+        let line = |(i, w): (usize, &str)| Line {
+            ms: i as u64 * 1000,
+            text: if w == "-" { "" } else { w }.to_string(),
+        };
+        words.split(' ').enumerate().map(line).collect()
+    }
+
+    #[test]
+    fn the_chorus_is_what_comes_back() {
+        // Verse, chorus (b c d), verse, chorus, bridge, chorus.
+        let l = timed("a1 a2 b c d - v1 v2 b c d x y B, c d");
+        assert_eq!(chorus(&l), [2_000, 8_000, 13_000]);
+        // Sung twice in a row is one chorus.
+        let l = timed("a1 b c b c v1 v2 b c b c v3");
+        assert_eq!(chorus(&l), [1_000, 7_000]);
+        assert!(chorus(&timed("a b c d e f g h")).is_empty());
+        assert!(chorus(&[]).is_empty());
+    }
+
+    #[test]
+    fn placed_lines_keep_their_words_and_show_long_breaks() {
+        let voice = |i: usize| (100..200).contains(&i) || (500..600).contains(&i);
+        let bytes: Vec<u8> = std::iter::repeat_n(200, 800)
+            .chain((0..800).map(|i| if voice(i) { 230 } else { 10 }))
+            .collect();
+        let shape = Shape::from_bytes(&bytes).unwrap();
+        let words = "one line here\nand another one\n\nthen a third line\nand a fourth";
+        let placed = place(&estimate(words, 80_000), &shape).unwrap();
+        let text: Vec<&str> = placed.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            text,
+            [
+                "",
+                "one line here",
+                "and another one",
+                "",
+                "then a third line",
+                "and a fourth"
+            ]
+        );
+        assert!(placed.windows(2).all(|w| w[0].ms <= w[1].ms), "{placed:?}");
+        assert!(placed[4].ms.abs_diff(50_000) <= 1_500, "{placed:?}");
     }
 
     #[test]

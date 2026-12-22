@@ -13,6 +13,7 @@ use gtk::{gdk, glib, graphene, gsk};
 
 use super::common::label;
 use super::icons::icon;
+use super::steps::Steps;
 use super::vibe::Vibe;
 use crate::app::{Ctx, now};
 use crate::library::Track;
@@ -75,12 +76,60 @@ pub struct LyricsView {
     lines: RefCell<Vec<(u64, gtk::Widget)>>,
     current: Cell<Option<usize>>,
     source: gtk::Label,
-    none_text: gtk::Label,
+    /// Shown without lyrics: what to do about it.
+    none: adw::Bin,
     anim: RefCell<Option<adw::Animation>>,
     touched: Rc<Cell<i64>>,
     vibe: Rc<Vibe>,
     groove: RefCell<Option<Groove>>,
     motion: Cell<Motion>,
+}
+
+/// What to do for a song without lyrics, step by step. `asked` is when they
+/// were last looked for online, without finding any.
+fn no_lyrics(ctx: &Rc<Ctx>, t: &Track, looking: bool, asked: bool) -> Steps {
+    if looking {
+        return Steps::new("No Lyrics Yet", "Looking for this song’s lyrics…", &[]);
+    }
+    let name = format!("Name it “{}”", lyrics::lrc_name(t));
+    let place = format!(
+        "Save it next to the song in {}, and it shows up here",
+        // Kept on one line: it's one name.
+        ctx.music_root_label().replace('/', "/\u{2060}")
+    );
+    let about = if ctx.lyrics_failed.borrow().contains_key(&t.id) {
+        "Couldn’t look online just now. Try again in a moment."
+    } else if asked {
+        "Raag looked online and found none for this song."
+    } else {
+        "The words, in time with the song."
+    };
+    let steps = Steps::new(
+        "No Lyrics Yet",
+        about,
+        &[
+            "Get a synced lyrics file (.lrc) for this song",
+            &name,
+            &place,
+        ],
+    );
+    // Looks for this song only, right here; nothing to offer offline.
+    if !ctx.offline() {
+        let find = super::widgets::pill(None, "Let Raag Find Them", true);
+        find.set_tooltip_text(Some(
+            "Sends this song’s title, artist, album and length to lrclib.net",
+        ));
+        let (c, t) = (Rc::downgrade(ctx), t.clone());
+        find.connect_clicked(move |_| {
+            if let Some(c) = c.upgrade() {
+                c.find_lyrics(&t);
+                // After this click: the page it's on is about to go.
+                glib::idle_add_local_once(move || c.ui().np.lyrics.restyle(&c));
+            }
+        });
+        steps.add_button(&find);
+    }
+    steps
 }
 
 impl LyricsView {
@@ -127,26 +176,7 @@ impl LyricsView {
         with.append(&EdgeFade::new(&scroller));
         with.append(&foot);
 
-        let none_title = gtk::Label::builder()
-            .label("No lyrics yet")
-            .xalign(0.0)
-            .css_classes(["ly-text", "cur"])
-            .build();
-        let none_text = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .max_width_chars(46)
-            .css_classes(["np-dim", "body-17"])
-            .build();
-        let none = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(14)
-            .valign(gtk::Align::Center)
-            .margin_start(16)
-            .margin_end(16)
-            .build();
-        none.append(&none_title);
-        none.append(&none_text);
+        let none = adw::Bin::builder().vexpand(true).build();
 
         let root = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
@@ -171,7 +201,7 @@ impl LyricsView {
             lines: RefCell::default(),
             current: Cell::new(None),
             source,
-            none_text,
+            none,
             anim: RefCell::new(None),
             touched,
             vibe,
@@ -180,13 +210,49 @@ impl LyricsView {
         })
     }
 
-    /// Redraw the current song's lyrics after a style change.
-    pub fn restyle(&self, ctx: &Rc<Ctx>) {
+    fn say_none(&self, steps: Steps) {
+        self.none.set_child(Some(&steps.root));
+    }
+
+    /// Redraw the current song's lyrics after a style or their times
+    /// changed, staying where the reader was.
+    pub fn restyle(self: &Rc<Self>, ctx: &Rc<Ctx>) {
+        let adj = self.scroller.vadjustment();
+        let reading = (now() - self.touched.get() <= 4).then(|| adj.value());
         let t = ctx
             .player
             .current()
             .and_then(|id| ctx.lib.borrow().get(id).cloned());
         self.set_track(ctx, t.as_ref());
+        if !self.scroller.is_mapped() {
+            return;
+        }
+        // The new lines have no places until they've been laid out: a frame
+        // from now.
+        let (weak, frames) = (Rc::downgrade(self), Cell::new(0));
+        self.scroller.add_tick_callback(move |_, _| {
+            frames.set(frames.get() + 1);
+            if frames.get() < 3 {
+                return glib::ControlFlow::Continue;
+            }
+            if let Some(me) = weak.upgrade() {
+                let line = me
+                    .current
+                    .get()
+                    .and_then(|i| me.lines.borrow().get(i).map(|l| l.1.clone()));
+                match (reading, line) {
+                    (Some(at), _) => {
+                        if let Some(a) = me.anim.take() {
+                            a.pause();
+                        }
+                        me.scroller.vadjustment().set_value(at);
+                    }
+                    (None, Some(line)) => me.glide_to(&line),
+                    _ => {}
+                }
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     pub fn set_track(&self, ctx: &Rc<Ctx>, t: Option<&Track>) {
@@ -198,33 +264,36 @@ impl LyricsView {
         self.groove.replace(None);
         let Some(t) = t else {
             self.root.set_visible_child_name("none");
-            self.none_text
-                .set_label("Play something to see its lyrics here.");
+            self.say_none(Steps::new(
+                "No Lyrics Yet",
+                "Play something to see its lyrics here.",
+                &[],
+            ));
             return;
         };
         let cached = t.path.to_str().and_then(|p| ctx.db.cached_lyrics(p));
         let lyr = Lyrics::load(t, cached.as_ref().and_then(|c| c.online()));
         // Nothing timed yet: look online (once a week at most once asked).
-        let looking = lyr.as_ref().is_none_or(|l| !l.is_synced())
-            && ctx.lyrics_online()
-            && cached
-                .as_ref()
-                .is_none_or(|c| now() - c.checked_at > 7 * 86_400)
-            && ctx.lookup_lyrics(t);
-        let Some(lyr) = lyr else {
+        let looking = ctx.lyrics_pending.borrow().contains(&t.id);
+        let looking = looking
+            || lyr.as_ref().is_none_or(|l| !l.is_synced())
+                && ctx.lyrics_online()
+                && cached
+                    .as_ref()
+                    .is_none_or(|c| now() - c.checked_at > 7 * 86_400)
+                && ctx.lookup_lyrics(t);
+        let Some(mut lyr) = lyr else {
             self.root.set_visible_child_name("none");
-            self.none_text.set_label(&if looking {
-                "Looking for synced lyrics…".to_string()
-            } else {
-                format!(
-                    "Save a synced lyrics file named “{}” next to the song in {} and it shows up here.",
-                    lyrics::lrc_name(t),
-                    ctx.music_root_label()
-                )
-            });
+            self.say_none(no_lyrics(ctx, t, looking, cached.is_some()));
             return;
         };
         let mut source = lyr.source_label(t);
+        if !lyr.is_synced()
+            && let Some(lines) = ctx.placed_lyrics(t.id, &lyr.lines)
+        {
+            lyr.lines = lines;
+            source.push_str(" by listening to the song");
+        }
         if looking {
             source.push_str(" · looking up synced lyrics…");
         }
@@ -293,7 +362,7 @@ impl LyricsView {
                     (Some(lat), "Both") => {
                         let col = gtk::Box::builder()
                             .orientation(gtk::Orientation::Vertical)
-                            .spacing(2)
+                            .spacing(4)
                             .build();
                         col.append(&l);
                         col.append(
@@ -474,7 +543,8 @@ fn story_markup(text: &str, seed: u64) -> String {
 }
 
 /// How a line moves: a damped wobble when it becomes the sung line, then a
-/// groove that follows the bass while it stays sung. Rolled fresh every time.
+/// groove that follows the voice while it stays sung, and rests when the
+/// singing does. Rolled fresh every time.
 #[derive(Clone, Copy, Default)]
 pub struct Moves {
     // Entrance amplitudes, decaying with a damped spring.
@@ -615,23 +685,26 @@ mod groove_imp {
                 return;
             };
             let vibe = self.vibe.borrow().clone();
-            let Some((kick, bass, time)) = vibe.filter(|v| v.motion.get()).and_then(|v| {
-                let t = self.elapsed()?;
-                let bass = if self.active.get() { v.bass.get() } else { 0.0 };
-                Some((self.kick(t), bass, v.time.get() as f32))
-            }) else {
+            let Some((kick, voice, singing, time)) =
+                vibe.filter(|v| v.motion.get()).and_then(|v| {
+                    let t = self.elapsed()?;
+                    let on = if self.active.get() { 1.0 } else { 0.0 };
+                    Some((
+                        self.kick(t),
+                        v.voice.get() * on,
+                        v.singing.get() * on,
+                        v.time.get() as f32,
+                    ))
+                })
+            else {
                 obj.snapshot_child(&child, s);
                 return;
             };
             let m = self.moves.get();
-            let sway = if self.active.get() {
-                (time * m.sway + m.phase).sin()
-            } else {
-                0.0
-            };
-            let scale = 1.0 + m.pop * kick + m.throb * bass;
-            let rot = m.tilt * kick + m.lean * (bass + sway * 0.3);
-            let (dx, dy) = (m.dx * kick, m.dy * kick - m.bob * bass);
+            let sway = (time * m.sway + m.phase).sin() * singing;
+            let scale = 1.0 + m.pop * kick + m.throb * voice;
+            let rot = m.tilt * kick + m.lean * (voice + sway * 0.3);
+            let (dx, dy) = (m.dx * kick, m.dy * kick - m.bob * voice);
             let h = child.height() as f32 / 2.0;
             // Pivot where the text starts: the left edge, or the middle when centred.
             let px = if self.centre.get() {

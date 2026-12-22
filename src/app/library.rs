@@ -67,13 +67,14 @@ impl Ctx {
                     }
                     ScanEvent::Done(summary) => {
                         crate::debug::mark("scan done");
-                        crate::log::info(&format!(
-                            "scan: {} added, {} changed, {} removed, {} still downloading ({:.1} s)",
-                            summary.added.len(),
-                            summary.updated,
-                            summary.removed,
-                            summary.pending,
-                            started.elapsed().as_secs_f64()
+                        crate::log::info(&scan_line(
+                            [
+                                summary.added.len(),
+                                summary.updated,
+                                summary.removed,
+                                summary.pending,
+                            ],
+                            started.elapsed().as_secs_f64(),
                         ));
                         ctx.ui().clear_problem();
                         let changed =
@@ -108,7 +109,7 @@ impl Ctx {
                     }
                     ScanEvent::Failed(e) => {
                         ctx.ui()
-                            .show_problem(&format!("Couldn’t read your music folder: {e}"));
+                            .show_problem("Couldn’t read your music folder", &e.to_string());
                         break;
                     }
                 }
@@ -169,7 +170,7 @@ impl Ctx {
         let toast = adw::Toast::builder()
             .title(glib::markup_escape_text(&title))
             .button_label("Play")
-            .timeout(8)
+            .timeout(5)
             .build();
         // Away from the window: a desktop notification too.
         if !self.ui().window.is_active() {
@@ -430,6 +431,57 @@ impl Ctx {
         self.scan();
     }
 
+    /// Show `name`'s songs under `into`, or with nobody given, under the
+    /// others on each song. Only how they're shown: tags stay as they are.
+    pub fn merge_artist(self: &Rc<Self>, name: &str, into: Option<&str>) {
+        self.db.merge_artist(name, into);
+        let text = match into {
+            Some(into) => format!("“{name}” now shows under “{into}”"),
+            None => format!("“{name}” now shows under their singers"),
+        };
+        let toast = adw::Toast::builder()
+            .title(glib::markup_escape_text(&text))
+            .button_label("Undo")
+            .timeout(5)
+            .build();
+        let (c, n) = (self.clone(), name.to_string());
+        toast.connect_button_clicked(move |_| c.separate_artist(&n));
+        let (name, into) = (name.to_string(), into.map(str::to_string));
+        self.reload_library_then(move |c| {
+            c.ui().artist_merged(c, &name, into.as_deref());
+            c.ui().add_toast(toast);
+        });
+    }
+
+    /// Smart Merge: show these artists' songs under the singers on them.
+    pub fn merge_musicians(self: &Rc<Self>, names: Vec<String>) {
+        for n in &names {
+            self.db.merge_artist(n, None);
+        }
+        let toast = adw::Toast::builder()
+            .title(match names.len() {
+                1 => "Merged 1 artist".to_string(),
+                n => format!("Merged {n} artists"),
+            })
+            .button_label("Undo")
+            .timeout(8)
+            .build();
+        let c = self.clone();
+        toast.connect_button_clicked(move |_| {
+            for n in &names {
+                c.db.separate_artist(n);
+            }
+            c.reload_library();
+        });
+        self.reload_library_then(move |c| c.ui().add_toast(toast));
+    }
+
+    /// Show a merged artist on their own again.
+    pub fn separate_artist(self: &Rc<Self>, name: &str) {
+        self.db.separate_artist(name);
+        self.reload_library();
+    }
+
     /// Remove a music folder. Its songs leave the library when the toast
     /// goes without Undo; the files themselves are never touched.
     pub fn remove_folder(self: &Rc<Self>, dir: PathBuf) {
@@ -681,10 +733,41 @@ fn leaving(tracks: &[Track], removed: &std::path::Path, remaining: &[PathBuf]) -
         .collect()
 }
 
+/// What a scan found, for the log: "Checked the music folders: 3 added,
+/// 1 removed (0.3 s)". The numbers: added, changed, removed, still
+/// downloading.
+fn scan_line(found: [usize; 4], seconds: f64) -> String {
+    let words = ["added", "changed", "removed", "still downloading"];
+    let parts: Vec<String> = found
+        .iter()
+        .zip(words)
+        .filter(|(n, _)| **n > 0)
+        .map(|(n, word)| format!("{n} {word}"))
+        .collect();
+    let what = if parts.is_empty() {
+        "nothing new".to_string()
+    } else {
+        parts.join(", ")
+    };
+    format!("Checked the music folders: {what} ({seconds:.1} s)")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::library::db::TrackRow;
+
+    #[test]
+    fn scans_are_told_in_plain_words() {
+        assert_eq!(
+            scan_line([0, 0, 0, 0], 0.31),
+            "Checked the music folders: nothing new (0.3 s)"
+        );
+        assert_eq!(
+            scan_line([3, 0, 1, 0], 2.0),
+            "Checked the music folders: 3 added, 1 removed (2.0 s)"
+        );
+    }
 
     #[test]
     fn removing_a_folder_takes_only_its_own_songs() {

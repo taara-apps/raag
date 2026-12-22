@@ -37,6 +37,12 @@ pub fn pill(icon_name: Option<&str>, text: &str, suggested: bool) -> gtk::Button
         .child(&content)
         .valign(gtk::Align::Center)
         .build();
+    // The padding GTK would give it without a child of its own.
+    b.add_css_class(if icon_name.is_some() {
+        "image-text-button"
+    } else {
+        "text-button"
+    });
     if suggested {
         b.add_css_class("suggested-action");
     }
@@ -62,7 +68,12 @@ fn play_button(
     size: i32,
     classes: &[&str],
 ) -> (gtk::Button, NowPaint) {
-    let b = icon_button("play", if size >= 56 { 20 } else { 16 }, "Play", classes);
+    let b = icon_button(
+        "play-filled",
+        if size >= 56 { 20 } else { 16 },
+        "Play",
+        classes,
+    );
     b.set_size_request(size, size);
     let (c, s) = (ctx.clone(), set.clone());
     b.connect_clicked(move |_| {
@@ -74,7 +85,14 @@ fn play_button(
         let Some(btn) = w.upgrade() else { return };
         let live = cur.is_some_and(|c| set.borrow().0.contains(&c));
         if let Some(img) = btn.child().and_downcast::<gtk::Image>() {
-            set_icon(&img, if live && playing { "pause" } else { "play" });
+            set_icon(
+                &img,
+                if live && playing {
+                    "pause"
+                } else {
+                    "play-filled"
+                },
+            );
         }
         let name = if live && playing { "Pause" } else { "Play" };
         btn.set_tooltip_text(Some(name));
@@ -167,7 +185,7 @@ pub fn download_button(ctx: &Rc<Ctx>, video_id: &str, title: &str, size: i32) ->
 }
 
 pub fn heading(title: &str, subtitle: Option<&str>) -> gtk::Box {
-    let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
     b.append(&label(title, &["section-title"]));
     if let Some(s) = subtitle {
         b.append(&label(s, &["dim-label", "caption-13"]));
@@ -179,7 +197,7 @@ pub fn grid(min_cols: u32) -> gtk::FlowBox {
     let g = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .homogeneous(true)
-        .row_spacing(26)
+        .row_spacing(24)
         .min_children_per_line(min_cols)
         .max_children_per_line(12)
         .valign(gtk::Align::Start)
@@ -188,7 +206,7 @@ pub fn grid(min_cols: u32) -> gtk::FlowBox {
     // Closer columns on small windows, so two still fit at 360 px.
     on_width(&g, |g, wide| {
         if let Some(g) = g.downcast_ref::<gtk::FlowBox>() {
-            g.set_column_spacing(if wide { 22 } else { 12 });
+            g.set_column_spacing(if wide { 24 } else { 12 });
         }
     });
     g
@@ -264,14 +282,14 @@ impl AlbumCard {
     pub fn new(ctx: &Rc<Ctx>, size: i32) -> Self {
         let cover = CoverThumb::new(size);
         cover.frame.add_css_class("card-cover");
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
         body.append(&cover.frame);
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(1)
-            .margin_top(6)
-            .margin_start(2)
-            .margin_end(2)
+            .spacing(0)
+            .margin_top(8)
+            .margin_start(0)
+            .margin_end(0)
             .build();
         let title = label("", &["card-title"]);
         title.set_max_width_chars(1);
@@ -315,8 +333,8 @@ impl AlbumCard {
         let (hp, paint) = play_button(ctx, plays.clone(), 44, &["osd", "circular", "hp"]);
         hp.set_halign(gtk::Align::End);
         hp.set_valign(gtk::Align::Start);
-        hp.set_margin_end(10);
-        hp.set_margin_top(size - 54);
+        hp.set_margin_end(8);
+        hp.set_margin_top(size - 52);
         root.add_overlay(&hp);
         AlbumCard {
             root,
@@ -341,7 +359,11 @@ impl AlbumCard {
             None => self.cover.set(None),
         }
         set_text(&self.title, &a.title);
-        set_text(&self.artist, &a.artist);
+        let by = match a.year {
+            Some(y) if note.is_none() => format!("{} · {y}", a.artist),
+            _ => a.artist.clone(),
+        };
+        set_text(&self.artist, &by);
         set_text(&self.note, note.unwrap_or(""));
         self.note.set_visible(note.is_some());
         self.open
@@ -377,14 +399,14 @@ impl MixCard {
             .width_request(size)
             .height_request(size)
             .build();
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
         body.append(&art);
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(1)
-            .margin_top(6)
-            .margin_start(2)
-            .margin_end(2)
+            .spacing(0)
+            .margin_top(8)
+            .margin_start(0)
+            .margin_end(0)
             .build();
         let title = label("", &["card-title"]);
         title.set_max_width_chars(1);
@@ -418,8 +440,8 @@ impl MixCard {
         let (hp, paint) = play_button(ctx, plays.clone(), 44, &["osd", "circular", "hp"]);
         hp.set_halign(gtk::Align::End);
         hp.set_valign(gtk::Align::Start);
-        hp.set_margin_end(10);
-        hp.set_margin_top(size - 54);
+        hp.set_margin_end(8);
+        hp.set_margin_top(size - 52);
         root.add_overlay(&hp);
         MixCard {
             root,
@@ -469,7 +491,7 @@ impl ArtistCard {
         cover.frame.set_halign(gtk::Align::Center);
         let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
         body.append(&cover.frame);
-        let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let name = gtk::Label::builder()
             .css_classes(["card-title"])
             .ellipsize(gtk::pango::EllipsizeMode::End)
@@ -492,6 +514,16 @@ impl ArtistCard {
             let n = sh.borrow().clone();
             c.ui().show_artist(&c, &n);
         });
+        let (c, sh) = (ctx.clone(), shown.clone());
+        super::menus::attach(
+            &root,
+            Rc::new(move || {
+                let lib = c.lib.borrow();
+                let a = lib.artist(&sh.borrow())?;
+                let first = a.tracks.first().and_then(|id| lib.get(*id));
+                Some(super::menus::artist(&a.name, &a.tracks, first))
+            }),
+        );
         ArtistCard {
             root,
             cover,
@@ -506,7 +538,7 @@ impl ArtistCard {
             .first()
             .and_then(|id| ctx.lib.borrow().get(*id).cloned())
         {
-            Some(t) => self.cover.load(ctx, &t),
+            Some(t) => ctx.show_artist_picture(&self.cover, name, Some(&t)),
             None => self.cover.set(None),
         }
         set_text(&self.name, name);
@@ -661,9 +693,9 @@ impl SongRow {
             move || sh.borrow().as_ref().map(|t| t.id)
         };
         let line = gtk::Box::builder()
-            .spacing(14)
-            .margin_start(14)
-            .margin_end(10)
+            .spacing(12)
+            .margin_start(8)
+            .margin_end(8)
             .margin_top(8)
             .margin_bottom(8)
             .build();
@@ -730,7 +762,7 @@ impl SongRow {
         let q = icon_button(
             "add-queue",
             16,
-            "Add to queue",
+            "Add to Queue",
             &["flat", "circular", "ract", "wide-only"],
         );
         q.set_size_request(36, 36);
@@ -743,7 +775,7 @@ impl SongRow {
             c.add_to_queue(&[id], &format!("“{title}”"));
         });
         line.append(&q);
-        let len = label("", &["dim-label", "numeric"]);
+        let len = label("", &["dim-label", "numeric", "caption"]);
         len.set_width_chars(5);
         len.set_xalign(1.0);
         line.append(&len);
@@ -867,6 +899,57 @@ pub struct SongListView {
     pub view: gtk::ListView,
     store: gio::ListStore,
     ids: Rc<RefCell<Rc<Vec<i64>>>>,
+    /// SelectionMode: what's chosen. The view uses it only while choosing.
+    plain: gtk::NoSelection,
+    chosen: gtk::MultiSelection,
+}
+
+/// Songs on phones: tap to choose, while choosing.
+impl super::selection::Selectable for SongListView {
+    fn set_selecting(&self, on: bool) {
+        // Changing the model starts the list at its top: go back.
+        let at = self.view.vadjustment();
+        let was = at.as_ref().map_or(0.0, |a| a.value());
+        self.chosen.unselect_all();
+        // With one click to play, pointing at a song would select it.
+        self.view.set_single_click_activate(!on);
+        if on {
+            self.view.set_model(Some(&self.chosen));
+        } else {
+            self.view.set_model(Some(&self.plain));
+        }
+        if let Some(a) = at {
+            glib::idle_add_local_once(move || a.set_value(was));
+        }
+    }
+
+    fn select_all(&self) {
+        self.chosen.select_all();
+    }
+
+    fn selected_songs(&self) -> Vec<i64> {
+        let ids = self.ids();
+        super::selection::positions(&self.chosen.selection())
+            .into_iter()
+            .filter_map(|p| ids.get(p as usize).copied())
+            .collect()
+    }
+
+    fn n_selected(&self) -> u32 {
+        self.chosen.selection().size() as u32
+    }
+
+    fn on_changed(&self, f: Box<dyn Fn(u32)>) {
+        self.chosen
+            .connect_selection_changed(move |m, _, _| f(m.selection().size() as u32));
+    }
+
+    #[cfg(feature = "devtools")]
+    fn choose(&self, positions: &[u32]) {
+        for p in positions {
+            self.chosen.select_item(*p, false);
+        }
+    }
 }
 
 impl SongListView {
@@ -905,6 +988,8 @@ impl SongListView {
                 .get(i)
                 .and_then(|id| c.lib.borrow().get(*id).cloned());
             if let (Some(t), Some(row)) = (t, r.borrow().get(&slot(item))) {
+                // Its place, for choosing (see below).
+                row.line.set_widget_name(&i.to_string());
                 crate::debug::timed_quiet("bind: song row", || row.fill(&c, &t, i));
             }
         });
@@ -915,20 +1000,21 @@ impl SongListView {
             }
         });
         // One section spanning every song gives the list a single header.
-        let model = match header {
+        let model: gio::ListModel = match header {
             Some(_) => {
                 let one = gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal);
-                gtk::NoSelection::new(Some(
-                    gtk::SortListModel::builder()
-                        .model(&store)
-                        .section_sorter(&one)
-                        .build(),
-                ))
+                gtk::SortListModel::builder()
+                    .model(&store)
+                    .section_sorter(&one)
+                    .build()
+                    .upcast()
             }
-            None => gtk::NoSelection::new(Some(store.clone())),
+            None => store.clone().upcast(),
         };
+        let plain = gtk::NoSelection::new(Some(model.clone()));
+        let chosen = gtk::MultiSelection::new(Some(model));
         let view = gtk::ListView::builder()
-            .model(&model)
+            .model(&plain)
             .factory(&factory)
             .single_click_activate(true)
             .css_classes(["track-list"])
@@ -954,10 +1040,41 @@ impl SongListView {
             let ids = i3.borrow().clone();
             c.play_or_toggle(&ids, pos as usize, &src);
         });
+        // While choosing, a click anywhere on a row chooses it or not.
+        let click = gtk::GestureClick::builder().button(1).build();
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let sel = chosen.clone();
+        click.connect_pressed(move |g, _, x, y| {
+            let Some(view) = g.widget().and_downcast::<gtk::ListView>() else {
+                return;
+            };
+            if view.model().as_ref() != Some(sel.upcast_ref()) {
+                return;
+            }
+            let mut w = view.pick(x, y, gtk::PickFlags::DEFAULT);
+            while let Some(cur) = w {
+                if cur.css_name() == "row" {
+                    let pos = cur.first_child().and_then(|l| l.widget_name().parse().ok());
+                    if let Some(pos) = pos {
+                        g.set_state(gtk::EventSequenceState::Claimed);
+                        if sel.is_selected(pos) {
+                            sel.unselect_item(pos);
+                        } else {
+                            sel.select_item(pos, false);
+                        }
+                    }
+                    return;
+                }
+                w = cur.parent();
+            }
+        });
+        view.add_controller(click);
         SongListView {
             view,
             store,
             ids: i2,
+            plain,
+            chosen,
         }
     }
 
@@ -1018,13 +1135,22 @@ impl<T: 'static> CardGrid<T> {
                 .child(&w)
                 .halign(gtk::Align::Center)
                 .build();
+            // The first column starts where every page does; on small
+            // windows the two columns share the space evenly.
+            on_width(&card, |card, wide| {
+                card.set_halign(if wide {
+                    gtk::Align::Start
+                } else {
+                    gtk::Align::Center
+                });
+            });
             let check = gtk::CheckButton::builder()
                 .can_focus(false)
                 .can_target(false)
                 .halign(gtk::Align::Start)
                 .valign(gtk::Align::Start)
-                .margin_top(10)
-                .margin_start(10)
+                .margin_top(8)
+                .margin_start(8)
                 .visible(on.get())
                 .css_classes(["selection-mode", "card-check"])
                 .build();
@@ -1087,7 +1213,8 @@ impl<T: 'static> CardGrid<T> {
             .model(&selection)
             .factory(&factory)
             .min_columns(2)
-            // GTK pre-builds up to 30 rows × columns; never more than ~7 fit.
+            // GTK pre-builds up to 30 rows × columns, so this only grows with
+            // the window (see `fit`).
             .max_columns(7)
             .css_classes(["card-gridview"])
             .build();
@@ -1098,6 +1225,15 @@ impl<T: 'static> CardGrid<T> {
             selection,
             selecting,
             checks,
+        }
+    }
+
+    /// As many columns as fit in `width`.
+    pub fn fit(&self, width: i32) {
+        // A 160 px card, the gap beside it, and the page's edges.
+        let columns = ((width - 32) / 176).clamp(7, 18) as u32;
+        if self.view.max_columns() != columns {
+            self.view.set_max_columns(columns);
         }
     }
 
@@ -1257,13 +1393,15 @@ pub fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-pub fn minutes(ctx: &Ctx, ids: &[i64]) -> u64 {
+/// How long these songs take together.
+pub fn total_length(ctx: &Ctx, ids: &[i64]) -> String {
     let lib = ctx.lib.borrow();
-    ids.iter()
+    let ms = ids
+        .iter()
         .filter_map(|id| lib.get(*id))
         .map(|t| t.duration_ms)
-        .sum::<u64>()
-        / 60_000
+        .sum::<u64>();
+    super::common::fmt_length(ms)
 }
 
 mod tall_imp {
@@ -1448,7 +1586,7 @@ mod record_imp {
                 &line,
                 &gdk::RGBA::new(1.0, 1.0, 1.0, 0.12),
             );
-            let label = adw::StyleManager::default().accent_color_rgba();
+            let label = crate::ui::ink();
             s.append_fill(&circle(r * 0.34), gsk::FillRule::Winding, &label);
             s.append_fill(&circle((r * 0.06).max(1.0)), gsk::FillRule::Winding, &vinyl);
         }
@@ -1471,10 +1609,10 @@ pub fn record_art(size: i32) -> gtk::Widget {
     r.set_valign(gtk::Align::Center);
     r.set_hexpand(false);
     r.add_css_class("record");
-    // The label is the accent colour: repaint when it changes.
+    // The label is ink: repaint when the style turns light or dark.
     let w = r.downgrade();
     let handler = std::rc::Rc::new(std::cell::RefCell::new(None::<gtk::glib::SignalHandlerId>));
-    let id = adw::StyleManager::default().connect_accent_color_notify(move |_| {
+    let id = adw::StyleManager::default().connect_dark_notify(move |_| {
         if let Some(r) = w.upgrade() {
             r.queue_draw();
         }

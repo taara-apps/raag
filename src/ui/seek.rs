@@ -1,6 +1,7 @@
 //! The seek bar in its moods: Line (a plain line with a dot), Squiggle (a
 //! wave that flows while playing and flattens on pause), Live bars (the
-//! real spectrum), Comet.
+//! real spectrum), Comet, Song Shape (how loud the song is all along, with
+//! a dot where each chorus begins).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,6 +13,7 @@ use gtk::{gdk, glib, graphene, gsk};
 use super::common::fmt_time;
 use super::vibe::{BARS, Vibe};
 use crate::app::ProgressStyle;
+use crate::library::shape::Shape;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Variant {
@@ -20,6 +22,11 @@ pub enum Variant {
     Bar,
     /// Large, white, in Now Playing.
     Hero,
+}
+
+/// Styles that only change as the song moves on.
+fn still(s: ProgressStyle) -> bool {
+    matches!(s, ProgressStyle::Line | ProgressStyle::Shape)
 }
 
 type SeekFn = Box<dyn Fn(f64)>;
@@ -42,6 +49,10 @@ mod imp {
         pub amp: Cell<f32>,
         pub phase: Cell<f32>,
         pub last: Cell<i64>,
+        /// The song's shape, the bars last made of it, and its choruses (ms).
+        pub shape: RefCell<Option<Rc<Shape>>>,
+        pub bars: RefCell<Vec<f32>>,
+        pub marks: RefCell<Vec<u64>>,
         pub on_seek: RefCell<Option<SeekFn>>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
     }
@@ -60,6 +71,9 @@ mod imp {
                 amp: Cell::new(0.0),
                 phase: Cell::new(0.0),
                 last: Cell::new(0),
+                shape: RefCell::default(),
+                bars: RefCell::default(),
+                marks: RefCell::default(),
                 on_seek: RefCell::new(None),
                 tick: RefCell::new(None),
             }
@@ -100,15 +114,15 @@ mod imp {
             let x = w * frac;
             let cy = h / 2.0;
             let fg = obj.color();
-            // Glows only with Album Colours; in Now Playing the bar takes
-            // the text colour (white over the album backdrop).
+            // Ink, like every control. With Album Colours it glows, and in
+            // Now Playing it's white over the album's backdrop.
             let album = crate::ui::album_colours();
-            let played = if hero { fg } else { accent(&vibe) };
+            let played = if hero && album { fg } else { accent(&vibe) };
             let trough = gdk::RGBA::new(
                 fg.red(),
                 fg.green(),
                 fg.blue(),
-                if hero { 0.24 } else { 0.16 },
+                if hero && album { 0.24 } else { 0.18 },
             );
             let pill = |s: &gtk::Snapshot, r: graphene::Rect, c: &gdk::RGBA| {
                 s.push_rounded_clip(&gsk::RoundedRect::from_rect(r, r.height() / 2.0));
@@ -119,6 +133,8 @@ mod imp {
             // Live bars are all movement: reduced motion gets the line.
             let style = match self.style.get() {
                 ProgressStyle::Live if !vibe.motion.get() => ProgressStyle::Line,
+                // Not heard yet, or a stream.
+                ProgressStyle::Shape if self.shape.borrow().is_none() => ProgressStyle::Line,
                 style => style,
             };
             match style {
@@ -184,7 +200,7 @@ mod imp {
                                 14.0,
                             );
                         }
-                        pill(s, knob, &fg);
+                        pill(s, knob, &played);
                     }
                 }
                 ProgressStyle::Live => {
@@ -202,6 +218,31 @@ mod imp {
                         let bx = i as f32 * (bw + gap);
                         let c = if bx + bw / 2.0 <= x { &played } else { &trough };
                         pill(s, graphene::Rect::new(bx, cy - bh / 2.0, bw, bh), c);
+                    }
+                }
+                ProgressStyle::Shape => {
+                    let (bw, gap) = if hero { (3.0, 2.0) } else { (2.0, 2.0) };
+                    let n = ((w + gap) / (bw + gap)).floor().max(1.0) as usize;
+                    let mut bars = self.bars.borrow_mut();
+                    if bars.len() != n
+                        && let Some(shape) = self.shape.borrow().as_ref()
+                    {
+                        *bars = shape.bars(n);
+                    }
+                    // Room above for the dots.
+                    let dot = if hero { 5.0 } else { 3.0 };
+                    let tall = h - 2.0 * (dot + 1.0);
+                    for (i, v) in bars.iter().enumerate() {
+                        let bh = (tall * (0.12 + 0.88 * v)).max(bw);
+                        let bx = i as f32 * (bw + gap);
+                        let c = if bx + bw / 2.0 <= x { &played } else { &trough };
+                        pill(s, graphene::Rect::new(bx, cy - bh / 2.0, bw, bh), c);
+                    }
+                    let duration = self.duration.get() as f32;
+                    for at in self.marks.borrow().iter().filter(|_| duration > 0.0) {
+                        let mx = (w * *at as f32 / duration).clamp(dot / 2.0, w - dot / 2.0);
+                        let r = graphene::Rect::new(mx - dot / 2.0, 0.0, dot, dot);
+                        pill(s, r, &played);
                     }
                 }
                 ProgressStyle::Comet => {
@@ -262,10 +303,10 @@ mod imp {
     }
 
     /// Same formula as the CSS accent (`oklch(from tint .68 .17 h)`), or
-    /// the system accent colour when colours don't follow the music.
+    /// ink when colours don't follow the music.
     pub fn accent(v: &Vibe) -> gdk::RGBA {
         if !v.match_colors.get() {
-            return adw::StyleManager::default().accent_color_rgba();
+            return crate::ui::ink();
         }
         let c = crate::color::tint(v.palette().accent, 0.68, 0.17);
         gdk::RGBA::new(c[0], c[1], c[2], 1.0)
@@ -450,6 +491,19 @@ impl Seek {
         }
     }
 
+    pub fn set_shape(&self, shape: Option<Rc<Shape>>) {
+        let imp = self.imp();
+        imp.shape.replace(shape);
+        imp.bars.borrow_mut().clear();
+        self.queue_draw();
+    }
+
+    /// Where the chorus begins, each time (ms).
+    pub fn set_marks(&self, at: &[u64]) {
+        self.imp().marks.replace(at.to_vec());
+        self.queue_draw();
+    }
+
     pub fn set_style(&self, s: ProgressStyle) {
         self.imp().style.set(s);
         self.queue_draw();
@@ -457,13 +511,10 @@ impl Seek {
     }
 
     /// Animated styles tick while music plays (and while the wave settles
-    /// after a pause); the plain line only redraws when the position moves.
+    /// after a pause); the still ones only redraw when the position moves.
     fn ensure_tick(&self) {
         let imp = self.imp();
-        if imp.tick.borrow().is_some()
-            || !self.is_mapped()
-            || imp.style.get() == ProgressStyle::Line
-        {
+        if imp.tick.borrow().is_some() || !self.is_mapped() || still(imp.style.get()) {
             return;
         }
         imp.last.set(0);
@@ -504,7 +555,7 @@ impl Seek {
                     .borrow()
                     .as_ref()
                     .is_some_and(|v| v.energy.get() > 0.002);
-            let keep = imp.style.get() != ProgressStyle::Line
+            let keep = !still(imp.style.get())
                 && ((playing && motion) || (amp - new_amp).abs() > 0.001 || (live_decay && motion));
             // In step with the other animations, 30 times a second.
             let due = imp.vibe.borrow().as_ref().is_none_or(|v| v.frame_due(now));

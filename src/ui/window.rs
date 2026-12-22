@@ -11,6 +11,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use super::backdrop::{Backdrop, Mode};
+use super::bigtitle::BigTitle;
 use super::gestures;
 use super::home::HomePage;
 use super::nowplaying::NowPlaying;
@@ -38,7 +39,7 @@ fn section_title(key: &str) -> &'static str {
         "albums" => "Albums",
         "artists" => "Artists",
         "favs" => "Favourites",
-        _ => "All Songs",
+        _ => "Songs",
     }
 }
 
@@ -61,6 +62,8 @@ struct Nav {
     pages: RefCell<Vec<(String, adw::WindowTitle)>>,
     counter: Cell<u32>,
     searching: Cell<bool>,
+    /// The search on screen has results.
+    found: Cell<bool>,
 }
 
 impl Nav {
@@ -77,7 +80,10 @@ impl Nav {
                 "all" => plural(lib.visible().count(), "song"),
                 "albums" => plural(lib.albums.len(), "album"),
                 "artists" => plural(lib.artists.len(), "artist"),
-                "mixes" => plural(ctx.mixes.borrow().len(), "mix"),
+                "mixes" => match ctx.mixes.borrow().len() {
+                    1 => "1 mix".to_string(),
+                    n => format!("{n} mixes"),
+                },
                 _ => String::new(),
             }
         };
@@ -239,6 +245,24 @@ fn title_when_scrolled(
 /// Seconds out of sight before a section frees its cards and covers.
 const UNLOAD_SECS: u32 = 30;
 
+/// The row of a dialog called `title`.
+fn find_row(w: &gtk::Widget, title: &str) -> Option<adw::PreferencesRow> {
+    use adw::prelude::PreferencesRowExt;
+    if let Some(r) = w.downcast_ref::<adw::PreferencesRow>()
+        && r.title().replace('_', "") == title
+    {
+        return Some(r.clone());
+    }
+    let mut c = w.first_child();
+    while let Some(x) = c {
+        if let Some(found) = find_row(&x, title) {
+            return Some(found);
+        }
+        c = x.next_sibling();
+    }
+    None
+}
+
 /// "Support Taara" on About's first page, under Report an Issue, looking
 /// like its neighbours. AdwAboutDialog has no place for it there, so it
 /// goes into the dialog's own list (call it once the dialog is shown: its
@@ -246,21 +270,6 @@ const UNLOAD_SECS: u32 = 30;
 /// it falls back to a link under Details.
 fn support_row(about: &adw::AboutDialog) {
     use adw::prelude::PreferencesRowExt;
-    fn find_row(w: &gtk::Widget, title: &str) -> Option<adw::PreferencesRow> {
-        if let Some(r) = w.downcast_ref::<adw::PreferencesRow>()
-            && r.title().replace('_', "") == title
-        {
-            return Some(r.clone());
-        }
-        let mut c = w.first_child();
-        while let Some(x) = c {
-            if let Some(found) = find_row(&x, title) {
-                return Some(found);
-            }
-            c = x.next_sibling();
-        }
-        None
-    }
     let url = crate::config::DONATE_URL;
     let issue = find_row(about.upcast_ref(), "Report an Issue");
     let Some((issue, list)) =
@@ -305,8 +314,79 @@ fn support_row(about: &adw::AboutDialog) {
     list.insert(&row, issue.index() + 1);
 }
 
+/// Every widget under `w` (and `w`) that `f` says yes to.
+fn find_all(w: &gtk::Widget, f: &dyn Fn(&gtk::Widget) -> bool) -> Vec<gtk::Widget> {
+    let mut found = Vec::new();
+    let mut todo = vec![w.clone()];
+    while let Some(w) = todo.pop() {
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            c = x.next_sibling();
+            todo.push(x);
+        }
+        if f(&w) {
+            found.push(w);
+        }
+    }
+    found
+}
+
+/// About's What's New, as a timeline of every release. About's own page of
+/// plain text stays if this libadwaita has it elsewhere.
+fn releases_page(about: &adw::AboutDialog) {
+    let pages = find_all(about.upcast_ref(), &|w| w.is::<adw::NavigationView>());
+    let page = pages
+        .iter()
+        .filter_map(|w| w.downcast_ref::<adw::NavigationView>())
+        .find_map(|v| v.find_page("whatsnew"));
+    let xml = gio::resources_lookup_data(
+        &format!("{}/metainfo.xml", crate::config::RESOURCES),
+        gio::ResourceLookupFlags::NONE,
+    );
+    if let (Some(page), Ok(xml)) = (page, xml) {
+        let xml = String::from_utf8_lossy(&xml);
+        page.set_child(Some(&super::whatsnew::page(&xml)));
+    }
+}
+
+/// Make About as tall as its first page, so nothing in it has to scroll
+/// (unless the window itself is shorter).
+fn show_all_rows(about: &adw::AboutDialog) {
+    let first = find_all(about.upcast_ref(), &|w| w.has_css_class("main-page"));
+    let Some(child) = first
+        .first()
+        .and_then(|w| w.downcast_ref::<gtk::ScrolledWindow>())
+        .and_then(|s| s.child())
+    else {
+        return;
+    };
+    let rows = child
+        .measure(gtk::Orientation::Vertical, about.content_width())
+        .1;
+    // The header bar, and a little to breathe.
+    about.set_content_height(rows + 46 + 8);
+}
+
+/// Line up the Shortcuts window: every key cap as tall as the next, and no
+/// buttons that jump between its sections, as it's one short page.
+fn tidy_shortcuts(dialog: &adw::ShortcutsDialog) {
+    let all = find_all(dialog.upcast_ref(), &|w| {
+        w.has_css_class("keycap") || w.has_css_class("navigation-box")
+    });
+    for w in all {
+        if w.has_css_class("keycap") {
+            w.set_valign(gtk::Align::Center);
+            continue;
+        }
+        // The group made for them, or it leaves a gap.
+        match w.ancestor(adw::PreferencesGroup::static_type()) {
+            Some(group) => group.set_visible(false),
+            None => w.set_visible(false),
+        }
+    }
+}
+
 /// The sidebar's width range (window.blp's split view).
-const SIDEBAR_MIN: f64 = 180.0;
 const SIDEBAR_MAX: f64 = 280.0;
 
 /// Show or hide for real: GTK keeps restyling widgets that are only
@@ -327,10 +407,18 @@ fn with_aura(ctx: &Ctx, page: &impl IsA<gtk::Widget>) -> gtk::Overlay {
     o
 }
 
+/// One change Ctrl+Z can take back. `spent` once its toast's button did.
+struct Undo {
+    spent: Rc<Cell<bool>>,
+    run: Box<dyn Fn()>,
+}
+
 pub struct Ui {
     pub window: adw::ApplicationWindow,
     /// Problems you need to act on (Banner).
-    banner: adw::Banner,
+    banner: super::notice::Notice,
+    /// What Ctrl+Z takes back, newest last.
+    undos: RefCell<Vec<Undo>>,
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     search_entry: gtk::SearchEntry,
     scope: adw::ToggleGroup,
@@ -356,17 +444,28 @@ pub struct Ui {
     /// usual one while choosing, its title, the action bar, and what's
     /// being chosen in.
     select_button: gtk::Button,
+    merge_button: gtk::Button,
     header: adw::HeaderBar,
     select_header: adw::HeaderBar,
     select_title: adw::WindowTitle,
     select_bar: gtk::ActionBar,
+    /// Between phone and desktop, the sidebar is this strip of icons.
+    rail: super::rail::Rail,
+    /// Phones: the big names of the top page, and of Library and Playlists.
+    big: BigTitle,
+    side_big: BigTitle,
+    chips: super::search::Chips,
+    /// How much of the page the floating bars cover, and the CSS that says so.
+    under: Cell<i32>,
+    under_css: gtk::CssProvider,
     selecting: RefCell<Option<Rc<dyn super::selection::Selectable>>>,
     /// Pushing a page from search results (Show All): keep the search.
     keep_search: Cell<bool>,
-    pub split: adw::NavigationSplitView,
+    pub split: adw::OverlaySplitView,
+    sidebar_page: adw::NavigationPage,
+    /// Phones: Home, Search, Library and Playlists at the bottom.
+    orbit: super::orbit::Orbit,
     sidebar_toggle: gtk::Button,
-    /// The sidebar opening or closing (wide windows).
-    sidebar_anim: RefCell<Option<adw::TimedAnimation>>,
     /// Scanning, downloads and library tools.
     progress: Progress,
     /// Runs the open search again (lyrics search finished building).
@@ -386,14 +485,13 @@ pub struct Ui {
 
 impl Ui {
     /// Show a problem under the header bar until the next good scan.
-    pub fn show_problem(&self, text: &str) {
-        crate::log::warn(text);
-        self.banner.set_title(&glib::markup_escape_text(text));
-        self.banner.set_revealed(true);
+    pub fn show_problem(&self, title: &str, body: &str) {
+        crate::log::warn(&format!("{title}: {body}"));
+        self.banner.show(title, body);
     }
 
     pub fn clear_problem(&self) {
-        self.banner.set_revealed(false);
+        self.banner.hide();
     }
 
     pub fn toast(&self, text: &str) {
@@ -408,7 +506,56 @@ impl Ui {
             .map(|(_, text, _)| text.to_string())
             .unwrap_or_else(|_| title.to_string());
         crate::log::info(&format!("toast: {plain}"));
+        self.remember_undo(&toast);
         self.toasts.add_toast(toast)
+    }
+
+    /// A toast's Undo is also on Ctrl+Z, after the toast has gone too.
+    pub fn remember_undo(&self, toast: &adw::Toast) {
+        if toast.button_label().as_deref() != Some("Undo") {
+            return;
+        }
+        let spent: Rc<Cell<bool>> = Rc::default();
+        let s = spent.clone();
+        toast.connect_button_clicked(move |_| s.set(true));
+        let t = toast.clone();
+        self.push_undo(Undo {
+            spent,
+            run: Box::new(move || {
+                t.emit_by_name::<()>("button-clicked", &[]);
+                t.dismiss();
+            }),
+        });
+    }
+
+    /// Ctrl+Z can take back something that shows no toast (a drag).
+    pub fn can_undo(&self, run: impl Fn() + 'static) {
+        self.push_undo(Undo {
+            spent: Rc::default(),
+            run: Box::new(run),
+        });
+    }
+
+    fn push_undo(&self, undo: Undo) {
+        const KEPT: usize = 30;
+        let mut list = self.undos.borrow_mut();
+        list.push(undo);
+        if list.len() > KEPT {
+            list.remove(0);
+        }
+    }
+
+    /// Ctrl+Z: the newest change that hasn't been taken back already.
+    pub fn undo(&self) {
+        loop {
+            // Let go of the list first: undoing may add to it.
+            let last = self.undos.borrow_mut().pop();
+            match last {
+                Some(u) if u.spent.get() => {}
+                Some(u) => return (u.run)(),
+                None => return,
+            }
+        }
     }
 
     /// The library scan: how far along, or `None` when it's done.
@@ -673,6 +820,20 @@ impl Ui {
         }
     }
 
+    fn run_search(&self) {
+        let run = self.search_again.borrow().clone();
+        if let Some(f) = run {
+            f();
+        }
+    }
+
+    /// The search on screen found something: keep it for next time.
+    fn remember_search(&self, ctx: &Ctx) {
+        if self.nav.found.get() {
+            super::search::remember(ctx, &self.search_entry.text());
+        }
+    }
+
     /// Ctrl+F: search covers the whole library, so it opens on the top page.
     pub fn toggle_search(&self) {
         if self.search_btn.is_active() {
@@ -687,6 +848,7 @@ impl Ui {
     pub fn set_modes(&self, ctx: &Ctx) {
         self.bar.set_modes(ctx);
         self.np.set_modes(ctx);
+        set_mode_actions(ctx);
     }
 
     pub fn set_progress_style(&self, s: ProgressStyle) {
@@ -696,7 +858,7 @@ impl Ui {
 
     pub fn set_track(&self, ctx: &Rc<Ctx>, t: Option<&Track>) {
         // Taara: never show an empty player.
-        self.np_rev.set_reveal_bottom_bar(t.is_some());
+        self.show_bar(t.is_some());
         crate::debug::timed("track: bar", || self.bar.set_track(ctx, t));
         crate::debug::timed("track: now playing", || self.np.set_track(ctx, t));
     }
@@ -709,6 +871,9 @@ impl Ui {
     pub fn set_position(&self, pos: u64, dur: u64) {
         self.bar.set_position(pos, dur);
         self.np.set_position(pos, dur);
+        if self.np.wants_lines() {
+            self.np.set_lines(self.bar.lines_at(pos));
+        }
     }
 
     /// Test runs: (full player open, bar showing).
@@ -718,10 +883,15 @@ impl Ui {
     }
 
     pub fn open_np(&self, tab: Option<&str>) {
-        if let Some(t) = tab {
-            self.np.set_tab(t);
-        }
+        self.np.open_at(tab);
         self.np_rev.set_open(true);
+    }
+
+    /// Escape: from a phone's lyrics or queue to the player, then out.
+    pub fn np_back(&self) {
+        if !self.np.back() {
+            self.close_np();
+        }
     }
 
     pub fn close_np(&self) {
@@ -744,6 +914,11 @@ impl Ui {
     #[cfg(feature = "devtools")]
     pub fn albums_scroller(&self) -> Option<gtk::ScrolledWindow> {
         Some(self.albums.root.clone())
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn chips(&self) -> &super::search::Chips {
+        &self.chips
     }
 
     /// Snapshot runs: type a query into search (optionally on YouTube Music).
@@ -843,6 +1018,8 @@ impl Ui {
     pub fn update_select_button(&self) {
         let can = self.selectable().is_some() && self.selecting.borrow().is_none();
         self.select_button.set_visible(can);
+        self.merge_button
+            .set_visible(self.nav.visible_root() == Some("artists"));
     }
 
     pub fn is_selecting(&self) -> bool {
@@ -863,6 +1040,9 @@ impl Ui {
         self.select_header.set_visible(true);
         self.select_bar.set_visible(true);
         self.select_bar.set_revealed(true);
+        self.window.add_css_class("selecting");
+        // On phones the actions take the place of the way around.
+        self.orbit.root.set_visible(false);
         self.update_select_button();
         set_selection_actions(app, true);
     }
@@ -877,6 +1057,10 @@ impl Ui {
         self.header.set_visible(true);
         self.select_bar.set_revealed(false);
         self.select_bar.set_visible(false);
+        self.window.remove_css_class("selecting");
+        self.orbit
+            .root
+            .set_visible(self.layout.get().is_some_and(|l| l[1]));
         self.update_select_button();
         set_selection_actions(app, false);
     }
@@ -909,10 +1093,56 @@ impl Ui {
             .unwrap_or_default()
     }
 
-    /// On narrow windows the sidebar is a page of its own: leave it.
+    /// Which title the top page has: on phones its name in big letters
+    /// until it scrolls, else the header bar's. Favourites has its own.
+    fn sync_title(&self, ctx: &Ctx) {
+        let phone = self.layout.get().is_some_and(|l| l[1]);
+        let root = self.nav.visible_root();
+        let own = root == Some("favs") && !ctx.fav_ids().is_empty();
+        self.big
+            .turn(phone && root.is_some() && !own && !self.search_btn.is_active());
+        let a = match root {
+            Some("home") => Some(self.home.root.vadjustment()),
+            Some("mixes") => Some(self.mixes.root.vadjustment()),
+            Some("albums") => Some(self.albums.root.vadjustment()),
+            Some("artists") => Some(self.artists.root.vadjustment()),
+            Some("all") => self.songs.scroller().map(|s| s.vadjustment()),
+            Some(_) => self.favs.scroller().map(|s| s.vadjustment()),
+            None => None,
+        };
+        if let Some(a) = a {
+            self.big.follow(&a);
+            if own {
+                // Until the page's own title has gone by.
+                self.header.set_show_title(a.value() > 240.0);
+            } else if !phone {
+                self.header.set_show_title(true);
+            }
+        } else {
+            self.header.set_show_title(true);
+        }
+        self.side_big
+            .turn(phone && self.sidebar.part().is_some() && self.split.is_collapsed());
+        self.side_big.follow(&self.sidebar.root.vadjustment());
+    }
+
+    /// Phones: pages run on under the bars at the bottom, and leave this
+    /// much room at their end.
+    fn room_for_bars(&self) {
+        let phone = self.layout.get().is_some_and(|l| l[1]);
+        let h = self.np_rev.bottom_bar_height();
+        self.split.set_margin_bottom(if phone { 0 } else { h });
+        let under = if phone { h } else { 0 };
+        if self.under.replace(under) != under {
+            self.under_css
+                .load_from_string(&format!("window {{ --bars: {under}px; }}"));
+        }
+    }
+
+    /// Below 900 px the sidebar lies over the page: put it away.
     fn show_content(&self) {
         if self.split.is_collapsed() {
-            self.split.set_show_content(true);
+            self.split.set_show_sidebar(false);
         }
     }
 
@@ -932,10 +1162,10 @@ impl Ui {
         // The same two controls as the top page: the main menu, and search
         // (which covers the whole library, so it returns to the top page).
         let menu = gtk::MenuButton::builder()
-            .icon_name("open-menu-symbolic")
             .tooltip_text("Main Menu")
             .menu_model(&sidebar::main_menu())
             .build();
+        super::menus::hamburger(&menu);
         menu.update_property(&[gtk::accessible::Property::Label("Main Menu")]);
         let search = gtk::Button::builder()
             .icon_name("system-search-symbolic")
@@ -1061,6 +1291,22 @@ impl Ui {
         }
     }
 
+    /// Artist `name` was merged: their page, if it's open, makes way for the
+    /// one their songs are on now.
+    pub fn artist_merged(&self, ctx: &Rc<Ctx>, name: &str, into: Option<&str>) {
+        let open = self
+            .nav
+            .view
+            .visible_page()
+            .is_some_and(|p| p != self.nav.root_page && p.title() == name);
+        if open {
+            self.nav.view.pop();
+            if let Some(into) = into {
+                self.show_artist(ctx, into);
+            }
+        }
+    }
+
     pub fn show_artist(&self, ctx: &Rc<Ctx>, name: &str) {
         if let Some((w, t, s)) = pages::artist_page(ctx, name) {
             self.push(ctx, w, t, s);
@@ -1132,93 +1378,135 @@ impl Ui {
     /// The sections and counts chosen in "Customize Sidebar".
     pub fn apply_sidebar_prefs(&self, ctx: &Rc<Ctx>) {
         self.sidebar.apply_prefs(ctx);
+        self.rail.apply_prefs(ctx);
         ctx.load_youtube_sidebar();
     }
 
-    /// The sidebar is collapsed into a page on narrow windows, and when
-    /// you've hidden it (F9).
+    /// 900 px and wider: the sidebar beside the page, unless you've hidden
+    /// it (F9). 600 to 899: a strip of icons, and F9 or Playlists slides the
+    /// rest over the page. Under 600 it fills the window, opened by the bar
+    /// at the bottom.
     fn apply_collapse(&self, ctx: &Ctx) {
-        self.apply_collapse_animated(ctx, false);
-    }
-
-    /// Collapse or bring back the sidebar for the window's width and the
-    /// Hide Sidebar setting. `animate`: in a wide window, the sidebar's
-    /// width eases to nothing (or back out) first (AdwTimedAnimation, so
-    /// reduced motion makes it at once).
-    fn apply_collapse_animated(&self, ctx: &Ctx, animate: bool) {
-        use adw::prelude::*;
-        let narrow = self.layout.get().is_some_and(|l| l[1]);
-        let collapsed = narrow || ctx.prefs.bool("sidebar-hidden");
-        if let Some(a) = self.sidebar_anim.take() {
-            a.skip();
+        let [medium, phone, ..] = self.layout.get().unwrap_or_default();
+        self.split.set_collapsed(medium);
+        self.split.set_enable_show_gesture(medium && !phone);
+        self.split.set_enable_hide_gesture(medium && !phone);
+        let (fraction, max) = if phone {
+            (1.0, 10_000.0)
+        } else {
+            (0.25, SIDEBAR_MAX)
+        };
+        self.split.set_max_sidebar_width(max);
+        self.split.set_sidebar_width_fraction(fraction);
+        self.split
+            .set_show_sidebar(!medium && !ctx.prefs.bool("sidebar-hidden"));
+        self.sidebar_toggle.set_visible(!medium);
+        self.rail.root.set_visible(medium && !phone);
+        if !phone {
+            self.sidebar.show_part(ctx, None);
+            self.sidebar_page.set_title("Raag");
         }
-        if self.split.is_collapsed() != collapsed {
-            let (min, max) = (SIDEBAR_MIN, SIDEBAR_MAX);
-            let full =
-                (self.split.width() as f64 * self.split.sidebar_width_fraction()).clamp(min, max);
-            if animate && !narrow && self.split.is_mapped() {
-                let split = self.split.clone();
-                let set_width = move |w: f64| {
-                    split.set_min_sidebar_width(w);
-                    split.set_max_sidebar_width(w);
-                };
-                let (from, to) = if collapsed { (full, 0.0) } else { (0.0, full) };
-                set_width(from);
-                if !collapsed {
-                    self.split.set_collapsed(false);
-                }
-                let s = set_width.clone();
-                let target = adw::CallbackAnimationTarget::new(s);
-                let anim = adw::TimedAnimation::new(&self.split, from, to, 250, target);
-                anim.set_easing(adw::Easing::EaseOutCubic);
-                let split = self.split.clone();
-                anim.connect_done(move |_| {
-                    if collapsed {
-                        split.set_collapsed(true);
-                    }
-                    split.set_min_sidebar_width(min);
-                    split.set_max_sidebar_width(max);
-                });
-                self.sidebar_anim.replace(Some(anim.clone()));
-                anim.play();
-            } else {
-                self.split.set_collapsed(collapsed);
-            }
-        }
-        self.split.set_show_content(true);
+        self.orbit.root.set_visible(phone);
+        self.show_bar(ctx.player.current().is_some());
+        self.room_for_bars();
         self.update_sidebar_buttons();
     }
 
-    fn update_sidebar_buttons(&self) {
-        let hidden = self.split.is_collapsed() && self.split.shows_content();
-        let say = if hidden {
-            "Show Sidebar"
+    /// The bar at the bottom: the player (once something plays), and on
+    /// phones the way around.
+    fn show_bar(&self, playing: bool) {
+        let phone = self.layout.get().is_some_and(|l| l[1]);
+        self.bar.root.set_visible(playing);
+        self.np_rev.set_reveal_bottom_bar(playing || phone);
+        // Toasts sit above it.
+        if playing {
+            self.window.add_css_class("has-player");
         } else {
+            self.window.remove_css_class("has-player");
+        }
+    }
+
+    /// Phones: a place in the bar at the bottom was picked.
+    pub fn orbit_to(&self, ctx: &Rc<Ctx>, place: super::orbit::Place) {
+        use super::orbit::Place;
+        let part = match place {
+            Place::Home => return self.go_root(ctx, "home"),
+            Place::Search => {
+                self.show_content();
+                if !self.search_btn.is_active() {
+                    self.toggle_search();
+                }
+                return;
+            }
+            Place::Library => sidebar::Part::Library,
+            Place::Playlists => sidebar::Part::Playlists,
+        };
+        self.open_part(ctx, part);
+    }
+
+    /// The rail's Playlists.
+    pub fn show_playlists(&self, ctx: &Rc<Ctx>) {
+        self.open_part(ctx, sidebar::Part::Playlists);
+    }
+
+    fn open_part(&self, ctx: &Rc<Ctx>, part: sidebar::Part) {
+        self.sidebar.show_part(ctx, Some(part));
+        let name = match part {
+            sidebar::Part::Library => "Library",
+            sidebar::Part::Playlists => "Playlists",
+        };
+        self.sidebar_page.set_title(name);
+        self.side_big.say(name, "");
+        self.split.set_show_sidebar(true);
+        self.update_sidebar_buttons();
+        self.sync_title(ctx);
+    }
+
+    fn update_sidebar_buttons(&self) {
+        use super::orbit::Place;
+        let shown = self.split.shows_sidebar();
+        let say = if shown {
             "Hide Sidebar"
+        } else {
+            "Show Sidebar"
         };
         self.sidebar_toggle.set_tooltip_text(Some(say));
         self.sidebar_toggle
             .update_property(&[gtk::accessible::Property::Label(say)]);
+        self.rail.select(if self.search_btn.is_active() {
+            None
+        } else if self.sidebar.on_playlist() {
+            Some(super::rail::PLAYLISTS)
+        } else {
+            Some(self.nav.root.get())
+        });
+        self.orbit.select(match self.sidebar.part() {
+            Some(sidebar::Part::Library) if shown => Place::Library,
+            Some(sidebar::Part::Playlists) if shown => Place::Playlists,
+            _ if self.search_btn.is_active() => Place::Search,
+            _ if self.nav.visible_root() == Some("home") => Place::Home,
+            _ if self.sidebar.on_playlist() => Place::Playlists,
+            _ => Place::Library,
+        });
     }
 
     /// F9 and the header's sidebar button.
     pub fn toggle_sidebar(&self, ctx: &Ctx) {
-        let narrow = self.layout.get().is_some_and(|l| l[1]);
-        if narrow {
-            // The sidebar is the page before this one.
-            self.split.set_show_content(!self.split.shows_content());
-            self.update_sidebar_buttons();
-        } else {
-            ctx.prefs
-                .set_bool("sidebar-hidden", !ctx.prefs.bool("sidebar-hidden"));
-            self.apply_collapse_animated(ctx, true);
+        let show = !self.split.shows_sidebar();
+        if !self.split.is_collapsed() {
+            ctx.prefs.set_bool("sidebar-hidden", !show);
+        } else if show && !self.layout.get().is_some_and(|l| l[1]) {
+            self.sidebar.show_part(ctx, None);
+            self.sidebar_page.set_title("Raag");
         }
+        self.split.set_show_sidebar(show);
+        self.update_sidebar_buttons();
     }
 
-    /// Fit the window (RaagLayout's breakpoints): below 860 Raag's player
-    /// bar and Now Playing go compact, below 550 the sidebar collapses into
-    /// a page and the switch shows icons, below 400 the bar drops previous
-    /// and next. `level` counts how many apply.
+    /// Fit the window (Taara's breakpoints): below 900 the sidebar lies over
+    /// the page, the Album column hides and Now Playing shows one thing at a
+    /// time; below 600 it's a phone, with a mini player and the bar at the
+    /// bottom. `level` counts how many apply.
     pub fn set_width_level(&self, ctx: &Ctx, level: u8) {
         let short = self.layout.get().is_some_and(|l| l[3]);
         self.update_layout(ctx, [level >= 1, level >= 2, level >= 3, short]);
@@ -1247,9 +1535,10 @@ impl Ui {
         if before == Some(now) {
             return;
         }
-        let [compact, narrow, tiny, short] = now;
+        let [compact, narrow, _, short] = now;
         if before.map(|b| b[0]) != Some(compact) {
             self.set_compact(compact);
+            self.apply_collapse(ctx);
         }
         if before.map(|b| b[1]) != Some(narrow) {
             // Songs switches between its table and its list.
@@ -1257,51 +1546,45 @@ impl Ui {
             self.apply_collapse(ctx);
             super::widgets::set_wide(!narrow);
             self.update_select_button();
+            // The Orbit bar has Search already.
+            self.search_btn.set_visible(!narrow);
+            // Room for Cancel, the count and Select All.
+            self.select_header.set_show_end_title_buttons(!narrow);
             if narrow {
                 self.window.add_css_class("small-window")
             } else {
                 self.window.remove_css_class("small-window")
             }
         }
-        self.bar.set_tiny(tiny);
+        self.bar.set_narrow(narrow);
         self.np.set_short(short);
-        self.np.cover.set_visible(!compact && !short);
+        self.sync_title(ctx);
     }
 
     pub fn set_compact(&self, narrow: bool) {
         self.songs.set_roomy(!narrow);
-        self.bar.set_narrow(narrow);
+        self.np.set_phone(narrow);
         if narrow {
             self.window.add_css_class("narrow")
         } else {
             self.window.remove_css_class("narrow")
         }
-        self.np.cover.set_visible(!narrow);
         self.np.body.set_orientation(if narrow {
             gtk::Orientation::Vertical
         } else {
             gtk::Orientation::Horizontal
         });
-        self.np.body.set_spacing(if narrow { 12 } else { 56 });
-        self.np.body.set_margin_start(if narrow { 16 } else { 48 });
-        self.np.body.set_margin_end(if narrow { 16 } else { 48 });
-        self.np
-            .left
-            .set_width_request(if narrow { -1 } else { 320 });
-        self.np
-            .tabs_widget
-            .set_size_request(if narrow { 240 } else { 360 }, -1);
-        // Phones: lyrics on top, controls underneath.
-        let first_is_left = self.np.body.first_child().as_ref() == Some(self.np.left.upcast_ref());
-        if narrow && first_is_left {
-            self.np
-                .body
-                .reorder_child_after(&self.np.left, self.np.body.last_child().as_ref());
-        } else if !narrow && !first_is_left {
-            self.np
-                .body
-                .reorder_child_after(&self.np.left, None::<&gtk::Widget>);
+        // Wider windows get more: see NowPlaying::fit.
+        if narrow {
+            self.np.body.set_spacing(12);
         }
+        self.np.body.set_margin_start(if narrow { 16 } else { 32 });
+        self.np.body.set_margin_end(if narrow { 16 } else { 32 });
+        self.np.left.set_halign(if narrow {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Fill
+        });
     }
 
     /// Remember the window's size for next time.
@@ -1312,6 +1595,28 @@ impl Ui {
             let (w, h) = self.window.default_size();
             ctx.prefs.set_int("window-width", w);
             ctx.prefs.set_int("window-height", h);
+        }
+    }
+}
+
+/// The checks in the player's menu follow the player.
+fn set_mode_actions(ctx: &Ctx) {
+    use crate::player::Repeat;
+    let repeat = match ctx.player.repeat() {
+        Repeat::Off => "off",
+        Repeat::All => "all",
+        Repeat::One => "one",
+    };
+    for (name, state) in [
+        ("shuffle", ctx.player.shuffle().to_variant()),
+        ("repeat", repeat.to_variant()),
+    ] {
+        if let Some(a) = ctx
+            .app
+            .lookup_action(name)
+            .and_downcast::<gio::SimpleAction>()
+        {
+            a.set_state(&state);
         }
     }
 }
@@ -1347,7 +1652,8 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     let b = gtk::Builder::from_resource(&format!("{}/ui/window.ui", crate::config::RESOURCES));
     let toasts: adw::ToastOverlay = object(&b, "toasts");
     let np_rev: adw::BottomSheet = object(&b, "sheet");
-    let split: adw::NavigationSplitView = object(&b, "split");
+    let split: adw::OverlaySplitView = object(&b, "split");
+    let sidebar_page: adw::NavigationPage = object(&b, "sidebar_page");
     let sidebar_view: adw::ToolbarView = object(&b, "sidebar_view");
     let view: adw::NavigationView = object(&b, "nav");
     let root_page: adw::NavigationPage = object(&b, "root_page");
@@ -1361,59 +1667,39 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     let select_header: adw::HeaderBar = object(&b, "select_header");
     let select_title: adw::WindowTitle = object(&b, "select_title");
     let select_bar: gtk::ActionBar = object(&b, "select_bar");
-    let select_playlist: gtk::MenuButton = object(&b, "select_playlist");
-    // Small windows: the action bar's buttons show only their icons (the
-    // names move to tooltips), so it fits 360 px.
+    // Small windows: Add to Queue moves into More, so the bar fits 360 px.
+    let select_queue: gtk::Button = object(&b, "select_queue");
     {
-        let play: gtk::Button = object(&b, "select_play");
-        let next: gtk::Button = object(&b, "select_next");
-        let queue: gtk::Button = object(&b, "select_queue");
-        let list = select_playlist.clone();
-        let bar: gtk::ActionBar = object(&b, "select_bar");
-        super::widgets::on_width(&bar, move |_, wide| {
-            for (b, icon, name) in [
-                (&play, "media-playback-start-symbolic", "Play"),
-                (&next, "go-next-symbolic", "Play Next"),
-                (&queue, "list-add-symbolic", "Add to Queue"),
-            ] {
-                if wide {
-                    b.set_label(name);
-                    b.set_tooltip_text(None);
-                } else {
-                    b.set_icon_name(icon);
-                    b.set_tooltip_text(Some(name));
-                    b.update_property(&[gtk::accessible::Property::Label(name)]);
-                }
-            }
-            if wide {
-                list.set_icon_name("");
-                list.set_label("Add to Playlist");
-                list.set_tooltip_text(None);
-            } else {
-                list.set_icon_name("view-list-symbolic");
-                list.set_tooltip_text(Some("Add to Playlist"));
-                list.update_property(&[gtk::accessible::Property::Label("Add to Playlist")]);
-            }
-        });
+        let queue = select_queue.clone();
+        super::widgets::on_width(&select_bar, move |_, wide| queue.set_visible(wide));
     }
-    // Add to Playlist, for everything chosen.
     let c = ctx.clone();
-    select_playlist.set_create_popup_func(move |b| {
-        let ids = c.ui().chosen_songs();
-        if let Some(w) = super::menus::picker_for(&ids) {
-            let pop = gtk::Popover::builder().child(&w).build();
-            b.set_popover(Some(&pop));
-        }
-    });
+    let more = super::menus::button(
+        "More Actions",
+        Rc::new(move || {
+            let ids = c.ui().chosen_songs();
+            Some(super::menus::chosen(&ids, !select_queue.is_visible()))
+        }),
+    );
+    more.set_direction(gtk::ArrowType::Up);
+    more.set_icon_name("view-more-symbolic");
+    select_bar.pack_end(&more);
     // Song and album menus' "Add to Playlist" (PlaylistPicker).
     let c = ctx.clone();
     super::menus::set_picker(Rc::new(move |ids| super::picker::picker(&c, ids)));
     let search_bar: gtk::SearchBar = object(&b, "search_bar");
     let search_entry: gtk::SearchEntry = object(&b, "search_entry");
     let scope: adw::ToggleGroup = object(&b, "scope");
-    let banner: adw::Banner = object(&b, "banner");
+    // Problems you need to act on float at the top of the page (Banner).
+    let banner = super::notice::Notice::new(Some(("Preferences", "app.preferences")));
+    banner.root.set_halign(gtk::Align::Center);
+    banner.root.set_valign(gtk::Align::Start);
     let progress = Progress::new(object(&b, "progress"));
+    super::menus::hamburger(&menu_button);
     menu_button.set_menu_model(Some(&sidebar::main_menu()));
+    if let Some(pop) = menu_button.popover().and_downcast::<gtk::PopoverMenu>() {
+        super::menus::dress(&pop);
+    }
 
     // The sections, in the top page.
     let home = HomePage::new();
@@ -1433,7 +1719,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         };
         let ch = changed.clone();
         albums.on_changed(Box::new(ch));
-        songs.on_selection_changed(Box::new(changed));
+        songs.on_selection_changed(Rc::new(changed));
     }
     let favs = ListPage::favourites();
     let roots = gtk::Stack::builder()
@@ -1446,7 +1732,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     roots.add_named(&home.root, Some("home"));
     roots.add_named(&songs.root, Some("all"));
     roots.add_named(&mixes.root, Some("mixes"));
-    roots.add_named(&albums.root, Some("albums"));
+    roots.add_named(&albums.with_letters(), Some("albums"));
     roots.add_named(&artists.root, Some("artists"));
     roots.add_named(&favs.root, Some("favs"));
     hide_offscreen_pages(&roots);
@@ -1459,7 +1745,40 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         .build();
     outer.add_named(&with_aura(ctx, &roots), Some("browse"));
     hide_offscreen_pages(&outer);
-    root_view.set_content(Some(&outer));
+    let page = gtk::Overlay::builder().child(&outer).build();
+    page.add_overlay(&banner.root);
+    root_view.set_content(Some(&page));
+    // The page's big title on phones follows whichever page is showing.
+    let big = BigTitle::new(&header);
+    object::<gtk::Box>(&b, "big_slot").append(&big.root);
+    let side_big = BigTitle::new(&object(&b, "sidebar_header"));
+    sidebar_view.add_top_bar(&side_big.root);
+    {
+        let mut scrolled = vec![
+            home.root.clone(),
+            mixes.root.clone(),
+            albums.root.clone(),
+            artists.root.clone(),
+        ];
+        scrolled.extend(songs.scrollers());
+        scrolled.extend(favs.scroller());
+        for s in scrolled {
+            let c = ctx.clone();
+            s.vadjustment().connect_value_changed(move |_| {
+                if let Some(ui) = c.ui.get() {
+                    ui.sync_title(&c);
+                }
+            });
+        }
+    }
+    for p in ["title", "subtitle"] {
+        let c = ctx.clone();
+        title.connect_notify_local(Some(p), move |t, _| {
+            if let Some(ui) = c.ui.get() {
+                ui.big.say(&t.title(), &t.subtitle());
+            }
+        });
+    }
 
     scope.set_active_name(Some(if ctx.prefs.string("search-scope") == "youtube" {
         "youtube"
@@ -1471,32 +1790,42 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
 
     let sidebar = Sidebar::new(ctx);
     sidebar_view.set_content(Some(&sidebar.root));
-    // The sidebar can be narrower than its content while it opens or
-    // closes: the content keeps its width and is clipped, like a drawer.
-    if let Some(page) = sidebar_view.parent().and_downcast::<adw::NavigationPage>() {
-        page.set_child(gtk::Widget::NONE);
-        let drawer = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::External)
-            .vscrollbar_policy(gtk::PolicyType::Never)
-            .child(&sidebar_view)
-            .build();
-        page.set_child(Some(&drawer));
-    }
-
+    let c = ctx.clone();
+    sidebar.root.vadjustment().connect_value_changed(move |a| {
+        if let Some(ui) = c.ui.get() {
+            ui.side_big.follow(a);
+        }
+    });
+    let rail = super::rail::Rail::new(ctx);
+    object::<gtk::Box>(&b, "nav_box").prepend(&rail.root);
     // The player bar in the bottom sheet's bar slot: click it (or swipe up
     // on it with two fingers) to open the full player. The sheet's own
     // drag-to-open stays off (`can-open` in window.blp): a press that slid
     // made the bar fade away under the pointer.
     let bar = PlayerBar::new(ctx);
     let np = NowPlaying::new(ctx);
-    np_rev.set_bottom_bar(Some(&bar.root));
+    let orbit = super::orbit::Orbit::new(ctx);
+    let bottom = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    bottom.append(&bar.root);
+    bottom.append(&orbit.root);
+    np_rev.set_bottom_bar(Some(&bottom));
     open_on_click(ctx, &bar.root);
     np_rev.set_sheet(Some(&super::widgets::Tall::new(&np.root)));
     // The bar is drawn over the bottom of the content; keep the content
     // above it so a page's last song isn't hidden underneath.
-    let under = split.clone();
-    np_rev
-        .connect_bottom_bar_height_notify(move |s| under.set_margin_bottom(s.bottom_bar_height()));
+    // (Phones are different: see `room_for_bars`.)
+    let c = ctx.clone();
+    np_rev.connect_bottom_bar_height_notify(move |_| {
+        if let Some(ui) = c.ui.get() {
+            ui.room_for_bars();
+        }
+    });
+    let under_css = gtk::CssProvider::new();
+    gtk::style_context_add_provider_for_display(
+        &gtk::prelude::WidgetExt::display(&window),
+        &under_css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
     // Closed, it's hidden for real so it costs nothing (see `show`).
     show(np.root.upcast_ref(), false);
     // Backdrops paint glows past their edges; keep them on the sheet.
@@ -1530,14 +1859,16 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     overlay.set_child(Some(&toasts));
     super::drop::install(ctx, &overlay);
     let c = ctx.clone();
-    let watch = super::widgets::SizeWatch::new(&overlay, move |_, h| {
+    let watch = super::widgets::SizeWatch::new(&overlay, move |w, h| {
         if let Some(ui) = c.ui.get() {
+            ui.bar.set_roomy(w >= 900);
             ui.set_height(&c, h);
+            ui.np.fit(w, h);
         }
     });
     window.set_content(Some(&watch));
     // RaagLayout's breakpoints. Only one applies at a time: the narrowest.
-    for (level, width) in [(1u8, 860), (2, 550), (3, 400)] {
+    for (level, width) in [(1u8, 899), (2, 599), (3, 400)] {
         let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
             width as f64,
@@ -1579,6 +1910,14 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         ],
     );
 
+    let c = ctx.clone();
+    let chips = super::search::Chips::new(move || {
+        if let Some(ui) = c.ui.get() {
+            ui.run_search();
+        }
+    });
+    object::<gtk::Box>(&b, "search_box").append(&chips.root);
+
     let start = "home";
     let nav = Rc::new(Nav {
         outer: outer.clone(),
@@ -1590,6 +1929,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         pages: RefCell::default(),
         counter: Cell::new(0),
         searching: Cell::new(false),
+        found: Cell::new(false),
     });
 
     let ui = Ui {
@@ -1622,16 +1962,25 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         nav: nav.clone(),
         search_btn: search_btn.clone(),
         select_button,
+        merge_button: object(&b, "merge_button"),
         header,
         select_header,
         select_title,
         select_bar,
+        rail,
+        big,
+        side_big,
+        chips,
+        under: Cell::new(0),
+        under_css,
         selecting: RefCell::default(),
         keep_search: Cell::new(false),
         banner,
+        undos: RefCell::default(),
         split: split.clone(),
         sidebar_toggle,
-        sidebar_anim: RefCell::default(),
+        sidebar_page,
+        orbit,
         progress,
         layout: Cell::new(None),
         search_again: RefCell::default(),
@@ -1645,9 +1994,10 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     show_page(&roots, start);
     ui.sidebar.select_root(start);
     ui.nav.update_header(ctx);
+    ui.big.say(&ui.nav.title.title(), &ui.nav.title.subtitle());
     ui.apply_sidebar_prefs(ctx);
     ui.apply_collapse(ctx);
-    for prop in ["collapsed", "show-content"] {
+    for prop in ["collapsed", "show-sidebar"] {
         let c = ctx.clone();
         split.connect_notify_local(Some(prop), move |_, _| {
             if let Some(ui) = c.ui.get() {
@@ -1656,12 +2006,28 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         });
     }
 
+    // The bar at the bottom follows where you are.
+    let c = ctx.clone();
+    view.connect_visible_page_notify(move |_| {
+        if let Some(ui) = c.ui.get() {
+            ui.update_sidebar_buttons();
+        }
+    });
+    let c = ctx.clone();
+    search_btn.connect_active_notify(move |_| {
+        if let Some(ui) = c.ui.get() {
+            ui.update_sidebar_buttons();
+        }
+    });
+
     // A page that becomes visible catches up on library changes.
     for s in [&roots, &outer] {
         let c = ctx.clone();
         s.connect_visible_child_notify(move |_| {
             if let Some(ui) = c.ui.get() {
                 ui.refresh_visible(&c);
+                ui.update_sidebar_buttons();
+                ui.sync_title(&c);
             }
         });
     }
@@ -1695,7 +2061,32 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
             glib::idle_add_local_once(move || c3.ui().update_select_button());
             generation.set(generation.get() + 1);
             let my_gen = generation.get();
-            if q.trim().is_empty() {
+            n.found.set(false);
+            let online = scope.active_name().as_deref() == Some("youtube");
+            let empty = q.trim().is_empty();
+            let chips = &c.ui().chips;
+            chips.root.set_visible(!empty && !online);
+            // Not typed yet: what you looked for lately.
+            if empty && c.ui().search_btn.is_active() && !super::search::recent(&c).is_empty() {
+                let e = entry.clone();
+                let pick = Rc::new(move |q: &str| {
+                    e.set_text(q);
+                    e.set_position(-1);
+                });
+                let c2 = c.clone();
+                let again = Rc::new(move || c2.ui().run_search());
+                let w = super::search::recent_page(&c, pick, again);
+                if let Some(old) = n.outer.child_by_name("search") {
+                    n.outer.remove(&old);
+                }
+                n.searching.set(true);
+                n.title.set_title("Search");
+                n.title.set_subtitle("");
+                n.outer.add_named(&with_aura(&c, &w), Some("search"));
+                n.outer.set_visible_child_name("search");
+                return;
+            }
+            if empty {
                 n.searching.set(false);
                 show_page(&n.outer, "browse");
                 if let Some(old) = n.outer.child_by_name("search") {
@@ -1710,7 +2101,19 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
             n.searching.set(true);
             n.title.set_title("Search");
             n.update_header(&c);
-            if scope.active_name().as_deref() == Some("youtube") {
+            // A search left standing a moment, with results, is remembered.
+            let keep = {
+                let (c, generation, q) = (c.clone(), generation.clone(), q.clone());
+                move || {
+                    let wait = std::time::Duration::from_millis(1500);
+                    glib::timeout_add_local_once(wait, move || {
+                        if generation.get() == my_gen {
+                            super::search::remember(&c, &q);
+                        }
+                    });
+                }
+            };
+            if online {
                 let (sw, content) = pages::loading_page("Searching YouTube Music…");
                 n.outer.add_named(&with_aura(&c, &sw), Some("search"));
                 n.outer.set_visible_child_name("search");
@@ -1728,10 +2131,18 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
                     if generation.get() == my_gen {
                         n.title
                             .set_subtitle(&format!("{} on YouTube Music", plural(count, "result")));
+                        if count > 0 {
+                            n.found.set(true);
+                            keep();
+                        }
                     }
                 });
             } else {
-                let (w, count) = pages::search_page(&c, &q);
+                let (w, count) = pages::search_page(&c, &q, chips.filter());
+                if count > 0 {
+                    n.found.set(true);
+                    keep();
+                }
                 n.outer.add_named(&with_aura(&c, &w), Some("search"));
                 n.outer.set_visible_child_name("search");
                 n.title.set_subtitle(&plural(count, "result"));
@@ -1740,6 +2151,8 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     };
     let rs = run_search.clone();
     search_entry.connect_search_changed(move |_| rs());
+    let c = ctx.clone();
+    search_entry.connect_activate(move |_| c.ui().remember_search(&c));
     let (rs, c) = (run_search.clone(), ctx.clone());
     scope.connect_active_name_notify(move |g| {
         c.prefs.set_string(
@@ -1761,9 +2174,15 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     });
     search_entry.add_controller(keys);
     let (se, c) = (search_entry.clone(), ctx.clone());
+    let rs = run_search.clone();
     search_btn.connect_toggled(move |b| {
         if !b.is_active() {
+            if let Some(ui) = c.ui.get() {
+                ui.remember_search(&c);
+                ui.chips.reset();
+            }
             se.set_text("");
+            rs();
         } else if let Some(ui) = c.ui.get()
             && !ui.keep_search.get()
         {
@@ -1771,6 +2190,9 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
             // results take the top page: leave pages opened over it.
             ui.close_np();
             ui.nav.clear_history();
+            if se.text().is_empty() {
+                rs();
+            }
         }
     });
 
@@ -1779,16 +2201,23 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         c.ui().save_window_state(&c);
         c.on_close_request()
     });
-    // Escape closes Now Playing.
+    // Escape closes Now Playing, or goes back a page.
     let keys = gtk::EventControllerKey::new();
     let c = ctx.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
         use gtk::gdk::{Key, ModifierType};
         if !c.ui().np_open() {
+            // Escape also leaves an album, artist or playlist page, unless
+            // you're typing in one.
+            let typing = gtk::prelude::GtkWindowExt::focus(&c.ui().window)
+                .is_some_and(|f| f.is::<gtk::Editable>());
+            if key == Key::Escape && !typing && c.ui().nav.view.pop() {
+                return glib::Propagation::Stop;
+            }
             return glib::Propagation::Proceed;
         }
         if key == Key::Escape {
-            c.ui().close_np();
+            c.ui().np_back();
             return glib::Propagation::Stop;
         }
         // Left and Right seek 10 seconds in the full player (unless a
@@ -1913,8 +2342,23 @@ fn keep_scroll(
     });
 }
 
-/// A FormDialog for a playlist's name: Cancel · `heading` · `confirm`
-/// (disabled while the name is empty), with the Name row focused.
+/// Cancel, then the main button, at the bottom right of a dialog.
+pub fn dialog_buttons(cancel: &gtk::Button, main: &gtk::Button) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .spacing(8)
+        .halign(gtk::Align::End)
+        .margin_top(16)
+        .margin_bottom(16)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+    row.append(cancel);
+    row.append(main);
+    row
+}
+
+/// A dialog for a playlist's name, with the field focused; `confirm` is
+/// disabled while the name is empty.
 fn name_dialog(
     ctx: &Rc<Ctx>,
     heading: &str,
@@ -1926,31 +2370,34 @@ fn name_dialog(
         .title(heading)
         .content_width(360)
         .build();
-    let header = adw::HeaderBar::builder()
-        .show_start_title_buttons(false)
-        .show_end_title_buttons(false)
-        .build();
     let cancel = gtk::Button::with_label("Cancel");
     let commit = gtk::Button::builder()
         .label(confirm)
-        .css_classes(["suggested-action"])
+        .css_classes(["text-button", "suggested-action"])
         .sensitive(!initial.trim().is_empty())
         .build();
-    header.pack_start(&cancel);
-    header.pack_end(&commit);
-    let entry = adw::EntryRow::builder().title("Name").text(initial).build();
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list"])
-        .margin_top(12)
-        .margin_bottom(24)
-        .margin_start(12)
-        .margin_end(12)
+    let entry = gtk::Entry::builder()
+        .text(initial)
+        .placeholder_text("Road Trip, Workout…")
+        .activates_default(false)
         .build();
-    list.append(&entry);
+    entry.update_property(&[gtk::accessible::Property::Label("Name")]);
+    let name = super::common::label("Name", &["field-label"]);
+    name.set_mnemonic_widget(Some(&entry));
+    let form = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+    form.append(&name);
+    form.append(&entry);
     let view = adw::ToolbarView::new();
-    view.add_top_bar(&header);
-    view.set_content(Some(&list));
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&form));
+    view.add_bottom_bar(&dialog_buttons(&cancel, &commit));
     dialog.set_child(Some(&view));
 
     let b = commit.clone();
@@ -1968,7 +2415,7 @@ fn name_dialog(
         }
     });
     let b = commit.clone();
-    entry.connect_entry_activated(move |_| {
+    entry.connect_activate(move |_| {
         if b.is_sensitive() {
             b.emit_clicked();
         }
@@ -1988,7 +2435,7 @@ fn learned_so_far(ctx: &Ctx) -> String {
             ctx.db.heard_count()
         };
     format!(
-        "Listen to each song once, in the background, to find songs that sound alike · {heard} of {total} heard"
+        "Listen in the background to find songs that sound alike, place lyrics without times and know where silence is · {heard} of {total} heard"
     )
 }
 
@@ -2001,7 +2448,7 @@ fn choice_row<const N: usize>(
 ) -> adw::ActionRow {
     let (key, options, default) = choice;
     let group = adw::ToggleGroup::builder()
-        .homogeneous(true)
+        .homogeneous(false)
         // The row's description wraps instead of these labels being cut off.
         .can_shrink(false)
         .valign(gtk::Align::Center)
@@ -2026,114 +2473,149 @@ fn choice_row<const N: usize>(
     row
 }
 
-pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::PreferencesDialog {
-    let dialog = adw::PreferencesDialog::builder()
+/// Preferences: the sections in a sidebar, the chosen one beside it (on its
+/// own in a small window).
+pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::Dialog {
+    let dialog = adw::Dialog::builder()
         .title("Preferences")
-        .search_enabled(false)
-        // Wide enough for the six tabs to sit at the top, where they're
-        // noticed; libadwaita moves them to the bottom when there's no room.
-        .content_width(900)
+        .content_width(860)
+        .content_height(640)
+        .width_request(340)
+        .height_request(290)
         .build();
-    dialog.add(&general_page(ctx));
-    dialog.add(&library_page(ctx, &dialog));
-    dialog.add(&lyrics_page(ctx));
-    dialog.add(&sidebar_page(ctx));
-    dialog.add(&online_page(ctx));
-    dialog.add(&log_page(ctx));
-    dialog.set_visible_page_name(page_name);
+    let stack = gtk::Stack::builder()
+        .vhomogeneous(false)
+        .hhomogeneous(false)
+        .build();
+    let list = gtk::ListBox::builder()
+        .css_classes(["navigation-sidebar"])
+        .build();
+    let mut names = Vec::new();
+    for page in [
+        general_page(ctx),
+        library_page(ctx, &dialog),
+        lyrics_page(ctx),
+        sidebar_page(ctx),
+        online_page(ctx),
+        log_page(ctx, &dialog),
+    ] {
+        let (name, title) = (page.name().unwrap_or_default(), page.title());
+        let label = gtk::Label::builder()
+            .label(title.as_str())
+            .xalign(0.0)
+            .build();
+        list.append(&gtk::ListBoxRow::builder().child(&label).build());
+        stack.add_named(&page, Some(&name));
+        names.push((name, title));
+    }
+    let bar = |child: &gtk::Widget| {
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(&adw::HeaderBar::new());
+        view.set_content(Some(child));
+        view
+    };
+    let sections = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&list)
+        .build();
+    let side = adw::NavigationPage::new(&bar(sections.upcast_ref()), "Preferences");
+    let content = adw::NavigationPage::new(&bar(stack.upcast_ref()), "General");
+    content.add_css_class("prefs-page");
+    let split = adw::NavigationSplitView::builder()
+        .sidebar(&side)
+        .content(&content)
+        .min_sidebar_width(180.0)
+        .max_sidebar_width(200.0)
+        .show_content(true)
+        .build();
+    let toasts = adw::ToastOverlay::new();
+    toasts.set_child(Some(&split));
+    dialog.set_child(Some(&toasts));
+    let small = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        600.0,
+        adw::LengthUnit::Sp,
+    ));
+    small.add_setter(&split, "collapsed", Some(&true.to_value()));
+    dialog.add_breakpoint(small);
+
+    let at = names
+        .iter()
+        .position(|(n, _)| n == page_name)
+        .unwrap_or_default();
+    let show = {
+        let (stack, content) = (stack.clone(), content.clone());
+        move |i: usize| {
+            if let Some((name, title)) = names.get(i) {
+                stack.set_visible_child_name(name);
+                content.set_title(title);
+            }
+        }
+    };
+    show(at);
+    list.select_row(list.row_at_index(at as i32).as_ref());
+    let sh = show.clone();
+    list.connect_row_selected(move |_, row| {
+        if let Some(row) = row {
+            sh(row.index().max(0) as usize);
+        }
+    });
+    // A click (or Enter) also goes there in a small window.
+    list.connect_row_activated(move |_, _| split.set_show_content(true));
     dialog
+}
+
+/// A toast inside Preferences (the window's own are behind it).
+fn toast_in(ctx: &Ctx, dialog: &adw::Dialog, toast: adw::Toast) {
+    match dialog.child().and_downcast::<adw::ToastOverlay>() {
+        Some(o) => {
+            ctx.ui().remember_undo(&toast);
+            o.add_toast(toast);
+        }
+        None => ctx.ui().add_toast(toast),
+    }
 }
 
 /// Preferences → Log: what Raag noted lately, for finding out what went
 /// wrong. Kept in memory only (see `crate::log`).
-fn log_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
+fn log_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("log")
         .title("Log")
-        .icon_name("utilities-terminal-symbolic")
         .build();
     let group = adw::PreferencesGroup::builder()
-        .title("Log")
-        .description("Recent messages from Raag, newest last: problems, warnings and what it told you. Kept only while Raag runs, and never sent anywhere.")
+        .title("Recent Activity")
+        .description("Stays on this computer, until Raag closes")
         .build();
-    let buffer = gtk::TextBuffer::new(None);
-    let view = gtk::TextView::builder()
-        .buffer(&buffer)
-        .editable(false)
-        .cursor_visible(false)
-        .wrap_mode(gtk::WrapMode::WordChar)
-        .monospace(true)
-        .top_margin(12)
-        .bottom_margin(12)
-        .left_margin(12)
-        .right_margin(12)
-        .css_classes(["card"])
-        .build();
-    view.update_property(&[gtk::accessible::Property::Label("Log")]);
-    let scroll = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .min_content_height(360)
-        .vexpand(true)
-        .child(&view)
-        .build();
-    let buttons = gtk::Box::builder().spacing(6).build();
-    let copy = gtk::Button::builder()
-        .label("Copy")
-        .tooltip_text("Copy the whole log")
-        .css_classes(["flat"])
-        .valign(gtk::Align::Center)
-        .build();
-    let clear = gtk::Button::builder()
-        .label("Clear")
-        .tooltip_text("Empty the log")
-        .css_classes(["flat"])
-        .valign(gtk::Align::Center)
-        .build();
+    let buttons = gtk::Box::builder().spacing(8).build();
+    let button = |label: &str, tip: &str| {
+        gtk::Button::builder()
+            .label(label)
+            .tooltip_text(tip)
+            .css_classes(["text-button", "flat"])
+            .valign(gtk::Align::Center)
+            .build()
+    };
+    let copy = button("Copy", "Copy the whole log");
+    let clear = button("Clear", "Empty the log");
     buttons.append(&copy);
     buttons.append(&clear);
     group.set_header_suffix(Some(&buttons));
-    group.add(&scroll);
+    let view = super::logview::LogView::new();
+    group.add(&view.root);
     page.add(&group);
 
-    // Filled now, then kept up to date while it's showing.
-    let shown = Rc::new(Cell::new(u64::MAX));
-    let fill = {
-        let (buffer, view, shown) = (buffer.clone(), view.clone(), shown.clone());
-        move || {
-            let n = crate::log::count();
-            if shown.replace(n) == n {
-                return;
-            }
-            let text = crate::log::text();
-            buffer.set_text(if text.is_empty() {
-                "Nothing yet."
-            } else {
-                &text
-            });
-            let mut end = buffer.end_iter();
-            view.scroll_to_iter(&mut end, 0.0, false, 0.0, 1.0);
-        }
-    };
-    fill();
-    let f = fill.clone();
-    let v = view.downgrade();
-    glib::timeout_add_seconds_local(1, move || {
-        let Some(v) = v.upgrade() else {
-            return glib::ControlFlow::Break;
-        };
-        if v.is_mapped() {
-            f();
-        }
-        glib::ControlFlow::Continue
-    });
-    let c = ctx.clone();
+    let (c, d) = (ctx.clone(), dialog.downgrade());
     copy.connect_clicked(move |b| {
         b.clipboard().set_text(&crate::log::text());
-        c.ui().toast("Log copied");
+        if let Some(d) = d.upgrade() {
+            toast_in(&c, &d, adw::Toast::new("Log copied"));
+        }
     });
+    // The button also keeps the view alive, for as long as the page is.
     clear.connect_clicked(move |_| {
         crate::log::clear();
-        fill();
+        view.fill();
     });
     page
 }
@@ -2142,7 +2624,6 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("general")
         .title("General")
-        .icon_name("emblem-system-symbolic")
         .build();
     let playback = adw::PreferencesGroup::builder().title("Playback").build();
     let gapless = adw::SwitchRow::builder()
@@ -2156,10 +2637,21 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         c.player.set_gapless(r.is_active());
     });
     playback.add(&gapless);
+    let silence = adw::SwitchRow::builder()
+        .title("Skip Silence")
+        .subtitle("Pass over long silence where songs begin and end, but not within an album")
+        .active(ctx.pref_bool("skip-silence"))
+        .build();
+    let c = ctx.clone();
+    silence.connect_active_notify(move |r| {
+        c.set_pref_bool("skip-silence", r.is_active());
+        c.set_trims();
+    });
+    playback.add(&silence);
     playback.add(&choice_row(
         ctx,
         "ReplayGain",
-        "Even out loudness with the songs' ReplayGain tags. By album keeps an album's quiet and loud songs as they were made.",
+        "Play songs equally loud",
         super::lyrics::REPLAYGAIN,
         |c| c.apply_replaygain(),
     ));
@@ -2217,7 +2709,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     appearance.add(&style);
     let icons = adw::SwitchRow::builder()
         .title("Use System Icons")
-        .subtitle("Draw icons with your icon theme. Some themes miss icons, so Raag uses Adwaita")
+        .subtitle("Draw icons with your icon theme. Some themes miss icons, so Raag brings its own")
         .active(ctx.pref_bool("system-icons"))
         .build();
     let c = ctx.clone();
@@ -2228,33 +2720,22 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         }
     });
     appearance.add(&icons);
-    // Four options: each its own width, so none gets cut off.
-    let styles = adw::ToggleGroup::builder()
-        .homogeneous(false)
-        .valign(gtk::Align::Center)
-        .css_classes(["capsule", "small", "tight"])
+    // Four options: a drop-down, which fits a phone too.
+    let names: Vec<&str> = ProgressStyle::ALL.iter().map(|s| s.name()).collect();
+    let style_row = adw::ComboRow::builder()
+        .title("Progress Bar")
+        .subtitle("How the seek bar moves")
+        .model(&gtk::StringList::new(&names))
         .build();
-    for s in ProgressStyle::ALL {
-        styles.add(
-            adw::Toggle::builder()
-                .name(s.name())
-                .label(s.name())
-                .build(),
-        );
-    }
-    styles.set_active_name(Some(ctx.progress_style().name()));
+    let now = ctx.progress_style().name();
+    let at = names.iter().position(|n| *n == now).unwrap_or_default();
+    style_row.set_selected(at as u32);
     let c = ctx.clone();
-    styles.connect_active_name_notify(move |g| {
-        let name = g.active_name().map(|n| n.to_string()).unwrap_or_default();
-        if let Some(s) = ProgressStyle::ALL.into_iter().find(|s| s.name() == name) {
+    style_row.connect_selected_notify(move |r| {
+        if let Some(s) = ProgressStyle::ALL.into_iter().nth(r.selected() as usize) {
             c.set_progress_style(s);
         }
     });
-    let style_row = adw::ActionRow::builder()
-        .title("Progress Bar")
-        .subtitle("How the seek bar moves")
-        .build();
-    style_row.add_suffix(&styles);
     appearance.add(&style_row);
     page.add(&appearance);
 
@@ -2282,19 +2763,17 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 
 /// First run: "No Music Found" with Add Folder…, or, when ~/Music has
 /// music, an offer to use it (LibrarySources).
-fn welcome_page(ctx: &Rc<Ctx>) -> gtk::Widget {
-    let page = adw::StatusPage::builder()
-        .icon_name("folder-music-symbolic")
-        .title("Welcome to Raag")
-        .description("Looking for music…")
-        .vexpand(true)
-        .build();
-    let buttons = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(12)
-        .halign(gtk::Align::Center)
-        .build();
-    page.set_child(Some(&buttons));
+pub fn welcome_page(ctx: &Rc<Ctx>) -> gtk::Widget {
+    let steps = Rc::new(super::steps::Steps::new(
+        "No Music Yet",
+        "Looking for music…",
+        &[
+            "Add your music folder",
+            "Pick a song to play",
+            "Like songs to make mixes",
+        ],
+    ));
+    let page = steps.root.clone();
     let music = crate::config::default_roots().remove(0);
     let (tx, rx) = async_channel::bounded(1);
     let dir = music.clone();
@@ -2307,18 +2786,14 @@ fn welcome_page(ctx: &Rc<Ctx>) -> gtk::Widget {
             .any(|e| e.file_type().is_file() && crate::library::scanner::is_audio(e.path()));
         let _ = tx.send_blocking(found);
     });
-    let (c, p, b) = (ctx.clone(), page.downgrade(), buttons.downgrade());
+    let c = ctx.clone();
     glib::spawn_future_local(async move {
         let found = rx.recv().await.unwrap_or(false);
-        let (Some(page), Some(buttons)) = (p.upgrade(), b.upgrade()) else {
-            return;
-        };
         let label = crate::app::folder_label(&music);
         let pill = |text: &str, suggested: bool| {
             let b = gtk::Button::builder()
                 .label(text)
-                .halign(gtk::Align::Center)
-                .css_classes(["pill"])
+                .halign(gtk::Align::Start)
                 .build();
             if suggested {
                 b.add_css_class("suggested-action");
@@ -2326,30 +2801,32 @@ fn welcome_page(ctx: &Rc<Ctx>) -> gtk::Widget {
             b
         };
         if found {
-            page.set_title("Music Found");
-            page.set_description(Some(&glib::markup_escape_text(&format!(
-                "There's music in {label}. Raag can play it from there, or from another folder you choose."
-            ))));
+            steps.say(
+                "Welcome to Raag",
+                &format!("There’s music in {label}. Raag can play it from there, or from another folder you choose."),
+                "Choose where your music is",
+            );
             let use_it = pill(&format!("Use {label}"), true);
             let c2 = c.clone();
             use_it.connect_clicked(move |_| c2.add_folder(music.clone()));
-            buttons.append(&use_it);
+            steps.add_button(&use_it);
             let other = pill("Choose Another Folder…", false);
             let c2 = c.clone();
             other.connect_clicked(move |b| choose_folder(&c2, b.upcast_ref()));
-            buttons.append(&other);
+            steps.add_button(&other);
         } else {
-            page.set_title("No Music Found");
-            page.set_description(Some(
-                "Add the folder where you keep your music. Raag only reads it; your files stay as they are.",
-            ));
+            steps.say(
+                "No Music Yet",
+                "Raag plays the music files on this computer. It only reads them; they stay as they are.",
+                "Add your music folder",
+            );
             let add = pill("Add Folder…", true);
             let c2 = c.clone();
             add.connect_clicked(move |b| choose_folder(&c2, b.upcast_ref()));
-            buttons.append(&add);
+            steps.add_button(&add);
         }
     });
-    page.upcast()
+    page
 }
 
 /// "today at 9:11 AM", "yesterday at 6:02 PM", "on 18 November".
@@ -2395,7 +2872,7 @@ pub fn choose_folder(ctx: &Rc<Ctx>, from: &gtk::Widget) {
 }
 
 /// Start Home over: what it learned, what you hid and today's line.
-fn reset_home_row(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::ActionRow {
+fn reset_home_row(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title("Reset What Home Has Learned")
         .subtitle("Home forgets which shelves you use and what you hid. Plays, favourites and playlists stay.")
@@ -2415,25 +2892,24 @@ fn reset_home_row(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Action
         let toast = adw::Toast::builder()
             .title("Home starts over")
             .button_label("Undo")
-            .timeout(8)
+            .timeout(5)
             .build();
-        let c = c.clone();
+        let c2 = c.clone();
         toast.connect_button_clicked(move |_| {
-            c.home_restore(&was);
-            c.ui().replan_home(&c);
+            c2.home_restore(&was);
+            c2.ui().replan_home(&c2);
         });
-        d.add_toast(toast);
+        toast_in(&c, &d, toast);
     });
     row.add_suffix(&button);
     row.set_activatable_widget(Some(&button));
     row
 }
 
-fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {
+fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("library")
         .title("Library")
-        .icon_name("folder-music-symbolic")
         .build();
     // Music Folders (LibrarySources): each with its song count and Remove,
     // then Add Folder… (the file portal, so the Flatpak reads only folders
@@ -2529,6 +3005,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
         } else {
             c.stop_listening();
         }
+        c.hear_shapes();
     });
     library.add(&learn);
     let row = learn.clone();
@@ -2626,13 +3103,59 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
         None => downloads.set_subtitle("No music waiting in ~/Downloads"),
     }
     tools.add(&downloads);
+    let merged = ctx.db.artist_merges().len();
+    if merged > 0 {
+        let row = adw::ActionRow::builder()
+            .title("Merged Artists")
+            .subtitle(format!("{} shown under others", plural(merged, "artist")))
+            .build();
+        let show = gtk::Button::builder()
+            .label("Show…")
+            .valign(gtk::Align::Center)
+            .build();
+        let (c, d) = (ctx.clone(), dialog.downgrade());
+        show.connect_clicked(move |_| {
+            if let Some(d) = d.upgrade() {
+                super::merge::manage(&c, &d);
+            }
+        });
+        row.add_suffix(&show);
+        tools.add(&row);
+    }
     upgrade_rows(ctx, dialog, &tools);
     page.add(&tools);
     page
 }
 
+/// Pick a picture file for an artist.
+fn choose_artist_picture(ctx: &Rc<Ctx>, name: String) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Pictures"));
+    for kind in ["image/jpeg", "image/png", "image/webp"] {
+        filter.add_mime_type(kind);
+    }
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let chooser = gtk::FileDialog::builder()
+        .title(format!("Choose a Picture of {name}"))
+        .modal(true)
+        .filters(&filters)
+        .default_filter(&filter)
+        .build();
+    let ctx = ctx.clone();
+    glib::spawn_future_local(async move {
+        let Ok(file) = chooser.open_future(Some(&ctx.ui().window)).await else {
+            return;
+        };
+        match file.load_bytes_future().await {
+            Ok((bytes, _)) => ctx.use_artist_image(&name, bytes.to_vec()).await,
+            Err(e) => ctx.ui().toast(&format!("Couldn’t open the picture: {e}")),
+        }
+    });
+}
+
 /// Shows what organizing would do, then does it.
-fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::PreferencesDialog) -> adw::AlertDialog {
+fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::Dialog) -> adw::AlertDialog {
     const LAYOUTS: [&str; 2] = ["By Artist", "As Tagged"];
     let alert = adw::AlertDialog::builder()
         .heading("Organize Your Library?")
@@ -2749,7 +3272,7 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::PreferencesDialog) -> adw::Alert
 }
 
 /// Upgrade Audio Quality, and the old files it keeps.
-fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog, group: &adw::PreferencesGroup) {
+fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::Dialog, group: &adw::PreferencesGroup) {
     if !ctx.pref_bool("youtube") {
         return;
     }
@@ -2811,7 +3334,7 @@ fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog, group: &adw::Pre
         .label("Remove…")
         .tooltip_text("Delete the old files for good")
         .valign(gtk::Align::Center)
-        .css_classes(["destructive-action"])
+        .css_classes(["text-button", "destructive-action"])
         .build();
     for (button, put) in [(&put_back, true), (&remove, false)] {
         let (c, d, row) = (ctx.clone(), dialog.downgrade(), kept.downgrade());
@@ -2850,6 +3373,8 @@ fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog, group: &adw::Pre
                     adw::ResponseAppearance::Destructive
                 },
             );
+            // Enter mustn't delete anything by accident.
+            alert.set_default_response(Some(if put { "put" } else { "cancel" }));
             alert.set_close_response("cancel");
             let c = c.clone();
             let row = row.clone();
@@ -2885,7 +3410,7 @@ fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog, group: &adw::Pre
 /// will cost; then upgrades the chosen ones, in batches.
 fn upgrade_dialog(
     ctx: &Rc<Ctx>,
-    parent: &adw::PreferencesDialog,
+    parent: &adw::Dialog,
     all: Vec<crate::library::upgrade::Candidate>,
 ) {
     use crate::library::upgrade;
@@ -3035,7 +3560,6 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("lyrics")
         .title("Lyrics")
-        .icon_name("format-justify-left-symbolic")
         .build();
     let style = adw::PreferencesGroup::builder().title("Style").build();
     let restyle = |c: &Rc<Ctx>| c.ui().np.lyrics.restyle(c);
@@ -3118,11 +3642,10 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("online")
         .title("Online")
-        .icon_name("network-wireless-symbolic")
         .build();
 
     let mode = adw::PreferencesGroup::builder()
-        .description("Raag plays your files without the internet. The settings below are the only things that connect.")
+        .description("Raag plays your files without the internet. Turn off Work Offline to use anything here that connects.")
         .build();
     let offline = adw::SwitchRow::builder()
         .title("Work Offline")
@@ -3149,6 +3672,17 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let c = ctx.clone();
     fast.connect_active_notify(move |r| c.set_pref_bool("youtube-fast", r.is_active()));
     yt.add(&fast);
+    let photos = adw::SwitchRow::builder()
+        .title("Artist Photos")
+        .subtitle("Look up photos of the artists in your library. Sends their names, without your account.")
+        .active(ctx.pref_bool("artist-photos"))
+        .build();
+    let c = ctx.clone();
+    photos.connect_active_notify(move |r| {
+        c.set_pref_bool("artist-photos", r.is_active());
+        c.retry_artist_pictures();
+    });
+    yt.add(&photos);
     let signin = adw::SwitchRow::builder()
         .title("Sign In With Your Account")
         .subtitle("Your likes, playlists and Premium-quality downloads. The login is read from your browser when needed and kept in memory only, or from a cookies file you choose.")
@@ -3240,6 +3774,7 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         signin.set_visible(false);
         account_rows(false);
         fast.set_visible(false);
+        photos.set_visible(false);
     }
     if crate::online::available() {
         yt.add(&tools_row(ctx));
@@ -3253,7 +3788,11 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .active(ctx.pref_bool("lyrics-online"))
         .build();
     let c = ctx.clone();
-    lrc.connect_active_notify(move |r| c.set_pref_bool("lyrics-online", r.is_active()));
+    lrc.connect_active_notify(move |r| {
+        c.set_pref_bool("lyrics-online", r.is_active());
+        // The song playing may be waiting for just this.
+        c.ui().np.lyrics.restyle(&c);
+    });
     lyrics.add(&lrc);
     page.add(&lyrics);
 
@@ -3338,6 +3877,8 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     offline.connect_active_notify(move |r| {
         c.set_pref_bool("offline", r.is_active());
         c.apply_online();
+        // "Let Raag Find Them" is there only when it can connect.
+        c.ui().np.lyrics.restyle(&c);
         sy();
         st(false);
     });
@@ -3476,12 +4017,12 @@ fn tools_row(ctx: &Rc<Ctx>) -> adw::ActionRow {
         // Said in Preferences while it's open (the window's toasts are
         // behind it).
         let dialog = b
-            .ancestor(adw::PreferencesDialog::static_type())
-            .and_downcast::<adw::PreferencesDialog>();
+            .ancestor(adw::Dialog::static_type())
+            .and_downcast::<adw::Dialog>();
         let say = {
             let c = c.clone();
             move |text: &str| match dialog.as_ref().filter(|d| d.is_mapped()) {
-                Some(d) => d.add_toast(adw::Toast::new(&glib::markup_escape_text(text))),
+                Some(d) => toast_in(&c, d, adw::Toast::new(&glib::markup_escape_text(text))),
                 None => c.ui().toast(text),
             }
         };
@@ -3533,7 +4074,6 @@ fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("sidebar")
         .title("Sidebar")
-        .icon_name("sidebar-show-symbolic")
         .build();
     let parts = adw::PreferencesGroup::builder()
         .title("Show in Sidebar")
@@ -3771,6 +4311,41 @@ fn install_update(
     });
 }
 
+fn show_about(ctx: &Rc<Ctx>) -> adw::AboutDialog {
+    // Name, developer, version, website, issues, licence and the
+    // release notes come from the AppStream metainfo, so About and
+    // Flathub always say the same.
+    let about = adw::AboutDialog::from_appdata(
+        &format!("{}/metainfo.xml", crate::config::RESOURCES),
+        Some(env!("CARGO_PKG_VERSION")),
+    );
+    // The installed icon carries this build's ID (…Raag.Devel too);
+    // a development build run from Cargo only has the normal one.
+    let theme = gtk::IconTheme::for_display(&gtk::prelude::WidgetExt::display(&ctx.ui().window));
+    let icon = if theme.has_icon(APP_ID) {
+        APP_ID
+    } else {
+        crate::config::SCHEMA_ID
+    };
+    about.set_application_icon(icon);
+    about.set_content_width(420);
+    about.set_developers(&["Naveen"]);
+    about.add_legal_section(
+        "Lexend",
+        Some("© 2019 The Lexend Project Authors"),
+        gtk::License::Custom,
+        Some(&glib::markup_escape_text(include_str!(
+            "../../data/fonts/LICENSE-Lexend.txt"
+        ))),
+    );
+    about.present(Some(&ctx.ui().window));
+    // Its rows only exist once it's shown.
+    support_row(&about);
+    releases_page(&about);
+    show_all_rows(&about);
+    about
+}
+
 fn install_actions(ctx: &Rc<Ctx>) {
     let app = &ctx.app;
     let simple = |name: &str, f: Box<dyn Fn()>| {
@@ -3842,6 +4417,8 @@ fn install_actions(ctx: &Rc<Ctx>) {
         Box::new(move || c.set_volume((c.player.volume() - 0.05).max(0.0))),
     );
     let c = ctx.clone();
+    simple("jump-to-chorus", Box::new(move || c.jump_to_chorus()));
+    let c = ctx.clone();
     simple("toggle-shuffle", Box::new(move || c.toggle_shuffle()));
     let c = ctx.clone();
     simple("cycle-repeat", Box::new(move || c.cycle_repeat()));
@@ -3911,6 +4488,11 @@ fn install_actions(ctx: &Rc<Ctx>) {
     );
     let c = ctx.clone();
     simple(
+        "preferences-online",
+        Box::new(move || preferences(&c, "online").present(Some(&c.ui().window))),
+    );
+    let c = ctx.clone();
+    simple(
         "customize-sidebar",
         Box::new(move || preferences(&c, "sidebar").present(Some(&c.ui().window))),
     );
@@ -3925,27 +4507,47 @@ fn install_actions(ctx: &Rc<Ctx>) {
     simple(
         "about",
         Box::new(move || {
-            // Name, developer, version, website, issues, licence and the
-            // release notes come from the AppStream metainfo, so About and
-            // Flathub always say the same.
-            let about = adw::AboutDialog::from_appdata(
-                &format!("{}/metainfo.xml", crate::config::RESOURCES),
-                Some(env!("CARGO_PKG_VERSION")),
+            show_about(&c);
+        }),
+    );
+    // The release notes, as About has them.
+    let c = ctx.clone();
+    simple(
+        "whats-new",
+        Box::new(move || {
+            let about = show_about(&c);
+            glib::idle_add_local_once(move || {
+                // As a click would: the list runs the row's action.
+                if let Some(row) = find_row(about.upcast_ref(), "What’s New") {
+                    gtk::prelude::WidgetExt::activate(&row);
+                }
+            });
+        }),
+    );
+    let c = ctx.clone();
+    simple(
+        "donate",
+        Box::new(move || {
+            gtk::UriLauncher::new(crate::config::DONATE_URL).launch(
+                Some(&c.ui().window),
+                gio::Cancellable::NONE,
+                |_| {},
             );
-            // The installed icon carries this build's ID (…Raag.Devel too);
-            // a development build run from Cargo only has the normal one.
-            let theme =
-                gtk::IconTheme::for_display(&gtk::prelude::WidgetExt::display(&c.ui().window));
-            let icon = if theme.has_icon(APP_ID) {
-                APP_ID
-            } else {
-                crate::config::SCHEMA_ID
-            };
-            about.set_application_icon(icon);
-            about.set_developers(&["Naveen"]);
-            about.present(Some(&c.ui().window));
-            // Its rows only exist once it's shown.
-            support_row(&about);
+        }),
+    );
+    let c = ctx.clone();
+    simple(
+        "undo",
+        Box::new(move || {
+            // While typing, it's the text's own undo.
+            let typing = gtk::prelude::GtkWindowExt::focus(&c.ui().window)
+                .filter(|f| f.is::<gtk::Editable>());
+            match typing {
+                Some(field) => {
+                    let _ = field.activate_action("text.undo", None);
+                }
+                None => c.ui().undo(),
+            }
         }),
     );
     let c = ctx.clone();
@@ -3960,6 +4562,7 @@ fn install_actions(ctx: &Rc<Ctx>) {
             .object("shortcuts_dialog")
             .expect("shortcuts_dialog in shortcuts-dialog.ui");
             dialog.present(Some(&c.ui().window));
+            tidy_shortcuts(&dialog);
         }),
     );
 
@@ -4135,6 +4738,36 @@ fn install_actions(ctx: &Rc<Ctx>) {
         "playlist-remove-songs",
         Box::new(move |list, ids| c.remove_songs_from_playlist(list, &ids)),
     );
+    // Remove from Queue: (its place, the song).
+    let pair = glib::VariantTy::new("(xx)").expect("type");
+    let remove = gio::SimpleAction::new("queue-remove", Some(pair));
+    let c = ctx.clone();
+    remove.connect_activate(move |_, p| {
+        if let Some((at, id)) = p.and_then(|v| v.get::<(i64, i64)>()) {
+            c.remove_from_queue(at.max(0) as usize, id);
+        }
+    });
+    app.add_action(&remove);
+    // Shuffle and Repeat, checkable in the player's menu on phones.
+    let shuffle = gio::SimpleAction::new_stateful("shuffle", None, &false.to_variant());
+    let c = ctx.clone();
+    shuffle.connect_activate(move |_, _| c.toggle_shuffle());
+    app.add_action(&shuffle);
+    let repeat = gio::SimpleAction::new_stateful(
+        "repeat",
+        Some(glib::VariantTy::STRING),
+        &"off".to_variant(),
+    );
+    let c = ctx.clone();
+    repeat.connect_activate(move |_, p| {
+        c.set_repeat(match p.and_then(|v| v.str()) {
+            Some("all") => crate::player::Repeat::All,
+            Some("one") => crate::player::Repeat::One,
+            _ => crate::player::Repeat::Off,
+        })
+    });
+    app.add_action(&repeat);
+    set_mode_actions(ctx);
     let album = gio::SimpleAction::new("album", Some(glib::VariantTy::STRING));
     let c = ctx.clone();
     album.connect_activate(move |_, p| {
@@ -4171,12 +4804,48 @@ fn install_actions(ctx: &Rc<Ctx>) {
     });
     app.add_action(&artist);
 
+    let merge = gio::SimpleAction::new("merge-artist", Some(glib::VariantTy::STRING));
+    let c = ctx.clone();
+    merge.connect_activate(move |_, p| {
+        if let Some(name) = p.and_then(|v| v.get::<String>()) {
+            super::merge::open(&c, &name);
+        }
+    });
+    app.add_action(&merge);
+
+    let photo = gio::SimpleAction::new(
+        "artist-photo",
+        Some(&<(String, String)>::static_variant_type()),
+    );
+    let c = ctx.clone();
+    photo.connect_activate(move |_, p| {
+        let Some((name, what)) = p.and_then(|v| v.get::<(String, String)>()) else {
+            return;
+        };
+        match what.as_str() {
+            "cover" => {
+                super::covers::choose(&c, &name);
+            }
+            "find" => c.find_artist_again(&name),
+            _ => choose_artist_picture(&c, name),
+        }
+    });
+    app.add_action(&photo);
+
+    let smart = gio::SimpleAction::new("smart-merge", None);
+    let c = ctx.clone();
+    smart.connect_activate(move |_, _| {
+        super::merge::smart(&c);
+    });
+    app.add_action(&smart);
+
     app.set_accels_for_action("app.play-pause", &["<Ctrl>space"]);
     app.set_accels_for_action("app.next", &["<Ctrl>Right"]);
     app.set_accels_for_action("app.previous", &["<Ctrl>Left"]);
     app.set_accels_for_action("app.search", &["<Ctrl>f"]);
     app.set_accels_for_action("app.rescan", &["F5"]);
     app.set_accels_for_action("app.cycle-repeat", &["<Ctrl>r"]);
+    app.set_accels_for_action("app.jump-to-chorus", &["<Ctrl>j"]);
     app.set_accels_for_action("app.toggle-shuffle", &["<Ctrl>s"]);
     app.set_accels_for_action("app.volume-up", &["<Ctrl>Up"]);
     app.set_accels_for_action("app.volume-down", &["<Ctrl>Down"]);
@@ -4184,6 +4853,7 @@ fn install_actions(ctx: &Rc<Ctx>) {
     app.set_accels_for_action("app.playlist-new(int64 -1)", &["<Ctrl><Shift>n"]);
     app.set_accels_for_action("app.toggle-now-playing", &["<Ctrl>p"]);
     app.set_accels_for_action("app.preferences", &["<Ctrl>comma"]);
+    app.set_accels_for_action("app.undo", &["<Ctrl>z"]);
     app.set_accels_for_action("app.quit", &["<Ctrl>q"]);
     app.set_accels_for_action("app.shortcuts", &["<Ctrl>question"]);
     app.set_accels_for_action("window.close", &["<Ctrl>w"]);

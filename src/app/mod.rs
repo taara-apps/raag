@@ -34,6 +34,7 @@ pub use library::folder_label;
 mod lyrics;
 mod playback;
 mod playlists;
+mod shape;
 mod tags;
 mod tools;
 mod upgrade;
@@ -53,14 +54,17 @@ pub enum ProgressStyle {
     Squiggle,
     Live,
     Comet,
+    /// How loud the song is all along, with its choruses marked.
+    Shape,
 }
 
 impl ProgressStyle {
-    pub const ALL: [ProgressStyle; 4] = [
+    pub const ALL: [ProgressStyle; 5] = [
         ProgressStyle::Line,
         ProgressStyle::Squiggle,
         ProgressStyle::Live,
         ProgressStyle::Comet,
+        ProgressStyle::Shape,
     ];
 
     pub fn name(self) -> &'static str {
@@ -69,6 +73,7 @@ impl ProgressStyle {
             ProgressStyle::Squiggle => "Squiggle",
             ProgressStyle::Live => "Live bars",
             ProgressStyle::Comet => "Comet",
+            ProgressStyle::Shape => "Song Shape",
         }
     }
 
@@ -78,12 +83,11 @@ impl ProgressStyle {
             ProgressStyle::Squiggle => "squiggle",
             ProgressStyle::Live => "live",
             ProgressStyle::Comet => "comet",
+            ProgressStyle::Shape => "shape",
         }
     }
 }
 
-type NowFn = Box<dyn Fn(&gtk::Widget, Option<i64>, bool)>;
-type FavFn = Box<dyn Fn(&gtk::Widget, i64, bool)>;
 /// How closely the sound is followed while it plays.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Follow {
@@ -95,6 +99,8 @@ enum Follow {
     Closely,
 }
 
+type NowFn = Box<dyn Fn(&gtk::Widget, Option<i64>, bool)>;
+type FavFn = Box<dyn Fn(&gtk::Widget, i64, bool)>;
 /// (widget, the song it shows or None for any, callback)
 type FavWatch = (glib::WeakRef<gtk::Widget>, Option<i64>, FavFn);
 type DlFn = Box<dyn Fn(&gtk::Widget, DlState)>;
@@ -153,7 +159,7 @@ pub struct Ctx {
     pub favs: RefCell<HashSet<String>>,
     pub downloads: RefCell<Option<import::Found>>,
     /// Songs with an LRCLIB lookup in flight.
-    lyrics_pending: RefCell<HashSet<i64>>,
+    pub(crate) lyrics_pending: RefCell<HashSet<i64>>,
     /// Asked the Background portal this session.
     background_asked: Cell<bool>,
     /// Bumped by each library reload, so only the newest is shown.
@@ -165,10 +171,19 @@ pub struct Ctx {
     /// Home: the shelf what's playing came from, and its songs.
     home_session: RefCell<Option<(String, HashSet<i64>)>>,
     pub(crate) artist_pictures: artists::ArtistPictures,
+    /// Songs whose lookup failed (offline, rate-limited) → when.
+    pub(crate) lyrics_failed: RefCell<std::collections::HashMap<i64, i64>>,
+    /// The playing song's shape and the next one's, by id; `None` when it
+    /// couldn't be heard.
+    shapes: RefCell<std::collections::HashMap<i64, Option<Rc<crate::library::shape::Shape>>>>,
+    hearing_shape: Cell<bool>,
+    /// The song and shape on screen now.
+    shape_shown: Cell<Option<(i64, *const crate::library::shape::Shape)>>,
+    placed: RefCell<Option<shape::Placed>>,
+    /// Where the playing song's chorus begins, each time (ms).
+    chorus: RefCell<Vec<u64>>,
     /// How closely the sound is being followed.
     following: Cell<Follow>,
-    /// Songs whose lookup failed (offline, rate-limited) → when.
-    lyrics_failed: RefCell<std::collections::HashMap<i64, i64>>,
     pub importing: Cell<bool>,
     rng: RefCell<fastrand::Rng>,
     roots: RefCell<Vec<PathBuf>>,
@@ -312,8 +327,13 @@ impl Ctx {
                 home_origin: RefCell::default(),
                 home_session: RefCell::default(),
                 artist_pictures: Default::default(),
-                following: Cell::default(),
                 lyrics_failed: RefCell::default(),
+                shapes: RefCell::default(),
+                hearing_shape: Cell::new(false),
+                shape_shown: Cell::new(None),
+                placed: RefCell::default(),
+                chorus: RefCell::default(),
+                following: Cell::default(),
                 importing: Cell::new(false),
                 rng: RefCell::new(fastrand::Rng::new()),
                 roots: RefCell::new(roots),

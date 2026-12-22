@@ -425,8 +425,11 @@ impl Ctx {
         self.ui().add_toast(toast);
     }
 
-    /// Drag and drop: move a song from one position to another.
+    /// Drag and drop: move a song to another's place. Ctrl+Z puts it back.
     pub fn move_in_playlist(self: &Rc<Self>, id: i64, from_path: &str, to_path: &str) {
+        let Some(was) = self.playlist(id).map(|p| p.paths.clone()) else {
+            return;
+        };
         {
             let mut lists = self.playlists.borrow_mut();
             let Some(p) = lists.iter_mut().find(|p| p.id == id) else {
@@ -442,6 +445,18 @@ impl Ctx {
             p.paths.insert(to, item);
         }
         self.save_playlist(id);
+        let moved = self.playlist(id).map(|p| p.paths.clone());
+        let c = self.clone();
+        self.ui().can_undo(move || {
+            // Only while the playlist is still as the move left it.
+            if c.playlist(id).map(|p| p.paths.clone()) != moved {
+                return;
+            }
+            if let Some(p) = c.playlists.borrow_mut().iter_mut().find(|p| p.id == id) {
+                p.paths = was.clone();
+            }
+            c.save_playlist(id);
+        });
     }
 
     pub fn rename_playlist(self: &Rc<Self>, id: i64, name: &str) {
@@ -476,7 +491,7 @@ impl Ctx {
                 gone.name
             )))
             .button_label("Undo")
-            .timeout(6)
+            .timeout(5)
             .build();
         let ctx = self.clone();
         toast.connect_button_clicked(move |_| {

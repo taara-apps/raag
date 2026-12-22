@@ -436,6 +436,7 @@ impl Ctx {
                     .set_position(c.player.position_ms(), c.player.duration_ms());
             }
         });
+        std::thread::spawn(crate::online::addon::tidy);
         crate::debug::timed("startup: online", || ctx.apply_online());
         crate::debug::timed("startup: playlists", || {
             ctx.sync_playlist_files();

@@ -197,6 +197,13 @@ impl Launch {
         }))
     }
 
+    /// Hand it an exported login (a cookies.txt). It keeps its own copy.
+    /// Returns the login's key. Blocking.
+    pub fn login_file(&self, file: &std::path::Path) -> Result<String, String> {
+        let v = Helper::new(self.clone()).call("login_file", json!({ "path": file }))?;
+        opt(&v, "key").ok_or_else(|| "it didn’t take the file".to_string())
+    }
+
     /// Which version it is. Blocking.
     pub fn version(&self) -> Result<Version, String> {
         let v = self.blocking("version")?;
@@ -204,6 +211,12 @@ impl Launch {
             version: s(&v, "version"),
             updated: flag(&v, "updated"),
         })
+    }
+
+    /// What there is to update, in its own words (empty when nothing is).
+    /// Only ever when the person asks. Blocking.
+    pub fn newer(&self) -> Result<String, String> {
+        Ok(s(&self.blocking("newer")?, "newer"))
     }
 
     /// Let it update itself: only ever when the person asks. Blocking.
@@ -890,6 +903,7 @@ mod tests {
             assert_eq!(said.get("login").and_then(Value::as_str), login);
             assert_eq!(launch.logins().unwrap().len(), 2);
             assert_eq!(launch.version().unwrap().version, "1.0");
+            assert_eq!(launch.newer().unwrap(), "Version 1.1");
             std::fs::remove_dir_all(&work).unwrap();
         }
     }

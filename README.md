@@ -434,7 +434,8 @@ There is no telemetry, no account with Raag, and no server of its own.
 ## Add-ons
 
 Raag plays the music on your computer. An add-on is a separate program that
-can bring in music from somewhere else. Raag comes with none, and doesn't
+can bring in music from somewhere else. It's one file: Preferences → Online →
+Install From File…. Raag comes with none, and doesn't
 recommend any: each one is its maker's, and what it connects to is between
 you and them. [How they work, and how to make one](docs/addons.md).
 

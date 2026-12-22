@@ -625,6 +625,79 @@ fn proc_stats(pid: u32) -> Option<(u64, u64, u64)> {
 }
 
 /// Turn on the add-on `RAAG_ADDON` names.
+/// `RAAG_ADDON_FILE=<file>` (with RAAG_SNAPSHOT): install that add-on the way
+/// a person does, look for updates, remove it and take that back.
+async fn addon_file_test(ctx: &Rc<Ctx>, dir: &str) {
+    fn button(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+        if let Some(b) = w.downcast_ref::<gtk::Button>()
+            && b.label().as_deref() == Some(label)
+            && b.is_mapped()
+        {
+            return Some(b.clone());
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            if let Some(b) = button(&c, label) {
+                return Some(b);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+    let wait = |s| glib::timeout_future_seconds(s);
+    let press = |label: &str| {
+        let found = button(ctx.ui().window.upcast_ref(), label);
+        eprintln!("addon-file: press {label}: {}", found.is_some());
+        if let Some(b) = found {
+            b.emit_clicked();
+        }
+    };
+    let state = |when: &str| {
+        let all = crate::online::addon::installed();
+        let names: Vec<&str> = all.iter().map(|a| a.name.as_str()).collect();
+        eprintln!(
+            "addon-file: {when}: installed {names:?}, on {:?}, running {}, offline {}",
+            ctx.prefs.string("addon"),
+            ctx.source().is_some(),
+            ctx.offline()
+        );
+    };
+    let d = crate::ui::window::preferences(ctx, "online");
+    adw::prelude::AdwDialogExt::present(&d, Some(&ctx.ui().window));
+    wait(2).await;
+    state("before");
+    shot(ctx, &format!("{dir}/file-1-none.png")).await;
+    press("Install From File…");
+    wait(3).await;
+    shot(ctx, &format!("{dir}/file-2-ask.png")).await;
+    press("Install and Turn On");
+    wait(4).await;
+    state("installed");
+    shot(ctx, &format!("{dir}/file-3-installed.png")).await;
+    if let Some(b) = button(ctx.ui().window.upcast_ref(), "Remove") {
+        b.grab_focus();
+    }
+    press("Check for Updates");
+    wait(8).await;
+    shot(ctx, &format!("{dir}/file-4-checked.png")).await;
+    if button(ctx.ui().window.upcast_ref(), "Update").is_some() {
+        press("Update");
+        wait(20).await;
+        state("updated");
+        shot(ctx, &format!("{dir}/file-5-updated.png")).await;
+        press("Go Back");
+        wait(5).await;
+        shot(ctx, &format!("{dir}/file-6-back.png")).await;
+    }
+    press("Remove");
+    wait(1).await;
+    state("removed");
+    shot(ctx, &format!("{dir}/file-7-removed.png")).await;
+    press("Undo");
+    wait(2).await;
+    state("undone");
+}
+
 fn use_addon(ctx: &Ctx) {
     let id = std::env::var("RAAG_ADDON").unwrap_or_default();
     ctx.prefs.set_string("addon", &id);
@@ -931,6 +1004,10 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
         let wait = |s: u32| glib::timeout_future_seconds(s);
         ctx.ui().window.set_default_size(900, 640);
         wait(6).await;
+        if std::env::var_os("RAAG_ADDON_FILE").is_some() {
+            addon_file_test(&ctx, &dir).await;
+            return ctx.ui().window.application().unwrap().quit();
+        }
         if std::env::var_os("RAAG_DOWNLOAD_TEST").is_some() {
             download_test(&ctx).await;
             return ctx.ui().window.application().unwrap().quit();

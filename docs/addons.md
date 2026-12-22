@@ -11,12 +11,13 @@ an add-on is responsible for what it does and what it connects to.
 
 ## For people using one
 
-Put its folder in Raag's data folder, then turn it on in Preferences → Online:
+1. Download the add-on. It's one file, and it can stay packed.
+2. In Raag, open Preferences → Online and press **Install From File…**
+3. Choose the file. Raag shows what it is, then installs it and turns it on.
 
-| Raag from | Folder |
-| --- | --- |
-| the RPM, the deb or an install script | `~/.local/share/raag/addons/` |
-| the Flatpak | `~/.var/app/io.github.taara_apps.Raag/data/raag/addons/` |
+The same page has everything else: turning it off, checking for updates (if
+the add-on offers that) and **Remove**. To put a newer one in by hand, install
+its file the same way; your sign-in and settings stay.
 
 An add-on is somebody else's program, and it can do everything Raag can:
 read your music, connect to the internet. Only install one you trust. None is
@@ -38,12 +39,20 @@ and a program:
 }
 ```
 
+To hand it out, pack that folder into one file: `tar czf radio.tar.gz radio`.
+That's what people choose with Install From File…. Files and folders only, no
+links, up to 200 MB. It lands in `~/.local/share/raag/addons/`, or for the
+Flatpak in `~/.var/app/io.github.taara_apps.Raag/data/raag/addons/`; while
+you're working on it, you can put the folder there yourself.
+
 - `name` is what people see, and what the folder for downloads is called.
 - `run` is the program's file name. It has to be in this folder and
   executable. If it's a shell script, end it with `exec`, so stopping it stops
   what it started.
 - `features` says which extras it has: `account`, `photos`, `lyrics`,
-  `upgrade`, `update`.
+  `upgrade`, `update`, `login-file`.
+- `keep` names the files and folders in it that are the person's, such as a
+  sign-in or settings. They stay when a newer version is installed over it.
 - `account_note` and `update_note` are shown beside those switches: say what
   is read, and what is downloaded.
 
@@ -77,10 +86,13 @@ Anything written to standard error lands in Raag's own output.
 | `playlists` (account) | | `[{playlistId, title}]` |
 | `liked` (account) | | `{title, tracks}` |
 | `logins` (account) | | `{logins: [{key, name}]}` |
+| `login_file` (login-file) | `{path}` | `{key}`: an exported `cookies.txt` the person chose; keep your own copy, and return the login's key |
 | `artist_photo` (photos) | a name | `{artists: [{name, thumb}]}` |
 | `lyrics` (lyrics) | `{videoId or null, title, artist, duration}` | `{lrc, synced}` |
 | `upgrade` (upgrade) | `{videoId, dir, seconds, cancel}` | `{status, path}`: `upgraded`, `nobetter`, `other` (another length) or `cancelled`. Stop when the file `cancel` appears |
-| `version`, `update`, `reset` (update) | | `{version, updated}` |
+| `version` (update) | | `{version, updated}`: `updated` when there's a version to go back to |
+| `newer` (update) | | `{newer}`: what an update would bring, in words ("Version 1.2"), or empty. It downloads nothing yet |
+| `update`, `reset` (update) | | `{version, updated}`: replace what's in the add-on's own folder, or put the last version back |
 
 A song is `{videoId, title, artists, album, duration, thumb}`, with the
 duration in seconds; an album `{browseId, title, artist, year, thumb}`; an

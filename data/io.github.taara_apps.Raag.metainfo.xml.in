@@ -102,7 +102,8 @@
           <li>Right-click Raag in the dock for Play or Pause, Next Song, Search and Shuffle All Songs</li>
           <li>An RPM and a deb that bring everything Raag needs</li>
           <li>YouTube Music is no longer part of Raag. Songs you downloaded from it stay, and play like any others. Raag also no longer asks to read browsers' folders</li>
-          <li>Add-ons: separate programs, by whoever makes them, can bring music from elsewhere. Raag comes with none</li>
+          <li>Add-ons: separate programs, by whoever makes them, can bring music from elsewhere. One is a single file you choose in Preferences → Online, and Remove takes it out again. Raag comes with none</li>
+          <li>Covers come back by themselves after the cache is cleared</li>
           <li>Fixed GNOME search finding nothing while Raag was closed, a freeze when the computer has no sound output, and a Raag without a window when it was opened again right after closing</li>
         </ul>
       </description>

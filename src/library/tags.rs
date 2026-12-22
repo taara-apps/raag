@@ -45,9 +45,9 @@ impl Field {
             Field::Title => "Title",
             Field::Artist => "Artist",
             Field::Album => "Album",
-            Field::AlbumArtist => "Album Artist",
-            Field::Track => "Track Number",
-            Field::Disc => "Disc Number",
+            Field::AlbumArtist => "Album artist",
+            Field::Track => "Track number",
+            Field::Disc => "Disc number",
             Field::Year => "Year",
             Field::Genre => "Genre",
         }

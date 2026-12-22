@@ -920,6 +920,10 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
             }
             if let Some(spec) = style.strip_prefix("Showcase:") {
                 showcase::run(&ctx, &dir, spec).await;
+            } else if style.starts_with("Perf") {
+                let ids = ctx.lib.borrow().visible().map(|t| t.id).collect::<Vec<_>>();
+                ctx.play_ids(ids, 0, "All Songs");
+                perf_test(&ctx).await;
             } else if style.starts_with("Space") {
                 spacing(&ctx, &dir).await;
             } else if let Some(theme) = style.strip_prefix("Icons:") {
@@ -2073,12 +2077,23 @@ fn thread_times() -> Vec<(String, f64)> {
     out
 }
 
-/// `RAAG_PERF=1`: how long page switches take, how smooth Home scrolls,
+/// `RAAG_PERF=1` (alone with `RAAG_PIECES=Perf`): how long page switches take, how smooth Home scrolls,
 /// whether memory grows with use, and which threads do the work.
 async fn perf_test(ctx: &Rc<Ctx>) {
     if std::env::var_os("RAAG_PERF").is_none() {
         return;
     }
+    // The tools: all of it, of which the "profile:" lines before each hold
+    // up the window.
+    let t = std::time::Instant::now();
+    let _ = ctx.organize_plan(true).await;
+    eprintln!("perf: organize plan {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let _ = ctx.songs_needing_lyrics().await;
+    eprintln!("perf: songs needing lyrics {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let _ = ctx.checkup().await;
+    eprintln!("perf: check-up {:?}", t.elapsed());
     let wait = |ms: u64| glib::timeout_future(std::time::Duration::from_millis(ms));
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(true);

@@ -1,6 +1,7 @@
 pub mod backdrop;
 pub mod bigtitle;
 pub mod common;
+pub mod covers;
 pub mod drop;
 pub mod eq;
 pub mod font;
@@ -11,6 +12,7 @@ pub mod letters;
 pub mod logview;
 pub mod marquee;
 pub mod notice;
+pub mod search;
 pub mod steps;
 pub mod whatsnew;
 

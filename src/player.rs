@@ -37,8 +37,13 @@ pub enum PlayerEvent {
     Finished {
         id: i64,
         listened_ms: u64,
+        /// How long its sound lasts, 0 when that isn't known.
+        length_ms: u64,
         completed: bool,
         skipped: bool,
+        /// Someone asked for this very song: pressed it, or added it to
+        /// the queue. Otherwise it came along with the others.
+        asked: bool,
     },
     Spectrum {
         running_time: u64,
@@ -108,6 +113,10 @@ struct Inner {
     /// How many songs up to the playing one were yours too, in a row (so
     /// going back knows which were).
     heard: Cell<usize>,
+    /// The playing song was asked for by itself (see `Finished`).
+    asked: Cell<bool>,
+    /// Whether the song about to load is, when that's known already.
+    asking: Cell<Option<bool>>,
     state: Cell<PlayState>,
     repeat: Cell<Repeat>,
     shuffle: Cell<bool>,
@@ -263,6 +272,8 @@ impl Player {
             index: Cell::new(None),
             added: Cell::new(0),
             heard: Cell::new(0),
+            asked: Cell::new(false),
+            asking: Cell::new(None),
             state: Cell::new(PlayState::Stopped),
             repeat: Cell::new(Repeat::Off),
             shuffle: Cell::new(false),
@@ -406,7 +417,11 @@ impl Player {
     /// done.
     fn go_to(&self, idx: usize) {
         let (n, was) = (self.added(), self.0.index.replace(Some(idx)));
-        let Some(was) = was else { return };
+        let asking = self.0.asking.take();
+        let Some(was) = was else {
+            self.0.asked.set(asking.unwrap_or(false));
+            return;
+        };
         let passed = idx.saturating_sub(was);
         if passed > n || idx < was {
             self.0.added.set(0);
@@ -414,6 +429,11 @@ impl Player {
         } else {
             self.0.added.set(n - passed);
             self.0.heard.set(self.0.heard.get() + passed);
+        }
+        // The same song again (Repeat, a stream that's ready) stays as it
+        // was.
+        if let Some(asked) = asking.or((idx != was).then(|| self.0.heard.get() > 0)) {
+            self.0.asked.set(asked);
         }
     }
 
@@ -470,11 +490,22 @@ impl Player {
 
     // ---- control ----
 
+    /// Play `ids` from the one at `start`, which was pressed itself.
+    pub fn play_song(&self, ids: Vec<i64>, start: usize) {
+        self.start_queue(ids, start, true);
+    }
+
+    /// Play `ids` from `start`: nobody asked for that song in particular.
     pub fn play_queue(&self, ids: Vec<i64>, start: usize) {
+        self.start_queue(ids, start, false);
+    }
+
+    fn start_queue(&self, ids: Vec<i64>, start: usize, asked: bool) {
         if ids.is_empty() {
             return;
         }
         self.finish_current(Leave::Other);
+        self.0.asking.set(Some(asked));
         self.0.added.set(0);
         self.0.heard.set(0);
         let start = start.min(ids.len() - 1);
@@ -502,6 +533,7 @@ impl Player {
         self.0.queue.replace(ids);
         self.0.added.set(0);
         self.0.heard.set(0);
+        self.0.asking.set(Some(false));
         self.0.resume.set(Some((index, pos_ms)));
         self.load(index, false);
         self.0.last_pos.set(pos_ms);
@@ -593,6 +625,7 @@ impl Player {
             Some(i) if i > 0 => {
                 self.finish_current(Leave::Other);
                 self.step_back(i - 1);
+                self.0.asking.set(Some(true));
                 self.load(i - 1, true);
             }
             _ => self.seek_ms(top),
@@ -603,6 +636,7 @@ impl Player {
         if index < self.0.queue.borrow().len() {
             self.finish_current(Leave::Other);
             self.step_back(index);
+            self.0.asking.set(Some(true));
             self.load(index, true);
         }
     }
@@ -670,6 +704,7 @@ impl Player {
         self.0
             .unshuffled
             .replace(self.0.shuffle.get().then_some(original));
+        self.0.asking.set(Some(false));
         self.0.queue.replace(queue);
         self.0.added.set(0);
         self.0.heard.set(0);
@@ -1192,8 +1227,10 @@ impl Player {
         self.emit(PlayerEvent::Finished {
             id,
             listened_ms: heard,
+            length_ms: length,
             completed,
             skipped,
+            asked: self.0.asked.get(),
         });
     }
 
@@ -1822,6 +1859,7 @@ mod queue_tests {
         stopping_after_a_song();
         play_next_clear_and_undo();
         yours_come_before_the_rest();
+        knows_what_was_asked_for();
         yours_survive_shuffle();
         going_back_takes_no_album_songs();
         removing_and_moving_keep_the_playing_song();
@@ -1924,6 +1962,35 @@ mod queue_tests {
         p.restore(vec![1, 2], 0, 0);
         assert!(p.clear_added().is_empty());
         assert_eq!(p.queue().0, [1, 2]);
+    }
+
+    /// Whether each song left behind had been asked for by itself.
+    fn knows_what_was_asked_for() {
+        let p = player();
+        let log: Rc<RefCell<Vec<(i64, bool)>>> = Rc::default();
+        let l = log.clone();
+        p.connect(move |e| {
+            if let PlayerEvent::Finished { id, asked, .. } = e {
+                l.borrow_mut().push((*id, *asked));
+            }
+        });
+        // Far enough in to count.
+        let on = |f: &dyn Fn()| {
+            p.0.last_pos.set(5_000);
+            f();
+        };
+        p.play_queue(vec![1, 2, 3], 0);
+        p.enqueue(&[9]);
+        on(&|| p.next());
+        on(&|| p.next());
+        on(&|| p.jump(0));
+        // The one playing keeps its own answer when a new queue starts.
+        on(&|| p.play_song(vec![4, 5], 1));
+        on(&|| p.play_queue(vec![6], 0));
+        assert_eq!(
+            log.borrow()[..],
+            [(1, false), (9, true), (2, false), (1, true), (5, true)]
+        );
     }
 
     fn yours_come_before_the_rest() {

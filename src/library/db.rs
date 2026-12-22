@@ -165,6 +165,30 @@ fn tone_from_blob(blob: &[u8]) -> Option<super::tone::Tone> {
     Some(super::tone::Tone { features })
 }
 
+/// Whose idea a song was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickedBy {
+    /// The person's: they pressed that very song, or queued it.
+    You,
+    /// It came along in an album or list they started.
+    List,
+    /// A shuffle's turn.
+    Shuffle,
+    /// Raag's: a radio, a mix, a shelf on Home, or playing on by itself.
+    Raag,
+}
+
+impl PickedBy {
+    fn name(self) -> &'static str {
+        match self {
+            PickedBy::You => "you",
+            PickedBy::List => "list",
+            PickedBy::Shuffle => "shuffle",
+            PickedBy::Raag => "raag",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PlayRow {
     pub track_id: i64,
@@ -212,6 +236,10 @@ impl Db {
         {
             conn.execute_batch("UPDATE tracks SET mtime = 0;")?;
         }
+        // How long the song's sound is and whose idea it was (added later):
+        // older plays don't say, and nobody guesses.
+        let _ = conn.execute("ALTER TABLE plays ADD COLUMN length_ms INTEGER", []);
+        let _ = conn.execute("ALTER TABLE plays ADD COLUMN picked_by TEXT", []);
         // Lyrics looked up while YouTube Music's lookups always failed
         // (signed in, before 2026-11-20): forget what came back empty or
         // untimed, once, so the next lookup asks again.
@@ -407,17 +435,21 @@ impl Db {
             .flatten()
     }
 
-    pub fn insert_play(
-        &self,
-        track_id: i64,
-        ts: i64,
-        listened_ms: u64,
-        completed: bool,
-        skipped: bool,
-    ) {
+    /// Keep a play. `length_ms` (0: not known) and `by` are only kept, for
+    /// learning from later: nothing weighs them yet.
+    pub fn insert_play(&self, p: &PlayRow, length_ms: u64, by: Option<PickedBy>) {
         let r = self.conn.execute(
-            "INSERT INTO plays (track_id, ts, listened_ms, completed, skipped) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![track_id, ts, listened_ms as i64, completed, skipped],
+            "INSERT INTO plays (track_id, ts, listened_ms, completed, skipped, length_ms, picked_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                p.track_id,
+                p.ts,
+                p.listened_ms as i64,
+                p.completed,
+                p.skipped,
+                (length_ms > 0).then_some(length_ms as i64),
+                by.map(PickedBy::name)
+            ],
         );
         if let Err(e) = r {
             crate::log::warn(&format!("could not record play: {e}"));
@@ -976,6 +1008,52 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn old_plays_stay_and_new_ones_say_whose_idea_they_were() {
+        let path = std::env::temp_dir().join(format!("raag-plays-test-{}.db", std::process::id()));
+        let clean = || {
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+            }
+        };
+        clean();
+        // As it was before those two columns.
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(SCHEMA).unwrap();
+        old.execute_batch(
+            "INSERT INTO plays (track_id, ts, listened_ms, completed, skipped)
+             VALUES (1, 10, 900, 1, 0);",
+        )
+        .unwrap();
+        drop(old);
+        let play = PlayRow {
+            track_id: 1,
+            ts: 20,
+            listened_ms: 5_000,
+            completed: false,
+            skipped: true,
+        };
+        Db::open(&path)
+            .unwrap()
+            .insert_play(&play, 60_000, Some(PickedBy::Raag));
+        // Opened again: the columns are there already.
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.load_plays().unwrap().len(), 2);
+        let mut st = db
+            .conn
+            .prepare("SELECT length_ms, picked_by FROM plays ORDER BY ts")
+            .unwrap();
+        let said: Vec<(Option<i64>, Option<String>)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(said, [(None, None), (Some(60_000), Some("raag".into()))]);
+        drop(st);
+        drop(db);
+        clean();
     }
 
     #[test]

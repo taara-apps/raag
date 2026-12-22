@@ -2,6 +2,7 @@
 //! direction when you skip. All from your own listening, on this computer.
 
 use super::*;
+use crate::library::db::PickedBy;
 use crate::smart::steer::Mood;
 use crate::smart::story::Story;
 
@@ -13,6 +14,12 @@ pub(crate) struct Company {
     picked: RefCell<std::collections::HashMap<i64, i64>>,
     /// The queue is a shuffle, so its order is Raag's too.
     shuffled: Cell<bool>,
+    /// The songs themselves are Raag's idea: a mix, or a shelf on Home.
+    ideas: Cell<bool>,
+    /// The queue is from last time: whose idea it was isn't known.
+    from_before: Cell<bool>,
+    /// Whose idea the playing song was, if it wasn't asked for itself.
+    came_by: Cell<Option<PickedBy>>,
 }
 
 impl Ctx {
@@ -21,6 +28,38 @@ impl Ctx {
         self.company.mood.borrow_mut().clear();
         self.company.picked.borrow_mut().clear();
         self.company.shuffled.set(false);
+        self.company.ideas.set(false);
+        self.company.from_before.set(false);
+    }
+
+    /// The playing queue is one of Raag's own.
+    pub(crate) fn queue_is_raags(&self) {
+        self.company.ideas.set(true);
+    }
+
+    pub(crate) fn queue_is_from_before(&self) {
+        self.company.from_before.set(true);
+    }
+
+    /// `id` starts. Worked out now, not when it ends: by then a new queue
+    /// may have taken over.
+    pub(crate) fn note_whose_idea(&self, id: i64) {
+        let c = &self.company;
+        let shuffled = c.shuffled.get() || self.player.shuffle();
+        c.came_by.set(whose_idea(
+            c.picked.borrow().contains_key(&id) || c.ideas.get(),
+            c.from_before.get(),
+            shuffled,
+        ));
+    }
+
+    /// Whose idea the song that just ended was.
+    pub(crate) fn whose_idea(&self, asked: bool) -> Option<PickedBy> {
+        if asked {
+            Some(PickedBy::You)
+        } else {
+            self.company.came_by.get()
+        }
     }
 
     pub(crate) fn queue_is_shuffled(&self) {
@@ -123,6 +162,17 @@ impl Ctx {
     }
 }
 
+/// Whose idea a song was that nobody asked for by itself; `None` when
+/// that isn't known.
+fn whose_idea(raags: bool, from_before: bool, shuffled: bool) -> Option<PickedBy> {
+    match (raags, from_before, shuffled) {
+        (true, ..) => Some(PickedBy::Raag),
+        (_, true, _) => None,
+        (.., true) => Some(PickedBy::Shuffle),
+        _ => Some(PickedBy::List),
+    }
+}
+
 /// The queue as it was (`old`), without the songs heard since it became
 /// `new`, of which `left` are still to come.
 fn still_to_come(old: &[i64], new: &[i64], left: &[i64]) -> Vec<i64> {
@@ -146,7 +196,16 @@ fn still_to_come(old: &[i64], new: &[i64], left: &[i64]) -> Vec<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::still_to_come;
+    use super::{PickedBy, still_to_come, whose_idea};
+
+    #[test]
+    fn whose_idea_a_song_was() {
+        assert_eq!(whose_idea(false, false, false), Some(PickedBy::List));
+        assert_eq!(whose_idea(false, false, true), Some(PickedBy::Shuffle));
+        // Raag's radio, also at the end of a shuffle or last time's queue.
+        assert_eq!(whose_idea(true, true, true), Some(PickedBy::Raag));
+        assert_eq!(whose_idea(false, true, true), None);
+    }
 
     #[test]
     fn undo_does_not_bring_back_what_was_heard() {

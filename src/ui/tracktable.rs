@@ -656,7 +656,7 @@ impl TrackTable {
         view.connect_activate(move |_, pos| {
             if let Some(t) = w.upgrade() {
                 let ids = t.ids();
-                c.play_ids(ids, pos as usize, source);
+                c.play_song(ids, pos as usize, source);
             }
         });
         table

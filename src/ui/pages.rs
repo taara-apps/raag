@@ -68,23 +68,28 @@ fn song_page(
         .tightening_threshold(WIDTH)
         .child(&list.view)
         .build();
-    // A list view starts at its first song, with the header above the
-    // top: start at the very top once the page has its size instead.
     clamp.connect_vadjustment_notify(|c| {
-        let Some(adj) = c.vadjustment() else { return };
-        let id: Rc<std::cell::RefCell<Option<gtk::glib::SignalHandlerId>>> = Rc::default();
-        let id2 = id.clone();
-        let h = adj.connect_changed(move |a| {
-            if a.upper() > a.page_size() {
-                a.set_value(0.0);
-                if let Some(h) = id2.borrow_mut().take() {
-                    a.disconnect(h);
-                }
-            }
-        });
-        id.replace(Some(h));
+        if let Some(adj) = c.vadjustment() {
+            start_at_top(&adj);
+        }
     });
     clamp
+}
+
+/// A list view starts at its first song, with the header above the top:
+/// start at the very top once the page has its size instead.
+fn start_at_top(adj: &gtk::Adjustment) {
+    let id: Rc<std::cell::RefCell<Option<gtk::glib::SignalHandlerId>>> = Rc::default();
+    let id2 = id.clone();
+    let h = adj.connect_changed(move |a| {
+        if a.upper() > a.page_size() {
+            a.set_value(0.0);
+            if let Some(h) = id2.borrow_mut().take() {
+                a.disconnect(h);
+            }
+        }
+    });
+    id.replace(Some(h));
 }
 
 fn scroller(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
@@ -309,6 +314,24 @@ pub struct ListPage {
     table: Option<Rc<super::tracktable::TrackTable>>,
     table_buttons: Option<gtk::Box>,
     views: Option<gtk::Stack>,
+    /// Every song, for whichever of the two is showing (see `fill`).
+    all: Rc<RefCell<Vec<i64>>>,
+}
+
+/// Put `all` in the table (`wide`) or the list, whichever shows. The other
+/// would cost as much again, for nobody to see.
+fn fill(
+    ctx: &Rc<Ctx>,
+    wide: bool,
+    table: &super::tracktable::TrackTable,
+    list: &SongListView,
+    all: &[i64],
+) {
+    if wide {
+        table.set_ids(ctx, all);
+    } else {
+        list.set_ids(all.to_vec());
+    }
 }
 
 impl ListPage {
@@ -369,25 +392,24 @@ impl ListPage {
             .build();
         views.add_named(&wide, Some("table"));
         views.add_named(&list_scroller, Some("list"));
-        on_width(&views, |v, wide| {
+        let all: Rc<RefCell<Vec<i64>>> = Rc::default();
+        let (c, t, l, a) = (
+            ctx.clone(),
+            Rc::downgrade(&table),
+            Rc::downgrade(&list),
+            all.clone(),
+        );
+        on_width(&views, move |v, wide| {
+            // Filled first: a list filled while it shows starts at its first
+            // song, not at the top.
+            if let (Some(t), Some(l)) = (t.upgrade(), l.upgrade()) {
+                fill(&c, wide, &t, &l, &a.borrow());
+            }
             if let Some(v) = v.downcast_ref::<gtk::Stack>() {
                 v.set_visible_child_name(if wide { "table" } else { "list" });
             }
         });
-        // GTK first shows the list at its first song; Play All, above it,
-        // should be the first thing you see.
-        let seen = std::cell::Cell::new(false);
-        list_scroller.connect_map(move |sw| {
-            if seen.replace(true) {
-                return;
-            }
-            let sw = sw.downgrade();
-            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-                if let Some(sw) = sw.upgrade() {
-                    sw.vadjustment().set_value(0.0);
-                }
-            });
-        });
+        start_at_top(&list_scroller.vadjustment());
         Rc::new(ListPage {
             root: views.clone().upcast(),
             content,
@@ -397,6 +419,7 @@ impl ListPage {
             table: Some(table),
             table_buttons: Some(bar),
             views: Some(views),
+            all,
         })
     }
 
@@ -480,6 +503,7 @@ impl ListPage {
         {
             sw.set_child(Some(&self.content));
         }
+        self.all.borrow_mut().clear();
         if let Some(list) = &self.list {
             list.clear();
         }
@@ -500,6 +524,7 @@ impl ListPage {
             table: None,
             table_buttons: None,
             views: None,
+            all: Rc::default(),
         })
     }
 
@@ -575,12 +600,13 @@ impl ListPage {
                 .map(|t| (t.id, t.added_at))
                 .collect();
             tracks.sort_by_key(|t| std::cmp::Reverse(t.1));
-            let Some(list) = &self.list else { return };
-            let ids: Vec<i64> = tracks.into_iter().map(|(id, _)| id).collect();
-            if let Some(t) = &self.table {
-                t.set_ids(ctx, &ids);
-            }
-            list.set_ids(ids);
+            let (Some(list), Some(table), Some(views)) = (&self.list, &self.table, &self.views)
+            else {
+                return;
+            };
+            *self.all.borrow_mut() = tracks.into_iter().map(|(id, _)| id).collect();
+            let wide = views.visible_child_name().as_deref() == Some("table");
+            fill(ctx, wide, table, list, &self.all.borrow());
             // Phones: half the width each.
             let bar = gtk::Box::builder()
                 .spacing(12)
@@ -591,10 +617,16 @@ impl ListPage {
             play.add_css_class("lg");
             let shuffle = pill(Some("shuffle"), "Shuffle", false);
             shuffle.add_css_class("lg");
-            let (c, i) = (ctx.clone(), list.ids());
-            play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, "All Songs"));
-            let (c, i) = (ctx.clone(), list.ids());
-            shuffle.connect_clicked(move |_| c.shuffle_ids(&i, "All Songs"));
+            let (c, i) = (ctx.clone(), self.all.clone());
+            play.connect_clicked(move |_| {
+                let ids = i.borrow().clone();
+                c.play_ids(ids, 0, "All Songs")
+            });
+            let (c, i) = (ctx.clone(), self.all.clone());
+            shuffle.connect_clicked(move |_| {
+                let ids = i.borrow().clone();
+                c.shuffle_ids(&ids, "All Songs")
+            });
             bar.append(&play);
             bar.append(&shuffle);
             self.content.append(&bar);

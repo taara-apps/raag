@@ -20,7 +20,7 @@ use super::widgets::{eq, heart_button, paint_heart, set_eq_running};
 use crate::app::Ctx;
 
 /// What each column sorts by, worked out once per refresh.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Keys {
     title: String,
     artist: String,
@@ -28,6 +28,16 @@ struct Keys {
     /// Album first, then its track number, for the Album column.
     track: u32,
     ms: u64,
+    /// Everything a row shows of the song, to tell whether it changed.
+    look: u64,
+}
+
+fn look(t: &crate::library::Track) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&t.title, &t.artists, &t.album, &t.cover_key, &t.path).hash(&mut h);
+    (t.year, t.track_no, t.duration_ms, &t.versions).hash(&mut h);
+    h.finish()
 }
 
 /// Who to tell when the selection's count changes.
@@ -44,6 +54,8 @@ pub struct TrackTable {
     store: gio::ListStore,
     sorted: gtk::SortListModel,
     keys: Rc<RefCell<HashMap<i64, Keys>>>,
+    /// The songs, in the order they were given.
+    shown: RefCell<Vec<i64>>,
     album: gtk::ColumnViewColumn,
     /// The alphabet index, while the songs are in order of a name.
     pub letters: Rc<super::letters::Letters>,
@@ -632,6 +644,7 @@ impl TrackTable {
             checks,
             changed,
             store,
+            shown: RefCell::default(),
             sorted,
             keys,
             album: album_col,
@@ -651,10 +664,9 @@ impl TrackTable {
 
     /// Show `ids` (in their own order until a column is sorted).
     pub fn set_ids(&self, ctx: &Ctx, ids: &[i64]) {
+        let mut keys = HashMap::with_capacity(ids.len());
         {
             let lib = ctx.lib.borrow();
-            let mut keys = self.keys.borrow_mut();
-            keys.clear();
             for id in ids {
                 if let Some(t) = lib.get(*id) {
                     keys.insert(
@@ -665,11 +677,19 @@ impl TrackTable {
                             album: t.album.to_lowercase(),
                             track: t.track_no,
                             ms: t.duration_ms,
+                            look: look(t),
                         },
                     );
                 }
             }
         }
+        // The same songs, looking the same: nothing to do.
+        let same = *self.shown.borrow() == ids && *self.keys.borrow() == keys;
+        if same {
+            return;
+        }
+        *self.keys.borrow_mut() = keys;
+        *self.shown.borrow_mut() = ids.to_vec();
         let objs: Vec<glib::BoxedAnyObject> = ids
             .iter()
             .map(|id| glib::BoxedAnyObject::new(*id))
@@ -711,6 +731,7 @@ impl TrackTable {
 
     pub fn clear(&self) {
         self.store.remove_all();
+        self.shown.borrow_mut().clear();
         self.keys.borrow_mut().clear();
     }
 }

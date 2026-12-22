@@ -19,7 +19,7 @@ use crate::library::tags::{self, Changes, Details, Field};
 type ShowCover = Rc<dyn Fn(Option<&[u8]>)>;
 
 /// Cover size in the dialog.
-const COVER: i32 = 160;
+const COVER: i32 = 120;
 
 /// Open the editor for the songs `ids` (songs online are left out).
 pub fn open(ctx: &Rc<Ctx>, ids: &[i64]) {
@@ -75,9 +75,12 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
     let details: Vec<&Details> = read.iter().map(|(d, _)| d).collect();
 
     let dialog = adw::Dialog::builder()
-        .title("Edit Details")
-        .content_width(440)
-        .content_height(680)
+        .title(if n > 1 {
+            format!("Edit {n} songs")
+        } else {
+            "Edit details".to_string()
+        })
+        .content_width(640)
         .build();
     let header = adw::HeaderBar::new();
     let cancel = gtk::Button::with_label("Cancel");
@@ -100,8 +103,34 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
     toasts.set_child(Some(&view));
     dialog.set_child(Some(&toasts));
 
-    let page = adw::PreferencesPage::new();
-    view.set_content(Some(&page));
+    // The cover beside the names (above them on phones), the numbers below.
+    let page = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .margin_top(8)
+        .margin_bottom(24)
+        .margin_start(24)
+        .margin_end(24)
+        .build();
+    let top = gtk::Box::builder().spacing(24).build();
+    super::widgets::on_width(&top, |b, wide| {
+        if let Some(b) = b.downcast_ref::<gtk::Box>() {
+            b.set_orientation(if wide {
+                gtk::Orientation::Horizontal
+            } else {
+                gtk::Orientation::Vertical
+            });
+        }
+    });
+    page.append(&top);
+    view.set_content(Some(
+        &gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(720)
+            .child(&page)
+            .build(),
+    ));
 
     // The cover, with its edit button.
     let cover_change: Rc<RefCell<Option<Option<Vec<u8>>>>> = Rc::default();
@@ -109,20 +138,17 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
     let mixed_covers = n > 1 && common(details.iter().map(|d| d.cover.clone())).is_none();
     let (cover_box, show_cover) = cover_widget(mixed_covers);
     show_cover(shared_cover.as_deref());
-    let cover_group = adw::PreferencesGroup::new();
     let overlay = gtk::Overlay::builder()
         .child(&cover_box)
         .halign(gtk::Align::Center)
-        .margin_bottom(8)
+        .valign(gtk::Align::Center)
         .build();
     let edit = gtk::MenuButton::builder()
         .icon_name("document-edit-symbolic")
         .tooltip_text("Change Cover")
-        .css_classes(["circular", "osd"])
+        .css_classes(["circular", "edit-cover"])
         .halign(gtk::Align::End)
         .valign(gtk::Align::End)
-        .margin_end(8)
-        .margin_bottom(8)
         .sensitive(locked == 0)
         .build();
     edit.update_property(&[gtk::accessible::Property::Label("Change Cover")]);
@@ -132,8 +158,10 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
     menu.append(Some("Remove"), Some("cover.remove"));
     edit.set_menu_model(Some(&menu));
     overlay.add_overlay(&edit);
-    cover_group.add(&overlay);
-    page.add(&cover_group);
+    // The button sits over the cover's corner.
+    cover_box.set_margin_end(8);
+    cover_box.set_margin_bottom(8);
+    top.append(&overlay);
 
     let set_cover: Rc<dyn Fn(Option<Vec<u8>>)> = {
         let change = cover_change.clone();
@@ -163,33 +191,57 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
 
     // The fields.
     let mut rows: Vec<Row> = Vec::new();
-    let names = adw::PreferencesGroup::new();
+    let names = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .hexpand(true)
+        .build();
     for field in [
         Field::Title,
         Field::Artist,
         Field::Album,
         Field::AlbumArtist,
+        Field::Genre,
     ] {
-        let (row, r) = entry_row(field, &details);
-        names.add(&row);
+        let (entry, r) = entry_field(field, &details);
+        let line = gtk::Box::builder().spacing(8).build();
+        line.append(&entry);
+        if field == Field::Genre {
+            genre_suggestions(ctx, &entry, &line, &details);
+        }
+        let name = super::common::label(field.label(), &["field-label"]);
+        name.set_mnemonic_widget(Some(&entry));
+        let both = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .build();
+        both.append(&name);
+        both.append(&line);
+        names.append(&both);
+        // Enter in a field saves, as the default button would.
+        let s = save.clone();
+        entry.connect_activate(move |_| {
+            if s.is_sensitive() {
+                s.emit_clicked();
+            }
+        });
         rows.push(r);
     }
-    page.add(&names);
-    let more = adw::PreferencesGroup::new();
+    top.append(&names);
+    let more = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
     for (field, max) in [
         (Field::Track, 999.0),
         (Field::Disc, 99.0),
         (Field::Year, 9999.0),
     ] {
         let (row, r) = spin_row(field, max, &details);
-        more.add(&row);
+        more.append(&row);
         rows.push(r);
     }
-    let (genre, r) = entry_row(Field::Genre, &details);
-    genre_suggestions(ctx, &genre, &details);
-    more.add(&genre);
-    rows.push(r);
-    page.add(&more);
+    page.append(&more);
 
     let d = dialog.clone();
     cancel.connect_clicked(move |_| {
@@ -216,27 +268,7 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
     });
     let s = do_save.clone();
     save.connect_clicked(move |_| s());
-    // Enter in a field saves, as the default button would.
-    activate_saves(page.upcast_ref(), &save);
     dialog
-}
-
-/// Enter in any of the dialog's entries presses Save.
-fn activate_saves(root: &gtk::Widget, save: &gtk::Button) {
-    let mut next = root.first_child();
-    while let Some(w) = next {
-        if let Some(row) = w.downcast_ref::<adw::EntryRow>() {
-            let s = save.clone();
-            row.connect_entry_activated(move |_| {
-                if s.is_sensitive() {
-                    s.emit_clicked();
-                }
-            });
-        } else {
-            activate_saves(&w, save);
-        }
-        next = w.next_sibling();
-    }
 }
 
 /// The cover picture (or a placeholder) and a way to change what it shows.
@@ -260,7 +292,7 @@ fn cover_widget(mixed: bool) -> (gtk::Stack, ShowCover) {
     empty.append(
         &gtk::Image::builder()
             .icon_name("folder-music-symbolic")
-            .pixel_size(64)
+            .pixel_size(48)
             .css_classes(["dim-label"])
             .build(),
     );
@@ -297,53 +329,26 @@ fn cover_widget(mixed: bool) -> (gtk::Stack, ShowCover) {
     (stack, show)
 }
 
-/// "Mixed" beside a field the songs disagree on, until something is typed.
-fn mixed_label() -> gtk::Label {
-    gtk::Label::builder()
-        .label("Mixed")
-        .css_classes(["dim-label"])
-        .valign(gtk::Align::Center)
-        .build()
-}
-
-/// An entry row's pencil, and the box it's in.
-fn edit_icon(w: &gtk::Widget) -> Option<(gtk::Widget, gtk::Widget)> {
-    let mut c = w.first_child();
-    while let Some(child) = c {
-        if child.has_css_class("edit-icon") {
-            return Some((child, w.clone()));
-        }
-        if let Some(found) = edit_icon(&child) {
-            return Some(found);
-        }
-        c = child.next_sibling();
-    }
-    None
-}
-
-fn entry_row(field: Field, details: &[&Details]) -> (adw::EntryRow, Row) {
+/// A field to type in. It says "Mixed" while the songs disagree and nothing
+/// is typed.
+fn entry_field(field: Field, details: &[&Details]) -> (gtk::Entry, Row) {
     let shared = common(details.iter().map(|d| d.get(field).to_string()));
     let shown = shared.clone().unwrap_or_default();
-    let row = adw::EntryRow::builder()
-        .title(field.label())
-        .text(&shown)
-        .build();
-    if shared.is_none() {
-        let mixed = mixed_label();
-        row.add_suffix(&mixed);
-        // The pencil comes last, after the value.
-        if let Some((pencil, all)) = edit_icon(row.upcast_ref()) {
-            pencil.insert_before(&all, gtk::Widget::NONE);
-        }
-        row.connect_changed(move |r| mixed.set_visible(r.text().is_empty()));
-    }
-    let r = row.clone();
+    let entry = gtk::Entry::builder().text(&shown).hexpand(true).build();
+    entry.update_property(&[gtk::accessible::Property::Label(field.label())]);
+    let mixed = format!("Mixed — type to set for all {}", details.len());
+    entry.set_placeholder_text(match (&shared, field) {
+        (None, _) => Some(mixed.as_str()),
+        (_, Field::AlbumArtist) => Some("Same as artist"),
+        _ => None,
+    });
+    let e = entry.clone();
     (
-        row,
+        entry,
         Row {
             field,
             shown,
-            now: Box::new(move || r.text().to_string()),
+            now: Box::new(move || e.text().to_string()),
         },
     )
 }
@@ -382,7 +387,7 @@ fn spin_row(field: Field, max: f64, details: &[&Details]) -> (adw::SpinRow, Row)
 }
 
 /// A button beside Genre with the library's most used genres.
-fn genre_suggestions(ctx: &Rc<Ctx>, row: &adw::EntryRow, details: &[&Details]) {
+fn genre_suggestions(ctx: &Rc<Ctx>, row: &gtk::Entry, line: &gtk::Box, details: &[&Details]) {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for t in ctx.lib.borrow().tracks.iter() {
         for g in &t.traits.genres {
@@ -422,7 +427,7 @@ fn genre_suggestions(ctx: &Rc<Ctx>, row: &adw::EntryRow, details: &[&Details]) {
         .icon_name("pan-down-symbolic")
         .tooltip_text("Genre Suggestions")
         .valign(gtk::Align::Center)
-        .css_classes(["flat"])
+        .css_classes(["circular"])
         .popover(&pop)
         .build();
     button.update_property(&[gtk::accessible::Property::Label("Genre Suggestions")]);
@@ -435,7 +440,7 @@ fn genre_suggestions(ctx: &Rc<Ctx>, row: &adw::EntryRow, details: &[&Details]) {
         }
         p.popdown();
     });
-    row.add_suffix(&button);
+    line.append(&button);
 }
 
 fn title_case(s: &str) -> String {

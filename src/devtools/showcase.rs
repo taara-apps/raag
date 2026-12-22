@@ -877,6 +877,13 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
         cam.page(name).await;
         cam.close_dialogs().await;
     }
+    // Check for Updates, with a release that was never made: nothing connects.
+    for (name, page) in update_pages() {
+        crate::ui::updates::open(ctx, page);
+        wait(1200).await;
+        cam.page(name).await;
+        cam.close_dialogs().await;
+    }
     for (child, name) in [
         (crate::ui::window::welcome_page(ctx).upcast(), "first-steps"),
         (
@@ -980,4 +987,63 @@ impl Camera {
             self.draw(vec![(w, None, file)]).await;
         }
     }
+}
+
+/// Every page of Check for Updates.
+fn update_pages() -> Vec<(&'static str, crate::ui::updates::Page)> {
+    use crate::ui::updates::{Failure, Page};
+    use crate::update::{InstallFiles, Kind, Stage, Update};
+    const MB: u64 = 1_000_000;
+    let release = |file| Update {
+        version: "0.9.0".into(),
+        date: Some("2026-12-20".into()),
+        notes: "• Lyrics that never miss a beat\n\
+                • Playlists open twice as fast\n\
+                • The queue remembers where you were"
+            .into(),
+        page: String::new(),
+        download: Some(18 * MB),
+        installed: Some(52 * MB),
+        file,
+    };
+    let file = InstallFiles {
+        name: String::new(),
+        url: String::new(),
+        size: 18 * MB,
+        sums_url: String::new(),
+    };
+    let version = || "0.9.0".to_string();
+    vec![
+        ("update-ask", Page::Ask),
+        ("update-looking", Page::Looking),
+        (
+            "update-available",
+            Page::Newer(Kind::Release, release(Some(file)), Some(50 * MB)),
+        ),
+        (
+            "update-installing",
+            Page::Updating(version(), 18 * MB, Stage::Downloading(11_200_000)),
+        ),
+        ("update-ready", Page::Ready(version())),
+        (
+            "update-current",
+            Page::Current(env!("CARGO_PKG_VERSION").into()),
+        ),
+        (
+            "update-flatpak",
+            Page::Newer(Kind::Flatpak, release(None), Some(50 * MB)),
+        ),
+        (
+            "update-source",
+            Page::Newer(Kind::Source, release(None), None),
+        ),
+        (
+            "update-failed",
+            Page::Failed(Failure {
+                title: "Couldn’t check for updates",
+                why: "No connection. Check your connection and try again.".into(),
+                page: None,
+            }),
+        ),
+    ]
 }

@@ -203,6 +203,33 @@ dialog headerbar windowcontrols > button, dialog headerbar windowcontrols > butt
 .small-window .dialog-foot { padding: 12px 16px 16px; }
 .small-window .dialog-foot > button { min-height: 44px; }
 .dialog-search { padding: 8px 24px 16px; }
+/* Check for Updates: what it found and what it's doing. */
+.update-page { padding: 8px 24px 24px; }
+.small-window .update-page { padding: 8px 16px 16px; }
+.update-tile { min-width: 56px; min-height: 56px; border-radius: 16px; background-color: var(--t-fill); }
+.update-title { font-size: 20px; font-weight: 600; }
+.update-heading { font-weight: 600; }
+.update-page label { line-height: 1.4; }
+.update-point { min-width: 32px; min-height: 32px; border-radius: 9999px; background-color: var(--t-fill); }
+.update-always { margin-left: -4px; }
+.small-window .update-always { min-height: 44px; }
+.update-new { margin-top: 2px; color: var(--t-text2); }
+.link-btn.update-link { font-size: 14px; }
+.update-info { padding: 12px 16px; border-radius: 16px; background-color: var(--t-fill); color: var(--t-text2); }
+progressbar.update-bar > trough, progressbar.update-bar > trough > progress { min-height: 8px; }
+progressbar.update-bar > trough { background-color: var(--t-track); }
+.update-step { min-height: 56px; }
+.update-step:last-child { min-height: 0; }
+.update-dot { min-width: 24px; min-height: 24px; border-radius: 9999px; }
+.update-dot.done { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.update-dot.now { box-shadow: inset 0 0 0 2px var(--accent-bg-color); background-image: radial-gradient(circle, var(--accent-bg-color) 4px, transparent 4.5px); }
+.update-dot.later { box-shadow: inset 0 0 0 2px var(--t-field-edge); }
+.update-line { min-width: 2px; border-radius: 9999px; background-color: var(--t-field-edge); }
+.update-line.done { background-color: var(--accent-bg-color); }
+.update-step-title.now { font-weight: 600; }
+.update-step-title.later { color: var(--t-text2); }
+.update-or { font-size: 12px; font-weight: 600; color: var(--t-text2); }
+.update-command { padding: 4px 4px 4px 12px; border-radius: 12px; background-color: var(--t-fill); font-size: 13px; }
 /* Behind a dialog. */
 floating-sheet > dimming, bottom-sheet > dimming { background-color: var(--t-scrim); }
 /* An artist's picture: ways to get one, and their covers in circles. */
@@ -328,7 +355,7 @@ scrollbar > range > trough > slider { background-color: alpha(var(--accent-color
 progressbar > trough, progressbar > trough > progress { min-height: 4px; border-radius: 9999px; }
 scale > trough { background-color: color-mix(in srgb, currentColor 16%, transparent); }
 /* A dot at the far end shows where it's going. */
-progressbar:not(.bar-thin) > trough {
+progressbar:not(.bar-thin):not(.update-bar) > trough {
   background-color: var(--t-track);
   background-image: radial-gradient(circle, var(--accent-bg-color) 2px, transparent 2px);
   background-size: 4px 4px;

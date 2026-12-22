@@ -217,6 +217,11 @@
       <summary>Use YouTube Music</summary>
       <description>Off until you turn it on, and never while working offline.</description>
     </key>
+    <key name="check-updates" type="b">
+      <default>false</default>
+      <summary>Check for updates automatically</summary>
+      <description>Once a day, ask GitHub for the newest version of Raag and say if there is one. Never while working offline, and nothing is downloaded.</description>
+    </key>
     <key name="artist-photos" type="b">
       <default>true</default>
       <summary>Find photos of artists on YouTube Music</summary>

@@ -2486,7 +2486,7 @@ fn keep_scroll(
 }
 
 /// Cancel (which closes the dialog), then the main button, at the bottom
-/// right of a dialog. On phones the two share its width.
+/// of a dialog.
 pub fn dialog_buttons(dialog: &adw::Dialog, main: &gtk::Button) -> gtk::Box {
     let cancel = gtk::Button::with_label("Cancel");
     let d = dialog.downgrade();
@@ -2495,25 +2495,41 @@ pub fn dialog_buttons(dialog: &adw::Dialog, main: &gtk::Button) -> gtk::Box {
             d.close();
         }
     });
+    button_row(&[&cancel, main])
+}
+
+/// A dialog's buttons, at its bottom right. On phones they share its width.
+pub fn button_row(buttons: &[&gtk::Button]) -> gtk::Box {
     let row = gtk::Box::builder()
         .spacing(8)
         .css_classes(["dialog-foot"])
         .build();
-    row.append(&cancel);
-    row.append(main);
-    cancel.set_hexpand(true);
-    let main = main.downgrade();
-    super::widgets::on_width(&cancel, move |b, wide| {
-        b.set_halign(if wide {
-            gtk::Align::End
-        } else {
-            gtk::Align::Fill
-        });
-        if let Some(main) = main.upgrade() {
-            main.set_hexpand(!wide);
+    for b in buttons {
+        row.append(*b);
+    }
+    // "Download and Install" needs more than half of a phone.
+    let long = buttons.iter().any(|b| {
+        let words = b.child().and_then(|c| c.last_child()).or(b.child());
+        words
+            .and_downcast::<gtk::Label>()
+            .is_some_and(|l| l.text().chars().count() > 16)
+    });
+    super::widgets::on_width(&row, move |row, wide| {
+        if let Some(row) = row.downcast_ref::<gtk::Box>() {
+            row.set_homogeneous(!wide && !long);
         }
-        if let Some(row) = b.parent().and_downcast::<gtk::Box>() {
-            row.set_homogeneous(!wide);
+        let mut next = row.first_child();
+        let mut first = true;
+        while let Some(b) = next {
+            // The first one's room pushes them all to the right.
+            b.set_hexpand(first || !wide);
+            b.set_halign(if first && wide {
+                gtk::Align::End
+            } else {
+                gtk::Align::Fill
+            });
+            first = false;
+            next = b.next_sibling();
         }
     });
     row
@@ -3982,6 +3998,10 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     lyrics.add(&lrc);
     page.add(&lyrics);
 
+    let updates = adw::PreferencesGroup::builder().title("Updates").build();
+    updates.add(&super::updates::automatic_row(ctx));
+    page.add(&updates);
+
     // Account status: asks YouTube Music only when "Check" is pressed or
     // something changes, never just for opening Preferences.
     let status: Rc<dyn Fn(bool)> = {
@@ -4281,222 +4301,6 @@ fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     page
 }
 
-/// Main menu → Check for Updates: say that Raag is about to connect, and
-/// only then ask GitHub (see `update`).
-fn check_updates(ctx: &Rc<Ctx>) {
-    use crate::update;
-    let window = ctx.ui().window.clone();
-    let kind = update::kind();
-    if kind == update::Kind::Development {
-        let alert = adw::AlertDialog::builder()
-            .heading("Development Build")
-            .body("This is a development build of Raag, so it isn’t updated this way.")
-            .build();
-        alert.add_response("ok", "OK");
-        alert.present(Some(&window));
-        return;
-    }
-    if ctx.offline() {
-        ctx.ui().toast("Turn off Work Offline to check for updates");
-        return;
-    }
-    let ask = adw::AlertDialog::builder()
-        .heading("Check for Updates?")
-        .body("Raag will connect to GitHub for a moment to look for a newer version. GitHub sees your internet address and that you asked; nothing about you or your music is sent. Nothing is downloaded or installed unless you then choose to.")
-        .build();
-    ask.add_responses(&[("cancel", "Cancel"), ("check", "Check")]);
-    ask.set_response_appearance("check", adw::ResponseAppearance::Suggested);
-    ask.set_default_response(Some("check"));
-    ask.set_close_response("cancel");
-    let c = ctx.clone();
-    ask.connect_response(None, move |_, response| {
-        if response != "check" {
-            return;
-        }
-        let c = c.clone();
-        glib::spawn_future_local(async move {
-            c.ui().set_busy(Some("Checking for updates…".into()));
-            let answer = gio::spawn_blocking(move || {
-                let found = update::check(kind);
-                let now = update::installed_now(kind);
-                (found, now)
-            })
-            .await;
-            c.ui().set_busy(None);
-            let window = c.ui().window.clone();
-            match answer {
-                Ok((Ok(update::Found::Current(v)), _)) => {
-                    let alert = adw::AlertDialog::builder()
-                        .heading("Raag Is Up to Date")
-                        .body(format!(
-                            "You have Raag {}, which is the newest ({v}).",
-                            env!("CARGO_PKG_VERSION")
-                        ))
-                        .build();
-                    alert.add_response("ok", "OK");
-                    alert.present(Some(&window));
-                }
-                Ok((Ok(update::Found::Newer(u)), now)) => update_dialog(&c, kind, &u, now),
-                Ok((Err(e), _)) => {
-                    crate::log::warn(&format!("update check failed: {e}"));
-                    let alert = adw::AlertDialog::builder()
-                        .heading("Couldn’t Check for Updates")
-                        .body(format!("{e}. Check your connection and try again."))
-                        .build();
-                    alert.add_response("ok", "OK");
-                    alert.present(Some(&window));
-                }
-                Err(_) => c.ui().toast("Couldn’t check for updates"),
-            }
-        });
-    });
-    ask.present(Some(&window));
-}
-
-/// A newer Raag: what's new, what it costs, how to get it.
-fn update_dialog(
-    ctx: &Rc<Ctx>,
-    kind: crate::update::Kind,
-    u: &crate::update::Update,
-    now: Option<u64>,
-) {
-    use crate::update;
-    let size = |b: u64| glib::format_size(b).to_string();
-    let download = match u.download {
-        Some(b) => format!("Download: {}", size(b)),
-        None if kind == update::Kind::System => {
-            "Download: your distribution provides it".to_string()
-        }
-        None => "Download: this release has no file for your kind of install".to_string(),
-    };
-    let disk = update::disk_change(now, u.installed, size);
-    let can_install = u.file.is_some();
-    let how = if can_install {
-        "Download and Install fetches it from this project’s GitHub release, checks it against the release’s checksums, and updates this copy. Your library and settings are kept. Then reopen Raag to use it.".to_string()
-    } else {
-        update::how_to(kind, u)
-    };
-    let mut body = format!(
-        "You have {}; {} is out.\n\n{download}\n{disk}\n\n{how}",
-        env!("CARGO_PKG_VERSION"),
-        u.version,
-    );
-    if kind == update::Kind::Source {
-        body.push_str("\n\nBuilding needs a few GB of free space while it works.");
-    }
-    let alert = adw::AlertDialog::builder()
-        .heading(format!("Raag {} Is Available", u.version))
-        .body(body)
-        .build();
-    alert.add_response("close", "Close");
-    alert.add_response("page", "Open Release Page");
-    if can_install {
-        alert.add_response("install", "Download and Install");
-        alert.set_response_appearance("install", adw::ResponseAppearance::Suggested);
-        alert.set_default_response(Some("install"));
-    } else {
-        alert.set_response_appearance("page", adw::ResponseAppearance::Suggested);
-    }
-    alert.set_close_response("close");
-    let notes = gtk::Label::builder()
-        .label(&u.notes)
-        .wrap(true)
-        .xalign(0.0)
-        .selectable(true)
-        .build();
-    let sw = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .max_content_height(260)
-        .child(&notes)
-        .build();
-    sw.update_property(&[gtk::accessible::Property::Label("What’s new")]);
-    if !u.notes.is_empty() {
-        alert.set_extra_child(Some(&sw));
-    }
-    let page = u.page.clone();
-    let files = u.file.clone();
-    let version = u.version.clone();
-    let c = ctx.clone();
-    alert.connect_response(None, move |_, response| match response {
-        "page" => {
-            gtk::UriLauncher::new(&page).launch(gtk::Window::NONE, gio::Cancellable::NONE, |_| {});
-        }
-        "install" => {
-            if let Some(files) = files.clone() {
-                install_update(&c, files, version.clone(), page.clone());
-            }
-        }
-        _ => {}
-    });
-    alert.present(Some(&ctx.ui().window));
-}
-
-/// Download and Install: fetch, check and install the new ready-built Raag
-/// off the main loop, then say how it went.
-fn install_update(
-    ctx: &Rc<Ctx>,
-    files: crate::update::InstallFiles,
-    version: String,
-    page: String,
-) {
-    let c = ctx.clone();
-    glib::spawn_future_local(async move {
-        c.ui()
-            .set_busy(Some(format!("Updating to Raag {version}…")));
-        let work = glib::user_cache_dir().join("raag").join("update");
-        let (f, v) = (files.clone(), version.clone());
-        let done = gio::spawn_blocking(move || crate::update::install(&f, &v, &work)).await;
-        c.ui().set_busy(None);
-        let window = c.ui().window.clone();
-        match done {
-            Ok(Ok(())) => {
-                let alert = adw::AlertDialog::builder()
-                    .heading("Raag Is Updated")
-                    .body(format!(
-                        "Raag {version} is installed. Quit and open Raag again to use it; your library and settings are as you left them."
-                    ))
-                    .build();
-                alert.add_responses(&[("later", "Later"), ("quit", "Quit Raag")]);
-                alert.set_response_appearance("quit", adw::ResponseAppearance::Suggested);
-                alert.set_close_response("later");
-                let c2 = c.clone();
-                alert.connect_response(None, move |_, r| {
-                    if r == "quit" {
-                        c2.app.quit();
-                    }
-                });
-                alert.present(Some(&window));
-            }
-            other => {
-                let why = match other {
-                    Ok(Err(e)) => e,
-                    _ => "something went wrong".to_string(),
-                };
-                crate::log::warn(&format!("update to {version} failed: {why}"));
-                let alert = adw::AlertDialog::builder()
-                    .heading("Couldn’t Update Raag")
-                    .body(format!(
-                        "Nothing was changed: {why}. You can try again, or download it yourself from the release page."
-                    ))
-                    .build();
-                alert.add_responses(&[("close", "Close"), ("page", "Open Release Page")]);
-                alert.set_close_response("close");
-                alert.connect_response(None, move |_, r| {
-                    if r == "page" {
-                        gtk::UriLauncher::new(&page).launch(
-                            gtk::Window::NONE,
-                            gio::Cancellable::NONE,
-                            |_| {},
-                        );
-                    }
-                });
-                alert.present(Some(&window));
-            }
-        }
-    });
-}
-
 fn show_about(ctx: &Rc<Ctx>) -> adw::AboutDialog {
     // Name, developer, version, website, issues, licence and the
     // release notes come from the AppStream metainfo, so About and
@@ -4692,7 +4496,7 @@ fn install_actions(ctx: &Rc<Ctx>) {
         Box::new(move || c.ui().toggle_sidebar(&c)),
     );
     let c = ctx.clone();
-    simple("check-updates", Box::new(move || check_updates(&c)));
+    simple("check-updates", Box::new(move || super::updates::check(&c)));
     let c = ctx.clone();
     simple(
         "about",

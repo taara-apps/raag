@@ -1,6 +1,7 @@
-//! Looking for a newer Raag on GitHub: only when the person asks, from the
-//! main menu. Raag says it is about to connect, asks, and then makes one
-//! request for the latest release (and a second for its sizes file, if the
+//! Looking for a newer Raag on GitHub: when the person asks, from the main
+//! menu, and once a day if they turned that on (it's off until then, and
+//! never happens while working offline). Raag says what it is about to do,
+//! asks, and then makes one request for the latest release (and a second for its sizes file, if the
 //! release has one). Looking costs nothing but those requests: the answer is
 //! the version, what's new, how much it is to download, how the disk space
 //! changes, and how to update the way this copy of Raag was installed.
@@ -11,6 +12,7 @@
 //! release's published checksums, unpacked, and its `install.sh` run.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -74,6 +76,8 @@ pub fn kind() -> Kind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Update {
     pub version: String,
+    /// The day it came out, "2026-12-20".
+    pub date: Option<String>,
     /// What's new, as plain text.
     pub notes: String,
     pub page: String,
@@ -149,6 +153,23 @@ pub fn plain_notes(markdown: &str) -> String {
         out.pop();
     }
     out.join("\n")
+}
+
+/// The first few things that are new, from `plain_notes`: its bullets, or
+/// its first lines if it has none.
+pub fn highlights(notes: &str) -> Vec<String> {
+    const FEW: usize = 5;
+    let bullets: Vec<String> = notes
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("• "))
+        .map(str::to_string)
+        .take(FEW)
+        .collect();
+    if !bullets.is_empty() {
+        return bullets;
+    }
+    let lines = notes.lines().filter(|l| !l.trim().is_empty());
+    lines.take(2).map(str::to_string).collect()
 }
 
 /// What the release offers for `kind`.
@@ -239,6 +260,11 @@ pub fn read_release(
             .and_then(Value::as_str)
             .unwrap_or(RELEASES_PAGE)
             .to_string(),
+        date: release
+            .get("published_at")
+            .and_then(Value::as_str)
+            .and_then(|d| d.get(..10))
+            .map(str::to_string),
         version: latest,
         download: assets.size,
         installed,
@@ -310,13 +336,22 @@ pub fn disk_change(
 ) -> String {
     match (now, installed) {
         (Some(now), Some(new)) if new >= now => {
-            format!("About {} more than now once installed", format(new - now))
+            format!(
+                "Once installed, it takes about {} more disk space than now",
+                format(new - now)
+            )
         }
         (Some(now), Some(new)) => {
-            format!("About {} less than now once installed", format(now - new))
+            format!(
+                "Once installed, it takes about {} less disk space than now",
+                format(now - new)
+            )
         }
-        (None, Some(new)) => format!("Takes about {} once installed", format(new)),
-        _ => "The release doesn't say how much room it takes".into(),
+        (None, Some(new)) => format!(
+            "Once installed, it takes about {} of disk space",
+            format(new)
+        ),
+        _ => "The release doesn’t say how much disk space it takes".into(),
     }
 }
 
@@ -439,10 +474,69 @@ fn tail(text: &str) -> String {
     lines[lines.len().saturating_sub(4)..].join(" / ")
 }
 
+/// How far an update has got.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Stage {
+    /// Bytes so far.
+    Downloading(u64),
+    /// Against the release's checksums.
+    Checking,
+    /// From here on it can't be stopped.
+    Installing,
+}
+
+/// Stops an update, up to the moment its installer starts.
+#[derive(Default)]
+pub struct Stop(AtomicU8);
+
+impl Stop {
+    const RUNNING: u8 = 0;
+    const STOPPED: u8 = 1;
+    const INSTALLING: u8 = 2;
+
+    fn turn(&self, to: u8) -> bool {
+        let (r, a) = (Ordering::AcqRel, Ordering::Acquire);
+        self.0.compare_exchange(Self::RUNNING, to, r, a).is_ok()
+    }
+
+    /// Stop the update. False when it's too late for that.
+    pub fn stop(&self) -> bool {
+        self.turn(Self::STOPPED)
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::STOPPED
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.stopped() {
+            Err("it was stopped".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The installer is about to start, unless the update was stopped.
+    fn begin_installing(&self) -> Result<(), String> {
+        if self.turn(Self::INSTALLING) {
+            Ok(())
+        } else {
+            Err("it was stopped".into())
+        }
+    }
+}
+
 /// Download the new ready-built Raag, check it, and run its installer to
-/// update this copy. Blocking: run it off the main loop. `work` is a folder
-/// of Raag's own to unpack in; it is emptied first and removed after.
-pub fn install(files: &InstallFiles, version: &str, work: &Path) -> Result<(), String> {
+/// update this copy, telling `tell` how it goes. Blocking: run it off the
+/// main loop. `work` is a folder of Raag's own to unpack in; what this
+/// leaves there is removed after.
+pub fn install(
+    files: &InstallFiles,
+    version: &str,
+    work: &Path,
+    stop: &Stop,
+    tell: &dyn Fn(Stage),
+) -> Result<(), String> {
     // The only folder this ever empties is Raag's own scratch folder.
     if !work.ends_with("raag/update") {
         return Err("the working folder isn’t Raag’s own".into());
@@ -452,12 +546,26 @@ pub fn install(files: &InstallFiles, version: &str, work: &Path) -> Result<(), S
             return Err("the release points somewhere other than this project’s GitHub".into());
         }
     }
-    install_from(files, version, work)
+    install_from(files, version, work, stop, tell)
 }
 
-fn install_from(files: &InstallFiles, version: &str, work: &Path) -> Result<(), String> {
+fn install_from(
+    files: &InstallFiles,
+    version: &str,
+    base: &Path,
+    stop: &Stop,
+    tell: &dyn Fn(Stage),
+) -> Result<(), String> {
     use std::io::{Read, Write};
-    let _ = std::fs::remove_dir_all(work);
+    // Each try has a folder of its own: one that was stopped may still be
+    // waiting for the network when the next one starts.
+    static TRY: AtomicU32 = AtomicU32::new(0);
+    let n = TRY.fetch_add(1, Ordering::Relaxed);
+    if n == 0 {
+        // Whatever a crash left behind.
+        let _ = std::fs::remove_dir_all(base);
+    }
+    let work = &base.join(format!("{}-{n}", std::process::id()));
     std::fs::create_dir_all(work)
         .map_err(|e| format!("couldn’t make a folder to work in ({e})"))?;
     let result = (|| {
@@ -468,6 +576,8 @@ fn install_from(files: &InstallFiles, version: &str, work: &Path) -> Result<(), 
         let want = checksum_for(&sums, &files.name)
             .ok_or("the release’s checksums don’t list this download")?;
 
+        stop.check()?;
+        tell(Stage::Downloading(0));
         let archive = work.join(&files.name);
         let mut body = fetch(&files.url, Duration::from_secs(20 * 60))?;
         let mut out = std::fs::File::create(&archive)
@@ -486,8 +596,10 @@ fn install_from(files: &InstallFiles, version: &str, work: &Path) -> Result<(), 
             if got > files.size.saturating_add(1024 * 1024) {
                 return Err("the download is bigger than the release says".into());
             }
+            stop.check()?;
             out.write_all(&buf[..n])
                 .map_err(|e| format!("couldn’t save the download ({e})"))?;
+            tell(Stage::Downloading(got));
         }
         out.flush().map_err(|e| e.to_string())?;
         drop(out);
@@ -498,6 +610,7 @@ fn install_from(files: &InstallFiles, version: &str, work: &Path) -> Result<(), 
             ));
         }
 
+        tell(Stage::Checking);
         let mut file = std::fs::File::open(&archive).map_err(|e| e.to_string())?;
         let mut read_err = None;
         let have = sha256_hex(|sink| {
@@ -541,6 +654,8 @@ fn install_from(files: &InstallFiles, version: &str, work: &Path) -> Result<(), 
         if !script.is_file() {
             return Err("the download has no installer in it".into());
         }
+        stop.begin_installing()?;
+        tell(Stage::Installing);
         // --yes: update this copy, never add a second one. No YouTube
         // tools: the ones already set up are kept, and nothing new is
         // fetched behind the person's back.
@@ -566,28 +681,83 @@ fn install_from(files: &InstallFiles, version: &str, work: &Path) -> Result<(), 
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(work);
+    // Gone too, unless another try is using it.
+    let _ = std::fs::remove_dir(base);
     result
 }
 
+/// How to update a copy that doesn't update itself.
+#[derive(Debug, PartialEq)]
+pub struct HowTo {
+    /// "Installed with Flatpak".
+    pub from: &'static str,
+    pub about: String,
+    pub steps: Vec<&'static str>,
+    /// For a terminal.
+    pub command: Option<String>,
+}
+
 /// How to update, in the way this copy was installed.
-pub fn how_to(kind: Kind, update: &Update) -> String {
-    let arch = std::env::consts::ARCH;
-    let v = &update.version;
+pub fn how_to(kind: Kind, update: &Update) -> HowTo {
+    let download = format!(
+        "raag-{}-{}-linux.tar.gz",
+        update.version,
+        std::env::consts::ARCH
+    );
     match kind {
-        Kind::Flatpak => format!(
-            "Update with GNOME Software, or in a terminal: flatpak update {}",
-            crate::config::APP_ID
-        ),
-        Kind::Release => format!(
-            "Download raag-{v}-{arch}-linux.tar.gz from the release page, unpack it and run ./install.sh. It offers to update this copy."
-        ),
-        Kind::Source => "In your Raag folder, run git pull, then ./scripts/install-local.sh. It offers to update this copy.".into(),
-        Kind::Local => format!(
-            "If you built Raag yourself: git pull, then ./scripts/install-local.sh. If you installed the download: get raag-{v}-{arch}-linux.tar.gz from the release page and run its ./install.sh."
-        ),
-        Kind::System => "This Raag came from your distribution: update it with your software centre or package manager when the new version reaches it.".into(),
-        Kind::Development => "This is a development build; it isn't updated this way.".into(),
+        Kind::Flatpak => HowTo {
+            from: "Installed with Flatpak",
+            about: "Flatpak keeps Raag up to date, so the update comes through Software rather than from Raag itself.".into(),
+            steps: vec![
+                "Open Software and go to Updates",
+                "Find Raag and choose Update",
+                "Restart Raag when it’s done",
+            ],
+            command: Some(format!("flatpak update {}", crate::config::APP_ID)),
+        },
+        Kind::Source => HowTo {
+            from: "Built from the source",
+            about: "You built this copy yourself, so the update is built the same way. That needs a few GB of free space while it works.".into(),
+            steps: vec![
+                "Open a terminal in your Raag folder",
+                "Get the new source and install it",
+                "Restart Raag when it’s done",
+            ],
+            command: Some("git pull && ./scripts/install-local.sh".into()),
+        },
+        Kind::Release => HowTo {
+            from: "Installed from the download",
+            about: format!("This release has no file Raag can install by itself. If {download} is on the release page, you can install it by hand."),
+            steps: vec![
+                "Download it from the release page and unpack it",
+                "Run its install.sh, which offers to update this copy",
+                "Restart Raag when it’s done",
+            ],
+            command: None,
+        },
+        Kind::Local => HowTo {
+            from: "Installed in your home folder",
+            about: format!("If you built Raag yourself, run the command below in your Raag folder. If you installed the download, get {download} from the release page and run its install.sh."),
+            steps: vec![],
+            command: Some("git pull && ./scripts/install-local.sh".into()),
+        },
+        Kind::System | Kind::Development => HowTo {
+            from: "Installed by your distribution",
+            about: "The update comes from your distribution, which can take a little longer to have it.".into(),
+            steps: vec![
+                "Open Software, or your package manager",
+                "Look for updates and choose Raag",
+                "Restart Raag when it’s done",
+            ],
+            command: None,
+        },
     }
+}
+
+/// Whether the daily look is due: a day since the last one that worked.
+/// A clock set back doesn't put it off for ever.
+pub fn due(now: i64, last: i64) -> bool {
+    last > now || now - last >= 24 * 60 * 60
 }
 
 #[cfg(test)]
@@ -680,21 +850,42 @@ mod tests {
     }
 
     #[test]
+    fn picks_out_whats_new() {
+        let notes = "Out now.\n\n• One\n• Two\n• Three\n• Four\n• Five\n• Six";
+        assert_eq!(highlights(notes), ["One", "Two", "Three", "Four", "Five"]);
+        assert_eq!(
+            highlights("Just fixes.\n\nSee you."),
+            ["Just fixes.", "See you."]
+        );
+        assert!(highlights("").is_empty());
+    }
+
+    #[test]
+    fn looks_once_a_day() {
+        const DAY: i64 = 24 * 60 * 60;
+        assert!(due(1_000_000, 0));
+        assert!(!due(1_000_000, 1_000_000 - DAY + 1));
+        assert!(due(1_000_000, 1_000_000 - DAY));
+        // The clock was wrong last time.
+        assert!(due(1_000_000, 9_000_000));
+    }
+
+    #[test]
     fn says_how_the_disk_changes() {
         let mb = |b: u64| format!("{} MB", b / 1_000_000);
         assert_eq!(
             disk_change(Some(20_000_000), Some(25_000_000), mb),
-            "About 5 MB more than now once installed"
+            "Once installed, it takes about 5 MB more disk space than now"
         );
         assert_eq!(
             disk_change(Some(30_000_000), Some(25_000_000), mb),
-            "About 5 MB less than now once installed"
+            "Once installed, it takes about 5 MB less disk space than now"
         );
         assert_eq!(
             disk_change(None, Some(25_000_000), mb),
-            "Takes about 25 MB once installed"
+            "Once installed, it takes about 25 MB of disk space"
         );
-        assert!(disk_change(Some(1), None, mb).contains("doesn't say"));
+        assert!(disk_change(Some(1), None, mb).contains("doesn’t say"));
     }
 
     #[test]
@@ -802,7 +993,7 @@ mod tests {
             sums_url: "https://github.com/taara-apps/raag/releases/download/v9/SHA256SUMS".into(),
         };
         let work = std::env::temp_dir().join("raag-update-test-refuse/raag/update");
-        assert!(install(&f, "9.9.9", &work).is_err());
+        assert!(install(&f, "9.9.9", &work, &Stop::default(), &|_| ()).is_err());
         // Never empties a folder that isn't Raag's own scratch folder.
         let precious = std::env::temp_dir().join("raag-update-test-precious");
         std::fs::create_dir_all(&precious).unwrap();
@@ -811,7 +1002,7 @@ mod tests {
             url: "https://github.com/taara-apps/raag/releases/download/v9/x.tar.gz".into(),
             ..f
         };
-        assert!(install(&good, "9.9.9", &precious).is_err());
+        assert!(install(&good, "9.9.9", &precious, &Stop::default(), &|_| ()).is_err());
         assert!(precious.join("keep.txt").exists());
         let _ = std::fs::remove_dir_all(&precious);
     }
@@ -827,7 +1018,7 @@ mod tests {
         std::fs::create_dir_all(&pack).unwrap();
         std::fs::write(
             pack.join("install.sh"),
-            "#!/bin/sh\ntouch \"$PWD/../../ran-with-$1-$2\"\necho 'Raag is installed.'\n",
+            "#!/bin/sh\ntouch \"$PWD/../../../ran-with-$1-$2\"\necho 'Raag is installed.'\n",
         )
         .unwrap();
         let name = "raag-9.9.9-x86_64-linux.tar.gz";
@@ -880,12 +1071,34 @@ mod tests {
 
         let work = base.join("work");
         let port = serve(sums_bad, bytes.clone());
-        let err = install_from(&files(port), "9.9.9", &work).unwrap_err();
+        let err =
+            install_from(&files(port), "9.9.9", &work, &Stop::default(), &|_| ()).unwrap_err();
         assert!(err.contains("checksum"), "{err}");
         assert!(!base.join("ran-with---yes---no-youtube").exists());
 
+        // Stopped on the way: nothing is installed, nothing is left behind.
+        let port = serve(sums_ok.clone(), bytes.clone());
+        let stop = Stop::default();
+        let tell = |s| {
+            if s == Stage::Checking {
+                assert!(stop.stop());
+            }
+        };
+        let err = install_from(&files(port), "9.9.9", &work, &stop, &tell).unwrap_err();
+        assert!(err.contains("stopped"), "{err}");
+        assert!(!base.join("ran-with---yes---no-youtube").exists());
+        assert!(!work.exists());
+
         let port = serve(sums_ok, bytes.clone());
-        install_from(&files(port), "9.9.9", &work).expect("a good download installs");
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell = |s| told.borrow_mut().push(s);
+        let stop = Stop::default();
+        install_from(&files(port), "9.9.9", &work, &stop, &tell).expect("a good download installs");
+        let told = told.into_inner();
+        assert_eq!(told[0], Stage::Downloading(0));
+        assert!(told.contains(&Stage::Downloading(bytes.len() as u64)));
+        assert_eq!(told[told.len() - 2..], [Stage::Checking, Stage::Installing]);
+        assert!(!stop.stop(), "too late to stop it");
         assert!(base.join("pack").exists());
         assert!(!work.exists(), "the working folder is cleaned up");
         let _ = std::fs::remove_dir_all(&base);

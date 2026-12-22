@@ -50,6 +50,7 @@
 
 /* Cards in a dialog are a step up from its page, and what's on them another. */
 window:not(.album-colours) dialog { --card-bg-color: var(--t-raised); --t-fill: var(--t-track); --t-track: #48484a; --t-separator: #48484a; --t-text2: #a8a8ae; --destructive-color: #ff6961; --error-color: #ff6961; }
+window:not(.album-colours) .update-tile, window:not(.album-colours) .update-point, window:not(.album-colours) .update-info, window:not(.album-colours) .update-command { background-color: var(--t-raised); }
 
 /* A phone's floating player. */
 window:not(.album-colours).small-window .pbar { background-color: var(--t-raised); }

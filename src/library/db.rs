@@ -317,6 +317,19 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Each cover the songs have, with the songs that have it.
+    pub fn songs_by_cover(&self) -> Result<HashMap<String, Vec<String>>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT cover_key, path FROM tracks WHERE cover_key IS NOT NULL")?;
+        let mut all: HashMap<String, Vec<String>> = HashMap::new();
+        for row in st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (key, path) = row?;
+            all.entry(key).or_default().push(path);
+        }
+        Ok(all)
+    }
+
     pub fn upsert(&self, t: &TrackRow) -> Result<i64> {
         let id = self.conn.query_row(
             "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, track_no,

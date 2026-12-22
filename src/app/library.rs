@@ -80,6 +80,7 @@ impl Ctx {
                         let changed =
                             !summary.added.is_empty() || summary.updated > 0 || summary.removed > 0;
                         if changed {
+                            ctx.covers.forget_missing();
                             ctx.lyrics_changed();
                         }
                         let added = summary.added;

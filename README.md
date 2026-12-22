@@ -294,7 +294,7 @@ Writing follows the same calm voice: short sentences, plain words, no
 exclamation marks, and GNOME's capitalisation rules.
 
 The full kit, with logos, icons, colour and spacing tokens, layout rules and a
-card for each component, is in [`design/taara/`](design/taara/README.md).
+card for each component, is in [`Taara/`](Taara/README.md).
 
 Raag differs from the kit in three ways, by the app owner's choice:
 
@@ -471,7 +471,7 @@ Add `--no-youtube` to skip it. If you'd rather, a
 | `src/prefs.rs`, `data/*.gschema.xml` | settings |
 | `data/ui/` | interface files in Blueprint, compiled into the program by `build.rs` |
 | `data/style.css` | look and motion |
-| `design/taara/` | the Taara brand kit |
+| `Taara/` | the Taara design guide |
 
 Run the tests and the linter before sending a change:
 
@@ -480,8 +480,8 @@ cargo test
 cargo clippy --all-targets
 ```
 
-For anything visible, read `design/taara/README.md`, `Layout.md` and the
-matching card in `design/taara/components/` first, and use libadwaita's named
+For anything visible, read `Taara/README.md`, `Taara/guidelines/` and the
+matching card in `Taara/components/` first, and use libadwaita's named
 colours rather than the kit's hex values.
 
 Debugging and measuring:

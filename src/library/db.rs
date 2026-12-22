@@ -52,11 +52,33 @@ CREATE TABLE IF NOT EXISTS tone (
     mtime INTEGER NOT NULL,
     features BLOB
 );
+-- Each song's shape (library::shape), by file: kept for songs that were
+-- played. Heard again when the file changes (mtime).
+CREATE TABLE IF NOT EXISTS shape (
+    path TEXT PRIMARY KEY,
+    mtime INTEGER NOT NULL,
+    shape BLOB NOT NULL
+);
 -- Songs YouTube had nothing better for (library::upgrade), so they aren't
 -- asked about again for a while. Losing this only means asking again.
 CREATE TABLE IF NOT EXISTS upgrade_checks (
     video_id TEXT PRIMARY KEY,
     checked_at INTEGER NOT NULL
+);
+-- Artists' pictures, by artist. `source`: found (by Raag), chosen (the
+-- person's own, kept in `image`) or cover (show a song's cover).
+CREATE TABLE IF NOT EXISTS artist_pictures (
+    key TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    cover_key TEXT,
+    at INTEGER NOT NULL,
+    image BLOB
+);
+-- Artists shown under another one (NULL: under the others on each song).
+CREATE TABLE IF NOT EXISTS artist_merges (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    into_name TEXT
 );
 CREATE TABLE IF NOT EXISTS favs (path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS playlists (
@@ -520,6 +542,71 @@ impl Db {
             .collect()
     }
 
+    /// Every remembered artist picture, by the artist's key.
+    pub fn artist_pictures(&self) -> Vec<(String, ArtistPicture)> {
+        let Ok(mut st) = self
+            .conn
+            .prepare("SELECT key, source, cover_key, at, image FROM artist_pictures")
+        else {
+            return Vec::new();
+        };
+        st.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                ArtistPicture {
+                    source: r.get(1)?,
+                    cover_key: r.get(2)?,
+                    at: r.get(3)?,
+                    image: r.get(4)?,
+                },
+            ))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// Remember an artist's picture, or forget it.
+    pub fn save_artist_picture(&self, key: &str, p: Option<&ArtistPicture>) {
+        let _ = match p {
+            Some(p) => self.conn.execute(
+                "INSERT OR REPLACE INTO artist_pictures (key, source, cover_key, at, image)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![key, p.source, p.cover_key, p.at, p.image],
+            ),
+            None => self
+                .conn
+                .execute("DELETE FROM artist_pictures WHERE key = ?1", [key]),
+        };
+    }
+
+    /// Artists shown under another: (name, under whom). Nobody in particular
+    /// means under the others on each song.
+    pub fn artist_merges(&self) -> Vec<(String, Option<String>)> {
+        let Ok(mut st) = self
+            .conn
+            .prepare("SELECT name, into_name FROM artist_merges ORDER BY name COLLATE NOCASE")
+        else {
+            return Vec::new();
+        };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn merge_artist(&self, name: &str, into: Option<&str>) {
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO artist_merges (key, name, into_name) VALUES (?1, ?2, ?3)",
+            params![crate::smart::names::key(name), name, into],
+        );
+    }
+
+    pub fn separate_artist(&self, name: &str) {
+        let _ = self.conn.execute(
+            "DELETE FROM artist_merges WHERE key = ?1",
+            [crate::smart::names::key(name)],
+        );
+    }
+
     pub fn create_playlist(&self, name: &str, now: i64) -> Option<i64> {
         self.conn
             .query_row(
@@ -658,6 +745,27 @@ impl Db {
         );
     }
 
+    /// When the song at `path` last changed, and its shape if it was heard
+    /// since.
+    pub fn shape(&self, path: &str) -> (i64, Option<Vec<u8>>) {
+        self.conn
+            .query_row(
+                "SELECT t.mtime, s.shape FROM tracks t
+                 LEFT JOIN shape s ON s.path = t.path AND s.mtime = t.mtime
+                 WHERE t.path = ?1",
+                [path],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((0, None))
+    }
+
+    pub fn save_shape(&self, path: &str, mtime: i64, shape: &[u8]) {
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO shape (path, mtime, shape) VALUES (?1, ?2, ?3)",
+            rusqlite::params![path, mtime, shape],
+        );
+    }
+
     /// How many songs have a detailed listen, of how many.
     pub fn heard_tone_count(&self) -> (usize, usize) {
         self.conn
@@ -754,6 +862,24 @@ impl Db {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         );
+    }
+}
+
+/// An artist's picture (see the `artist_pictures` table).
+#[derive(Debug, Clone)]
+pub struct ArtistPicture {
+    pub source: String,
+    /// In the cover cache; none when there's no picture to show.
+    pub cover_key: Option<String>,
+    pub at: i64,
+    /// The person's own picture, to make the cached one from again.
+    pub image: Option<Vec<u8>>,
+}
+
+impl ArtistPicture {
+    /// The person decided this one.
+    pub fn chosen(&self) -> bool {
+        self.source != "found"
     }
 }
 

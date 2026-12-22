@@ -583,6 +583,47 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
         wait(1500).await;
         cam.page(name).await;
     }
+    // What a finger can do on a phone.
+    if size == "phone" {
+        for (page, class, name) in [
+            ("all", "track-list", "song"),
+            ("albums", "card-gridview", "album"),
+        ] {
+            ui.go_root(ctx, page);
+            wait(1200).await;
+            let held = on_screen(&cam.window()).into_iter().find(|w| {
+                crate::ui::menus::menu_of(w).is_some()
+                    && matches(w, &format!(".{class} {}", w.css_name()))
+                    && w.width() > 60
+            });
+            let Some(w) = held else {
+                eprintln!("showcase: nothing to hold on {page}");
+                continue;
+            };
+            let menu = crate::ui::menus::menu_of(&w).and_then(|make| make());
+            if let Some(menu) = menu {
+                eprintln!("showcase: lifts {}", crate::ui::lift::lift(&w, &menu));
+                wait(900).await;
+                cam.page(&format!("{name}-held")).await;
+                let pop = on_screen(&cam.window())
+                    .into_iter()
+                    .find_map(|w| w.downcast::<gtk::PopoverMenu>().ok());
+                match pop {
+                    Some(p) => {
+                        let at = p.compute_bounds(&cam.window());
+                        eprintln!("showcase: its menu is at {at:?}");
+                        p.popdown();
+                    }
+                    None => eprintln!("showcase: its menu is missing"),
+                }
+                wait(700).await;
+                let left = on_screen(&cam.window())
+                    .iter()
+                    .any(|w| w.has_css_class("lift-card"));
+                eprintln!("showcase: put back {}", !left);
+            }
+        }
+    }
     // Compact mode, which phones leave alone.
     ctx.set_pref_bool("compact", true);
     ui.apply_dense(ctx);

@@ -612,6 +612,11 @@ gridview.card-gridview > child { padding: 0 12px 32px; border-radius: 16px; }
 @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
 heatmap:focus-visible { outline: none; }
 
+/* Phones: held down, a song lifts off the page with its menu under it. */
+.lift-page { background-color: var(--window-bg-color); animation: appear 200ms cubic-bezier(.2,0,.2,1); }
+.lift-card { padding: 12px; border-radius: 16px; background-color: var(--t-raised); box-shadow: var(--t-shadow-3); animation: lift 350ms cubic-bezier(.2,0,.2,1); }
+@keyframes lift { from { transform: scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
+
 /* A song in a list. */
 .song-line { padding: 8px 0; }
 

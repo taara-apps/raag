@@ -435,7 +435,7 @@ async fn lyrics_test(ctx: &Rc<Ctx>) {
     glib::timeout_future_seconds(2).await;
     eprintln!(
         "lyrics: {} songs need lyrics",
-        ctx.songs_needing_lyrics().len()
+        ctx.songs_needing_lyrics().await.len()
     );
     ctx.fix_all_lyrics(true);
     for _ in 0..120 {

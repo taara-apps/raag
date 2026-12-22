@@ -706,6 +706,11 @@ impl Ui {
         self.progress.set("task", status.map(|(t, f)| (t, Some(f))));
     }
 
+    /// The task showing can be stopped: what its Stop button does.
+    pub fn stop_task(&self, stop: Rc<dyn Fn()>) {
+        self.progress.stoppable("task", Some(stop));
+    }
+
     /// Work whose end isn't known ("Adding 12 songs to your library…"),
     /// with a pulsing bar.
     pub fn set_busy(&self, status: Option<String>) {
@@ -3854,22 +3859,30 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .title("Synced lyrics")
         .description("Lyrics stored in a song’s tags usually have no timing, so Raag guesses. lrclib.net, and YouTube Music when it’s on, have real timings for many songs.")
         .build();
-    let needing = ctx.songs_needing_lyrics().len();
     let fix = adw::ActionRow::builder()
         .title("Fix lyrics for all songs")
-        .subtitle(if needing == 0 {
-            "Every song has synced lyrics".to_string()
-        } else {
-            format!("{} without timed lyrics", plural(needing, "song"))
-        })
+        .subtitle("Looking at your songs…")
         .build();
     let run = gtk::Button::builder()
         .label("Fix All")
         .valign(gtk::Align::Center)
-        .sensitive(needing > 0 && !ctx.tool_running.get() && !ctx.offline())
+        .sensitive(false)
         .build();
     if ctx.offline() {
         fix.set_subtitle("Working offline · turn it off on the Online page to download lyrics");
+    } else {
+        let (c, row, run) = (ctx.clone(), fix.downgrade(), run.downgrade());
+        glib::spawn_future_local(async move {
+            let needing = c.songs_needing_lyrics().await.len();
+            let (Some(row), Some(run)) = (row.upgrade(), run.upgrade()) else {
+                return;
+            };
+            row.set_subtitle(&match needing {
+                0 => "Every song has synced lyrics".to_string(),
+                n => format!("{} without timed lyrics", plural(n, "song")),
+            });
+            run.set_sensitive(needing > 0 && !c.tool_running.get());
+        });
     }
     run.add_css_class("suggested-action");
     let save = adw::SwitchRow::builder()
@@ -3882,7 +3895,7 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let (c, row) = (ctx.clone(), fix.clone());
     run.connect_clicked(move |b| {
         b.set_sensitive(false);
-        row.set_subtitle("Running · progress shows at the top of the window");
+        row.set_subtitle("Running · progress and Stop are at the top of the window");
         c.fix_all_lyrics(c.pref_bool("lyrics-save-files"));
     });
     fix.add_suffix(&run);

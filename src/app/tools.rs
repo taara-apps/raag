@@ -173,25 +173,28 @@ impl Ctx {
     }
 
     /// Local songs that have no timed lyrics yet, with any cached download.
-    pub fn songs_needing_lyrics(&self) -> Vec<(Track, Option<(String, bool)>)> {
-        let lib = self.lib.borrow();
-        lib.visible()
-            .filter(|t| !t.is_online() && !t.path.with_extension("lrc").exists())
-            .filter(|t| t.lyrics.as_deref().is_none_or(|l| parse_lrc(l).is_none()))
-            .filter_map(|t| {
-                let cached = t.path.to_str().and_then(|p| self.db.cached_lyrics(p));
-                match cached {
-                    // Timed lyrics already found: only the file is missing.
-                    Some(c) if c.text.as_deref().is_some_and(|l| parse_lrc(l).is_some()) => {
-                        Some((t.clone(), c.text.map(|l| (l, c.stretched))))
-                    }
-                    // Looked up within the last day (nothing, or only plain
-                    // lyrics): skip.
-                    Some(c) if now() - c.checked_at < 86_400 => None,
-                    _ => Some((t.clone(), None)),
-                }
-            })
-            .collect()
+    pub async fn songs_needing_lyrics(&self) -> Vec<(Track, Option<(String, bool)>)> {
+        let songs: Vec<Track> = crate::debug::timed("lyrics: songs", || {
+            let lib = self.lib.borrow();
+            lib.visible().filter(|t| !t.is_online()).cloned().collect()
+        });
+        let db = self.paths.db.clone();
+        gio::spawn_blocking(move || {
+            let found = match Db::open(&db) {
+                Ok(db) => needing_lyrics(songs, &db),
+                Err(_) => Vec::new(),
+            };
+            release_memory();
+            found
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// Stop looking for lyrics; what was found stays.
+    pub fn stop_lyrics(&self) {
+        self.lyrics_stop
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Find lyrics for every song that needs them: LRCLIB first, then
@@ -203,14 +206,26 @@ impl Ctx {
             self.ui().toast("Turn off Work Offline to download lyrics");
             return;
         }
-        let items = self.songs_needing_lyrics();
-        if items.is_empty() {
-            self.ui().toast("Every song already has synced lyrics");
-            return;
-        }
         if !self.start_tool() {
             return;
         }
+        let ctx = self.clone();
+        glib::spawn_future_local(async move {
+            let items = ctx.songs_needing_lyrics().await;
+            if items.is_empty() {
+                ctx.end_tool();
+                ctx.ui().toast("Every song already has synced lyrics");
+            } else {
+                ctx.find_lyrics_for(items, save_files);
+            }
+        });
+    }
+
+    fn find_lyrics_for(
+        self: &Rc<Self>,
+        items: Vec<(Track, Option<(String, bool)>)>,
+        save_files: bool,
+    ) {
         enum Ev {
             /// (path, lyrics, looked up just now)
             Found(String, Found, bool),
@@ -231,12 +246,29 @@ impl Ctx {
             .map(|(t, cached)| (t.path.clone(), lrc_query(&t), cached))
             .collect();
         let (tx, rx) = async_channel::unbounded();
+        let stop = self.lyrics_stop.clone();
+        stop.store(false, std::sync::atomic::Ordering::Relaxed);
         std::thread::spawn(move || {
+            let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed);
+            // Waits, but not for long once asked to stop.
+            let rest = |long: Duration| {
+                let until = std::time::Instant::now() + long;
+                while !stopped() {
+                    let left = until.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    std::thread::sleep(left.min(Duration::from_millis(200)));
+                }
+            };
             let mut failures = 0;
             // Between lookups; longer once LRCLIB has asked us to slow down.
             let mut pace = Duration::from_millis(400);
             let mut busy_in_a_row = 0;
             for (i, (path, q, cached)) in work.into_iter().enumerate() {
+                if stopped() {
+                    return;
+                }
                 let key = path.to_string_lossy().into_owned();
                 let found = match cached {
                     Some((lrc, stretched)) => Some((
@@ -252,7 +284,10 @@ impl Ctx {
                         // Asked to slow down: wait as long as LRCLIB says,
                         // then ask again for the same song.
                         let mut answer = loop {
-                            std::thread::sleep(pace);
+                            rest(pace);
+                            if stopped() {
+                                return;
+                            }
                             match lrclib::fetch(&q) {
                                 Err(lrclib::Problem::Busy(wait)) => {
                                     busy_in_a_row += 1;
@@ -261,7 +296,7 @@ impl Ctx {
                                     }
                                     pace = Duration::from_millis(1200);
                                     let _ = tx.send_blocking(Ev::Waiting(wait.as_secs(), i, total));
-                                    std::thread::sleep(wait);
+                                    rest(wait);
                                     let _ = tx.send_blocking(Ev::Progress(i, total));
                                 }
                                 other => break other,
@@ -318,6 +353,12 @@ impl Ctx {
         });
         let ctx = self.clone();
         ctx.ui().set_task(Some(("Finding lyrics…".into(), 0.0)));
+        let c = Rc::downgrade(self);
+        ctx.ui().stop_task(Rc::new(move || {
+            if let Some(c) = c.upgrade() {
+                c.stop_lyrics();
+            }
+        }));
         glib::spawn_future_local(async move {
             // Path → what was found (None: nothing).
             let mut results: std::collections::HashMap<String, Option<Found>> = Default::default();
@@ -355,7 +396,8 @@ impl Ctx {
                 }
             }
             // 2. YouTube Music, for what LRCLIB had nothing timed for.
-            if stopped.is_none() && ctx.ytm().is_some() {
+            let asked_to_stop = || ctx.lyrics_stop.load(std::sync::atomic::Ordering::Relaxed);
+            if stopped.is_none() && !asked_to_stop() && ctx.ytm().is_some() {
                 let mut ask: Vec<String> = results
                     .iter()
                     .filter(|(_, f)| f.as_ref().is_none_or(|f| !f.synced))
@@ -364,6 +406,9 @@ impl Ctx {
                 ask.sort();
                 let n = ask.len();
                 for (i, path) in ask.into_iter().enumerate() {
+                    if asked_to_stop() {
+                        break;
+                    }
                     ctx.ui().set_task(Some((
                         format!("Asking YouTube Music · {} of {n}", i + 1),
                         i as f64 / n.max(1) as f64,
@@ -386,8 +431,10 @@ impl Ctx {
                     results.insert(path, Some(y));
                 }
             }
+            let halted = asked_to_stop();
             for (path, f) in &results {
-                if f.is_none() {
+                // Stopped before YouTube Music was asked: not a no yet.
+                if f.is_none() && !halted {
                     ctx.db.cache_lyrics(path, None, now());
                 }
             }
@@ -405,6 +452,10 @@ impl Ctx {
                 Some(e) => format!(
                     "Stopped: lrclib.net isn’t answering ({e}). Found lyrics for {} so far",
                     timed + plain
+                ),
+                None if halted => format!(
+                    "Stopped. Found lyrics for {}",
+                    crate::ui::widgets::plural(timed + plain, "song")
                 ),
                 None if timed == total => format!("All {total} songs now have synced lyrics"),
                 None => {
@@ -436,6 +487,27 @@ fn rows_of(db: &std::path::Path) -> Vec<crate::library::db::TrackRow> {
     Db::open(db)
         .and_then(|db| db.load_tracks())
         .unwrap_or_default()
+}
+
+fn needing_lyrics(songs: Vec<Track>, db: &Db) -> Vec<(Track, Option<(String, bool)>)> {
+    songs
+        .into_iter()
+        .filter(|t| t.lyrics.as_deref().is_none_or(|l| parse_lrc(l).is_none()))
+        .filter(|t| !t.path.with_extension("lrc").exists())
+        .filter_map(|t| {
+            let cached = t.path.to_str().and_then(|p| db.cached_lyrics(p));
+            match cached {
+                // Timed lyrics already found: only the file is missing.
+                Some(c) if c.text.as_deref().is_some_and(|l| parse_lrc(l).is_some()) => {
+                    Some((t, c.text.map(|l| (l, c.stretched))))
+                }
+                // Looked up within the last day (nothing, or only plain
+                // lyrics): skip.
+                Some(c) if now() - c.checked_at < 86_400 => None,
+                _ => Some((t, None)),
+            }
+        })
+        .collect()
 }
 
 type Moved = Vec<(PathBuf, PathBuf)>;

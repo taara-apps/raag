@@ -16,11 +16,9 @@ use crate::app::Ctx;
 const MOST: usize = 50;
 
 fn list() -> gtk::ListBox {
-    gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list"])
-        .valign(gtk::Align::Start)
-        .build()
+    let l = super::common::boxed_list();
+    l.set_valign(gtk::Align::Start);
+    l
 }
 
 fn heading(text: &str) -> gtk::Label {
@@ -121,7 +119,6 @@ pub fn open(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
     let go = gtk::Button::builder()
         .css_classes(["suggested-action", "text-button"])
         .build();
-    let cancel = gtk::Button::with_label("Cancel");
     let say = {
         let (go, into) = (go.downgrade(), into.clone());
         move || {
@@ -137,14 +134,8 @@ pub fn open(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
     };
     say();
     if let Some(view) = dialog.child().and_downcast::<adw::ToolbarView>() {
-        view.add_bottom_bar(&super::window::dialog_buttons(&cancel, &go));
+        view.add_bottom_bar(&super::window::dialog_buttons(&dialog, &go));
     }
-    let d = dialog.downgrade();
-    cancel.connect_clicked(move |_| {
-        if let Some(d) = d.upgrade() {
-            d.close();
-        }
-    });
     let (c, d, from, chosen) = (
         ctx.clone(),
         dialog.downgrade(),
@@ -162,9 +153,7 @@ pub fn open(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
     let fill = {
         let (c, artist) = (ctx.clone(), artist.clone());
         move |q: &str| {
-            while let Some(w) = found.first_child() {
-                found.remove(&w);
-            }
+            super::common::clear(&found);
             // The first of the group; the rest join it.
             let group = gtk::CheckButton::new();
             let choose = |row: &adw::ActionRow, who: Option<String>| {

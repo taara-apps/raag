@@ -10,7 +10,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use super::common::{CoverThumb, fmt_length, label};
+use super::common::{CoverThumb, clear, fmt_length, label};
 use super::widgets::*;
 use crate::app::{Ctx, now};
 use crate::smart::home::{Card, Hero, Plan, Shelf};
@@ -238,15 +238,16 @@ impl HomePage {
             }
             !in_view
         });
-        for (key, kind) in now_seen {
-            self.mark_seen(ctx, key, kind);
-        }
+        self.mark_seen(ctx, now_seen);
     }
 
-    fn mark_seen(&self, ctx: &Ctx, key: String, kind: &str) {
-        if self.seen.borrow_mut().insert(key) {
-            ctx.home_seen(kind);
-        }
+    fn mark_seen(&self, ctx: &Ctx, parts: Vec<(String, &str)>) {
+        let mut seen = self.seen.borrow_mut();
+        let new = parts
+            .into_iter()
+            .filter(|(key, _)| seen.insert(key.clone()));
+        let kinds: Vec<&str> = new.map(|(_, kind)| kind).collect();
+        ctx.home_seen(&kinds);
     }
 
     /// The song changed: the row that follows it.
@@ -805,11 +806,7 @@ fn less_menu(
             if in_banner.is_none() {
                 part.set_visible(false);
             }
-            let toast = adw::Toast::builder()
-                .title(glib::markup_escape_text(&said))
-                .button_label("Undo")
-                .timeout(5)
-                .build();
+            let toast = crate::ui::common::undo_toast(&said);
             let (me, part, target) = (Rc::downgrade(&me), part.clone(), target.clone());
             toast.connect_button_clicked(move |_| {
                 apply(false);
@@ -830,12 +827,6 @@ fn less_menu(
     }
     button.insert_action_group("home", Some(&group));
     button
-}
-
-fn clear(b: &gtk::Box) {
-    while let Some(c) = b.first_child() {
-        b.remove(&c);
-    }
 }
 
 fn arrow(icon_name: &str, tip: &str) -> gtk::Button {
@@ -1027,7 +1018,7 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
     foot.set_halign(gtk::Align::Center);
     let below = Rc::new(Cell::new(true));
     let (o, r, f) = (over.downgrade(), root.downgrade(), foot.downgrade());
-    let place = Rc::new(move |under: bool| {
+    let place = move |under: bool| {
         let (Some(o), Some(r), Some(f)) = (o.upgrade(), r.upgrade(), f.upgrade()) else {
             return;
         };
@@ -1045,12 +1036,8 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
             f.set_valign(gtk::Align::End);
             o.add_overlay(&f);
         }
-    });
-    let watch = SizeWatch::new(&over, move |w, _| {
-        // Not while GTK is in the middle of laying the page out.
-        let place = place.clone();
-        glib::idle_add_local_once(move || place(w < 760));
-    });
+    };
+    let watch = SizeWatch::new(&over, move |w, _| place(w < 760));
     root.append(&watch);
     root.append(&foot);
     let step = |car: &adw::Carousel, by: i32| {
@@ -1138,7 +1125,7 @@ fn banner(home: &Rc<HomePage>, ctx: &Rc<Ctx>, heroes: &[Hero]) -> Option<gtk::Wi
                 .find(|(w, _, _)| w.upgrade().as_ref() == Some(&shown))
                 && car.is_mapped()
             {
-                me.mark_seen(&c, key.clone(), kind);
+                me.mark_seen(&c, vec![(key.clone(), kind)]);
             }
         }
     });
@@ -1196,12 +1183,6 @@ type HeroCard = (gtk::Widget, String, [gtk::Widget; 2]);
 fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
     let size = BAND_ART;
     let lib = ctx.lib.borrow();
-    let total = |ids: &[i64]| {
-        ids.iter()
-            .filter_map(|id| lib.get(*id))
-            .map(|t| t.duration_ms)
-            .sum::<u64>()
-    };
     let cover_of = |t: Option<&crate::library::Track>| {
         let cover = CoverThumb::new(size);
         if let Some(t) = t {
@@ -1220,7 +1201,7 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
             facts.push(("audio-x-generic-symbolic", plural(a.tracks.len(), "song")));
             facts.push((
                 "preferences-system-time-symbolic",
-                fmt_length(total(&a.tracks)),
+                super::widgets::total_length(ctx, &a.tracks),
             ));
             let (c, k) = (ctx.clone(), key.clone());
             HeroInfo {
@@ -1257,7 +1238,7 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
                     ("media-optical-symbolic", plural(albums, "album")),
                     (
                         "preferences-system-time-symbolic",
-                        fmt_length(total(&a.tracks)),
+                        super::widgets::total_length(ctx, &a.tracks),
                     ),
                 ],
                 ids: a.tracks.clone(),
@@ -1276,7 +1257,7 @@ fn hero_card(ctx: &Rc<Ctx>, hero: &Hero) -> Option<HeroCard> {
                 ("audio-x-generic-symbolic", plural(m.tracks.len(), "song")),
                 (
                     "preferences-system-time-symbolic",
-                    fmt_length(total(&m.tracks)),
+                    super::widgets::total_length(ctx, &m.tracks),
                 ),
             ];
             drop(lib);
@@ -1466,29 +1447,8 @@ fn hero_layout(ctx: &Rc<Ctx>, hero: &Hero, info: HeroInfo) -> (gtk::Widget, [gtk
 
     // Below the band: what to do. On small windows Shuffle and Radio show
     // only their icons (their names move to tooltips).
-    let buttons = gtk::Box::builder().spacing(8).build();
     let ids = Rc::new(ids);
-    let play = pill(Some("play"), "Play", true);
-    play.add_css_class("lg");
-    let (c, i, src) = (ctx.clone(), ids.clone(), title.clone());
-    play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &src));
-    buttons.append(&play);
-    if ids.len() > 1 {
-        let shuffle = pill(Some("shuffle"), "Shuffle", false);
-        let (c, i, src) = (ctx.clone(), ids.clone(), title.clone());
-        shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &src));
-        shuffle.add_css_class("lg");
-        squeeze(&shuffle, true);
-        buttons.append(&shuffle);
-    }
-    if let Some(&seed) = ids.first() {
-        let radio = pill(Some("radio"), "Radio", false);
-        let c = ctx.clone();
-        radio.connect_clicked(move |_| c.start_radio(seed));
-        radio.add_css_class("lg");
-        squeeze(&radio, true);
-        buttons.append(&radio);
-    }
+    let buttons = band_buttons(ctx, &ids, &title, "Play", ids.len() > 1);
 
     // A box of its own round the cover, for what Home learns.
     let art_slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1519,6 +1479,40 @@ pub struct BandParts {
     /// Steps aside on phones.
     pub aside: Vec<gtk::Widget>,
     pub palette: Option<crate::color::Palette>,
+}
+
+/// What a band offers: play it, shuffle it, or go on from its first song.
+/// On phones the last two show only their icons.
+pub fn band_buttons(
+    ctx: &Rc<Ctx>,
+    ids: &Rc<Vec<i64>>,
+    source: &str,
+    play_label: &str,
+    with_shuffle: bool,
+) -> gtk::Box {
+    let buttons = gtk::Box::builder().spacing(8).build();
+    let play = pill(Some("play"), play_label, true);
+    play.add_css_class("lg");
+    let (c, i, src) = (ctx.clone(), ids.clone(), source.to_string());
+    play.connect_clicked(move |_| c.play_ids(i.to_vec(), 0, &src));
+    buttons.append(&play);
+    if with_shuffle {
+        let shuffle = pill(Some("shuffle"), "Shuffle", false);
+        shuffle.add_css_class("lg");
+        squeeze(&shuffle, true);
+        let (c, i, src) = (ctx.clone(), ids.clone(), source.to_string());
+        shuffle.connect_clicked(move |_| c.shuffle_ids(&i, &src));
+        buttons.append(&shuffle);
+    }
+    if let Some(&seed) = ids.first() {
+        let radio = pill(Some("radio"), "Radio", false);
+        radio.add_css_class("lg");
+        squeeze(&radio, true);
+        let c = ctx.clone();
+        radio.connect_clicked(move |_| c.start_radio(seed));
+        buttons.append(&radio);
+    }
+    buttons
 }
 
 /// A band of colour with words on it and a picture over its lower edge, and

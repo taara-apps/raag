@@ -12,7 +12,7 @@ use adw::prelude::*;
 use gtk::gio;
 
 use super::common::label;
-use super::widgets::{mosaic, on_width};
+use super::widgets::mosaic;
 use crate::app::Ctx;
 
 /// The Library rows: (section, title, icon). "all" is the Songs row.
@@ -392,7 +392,7 @@ fn row(art: gtk::Widget, text: &str, count: Option<&gtk::Label>) -> gtk::ListBox
     }
     // Phones: a list of places to go.
     let go = gtk::Image::from_icon_name("go-next-symbolic");
-    on_width(&go, |g, wide| g.set_visible(!wide));
+    super::widgets::phone_only(&go);
     b.append(&go);
     gtk::ListBoxRow::builder().child(&b).build()
 }

@@ -40,8 +40,6 @@
   --t-raised: #2c2c2e;
   --t-knob: #1c1c1e;
   --t-edge: alpha(white, 0.09);
-  --t-thumb: #636366;
-  --t-thumb-edge: #636366;
   --t-scrim: alpha(black, 0.55);
   --t-inkline: #2c2c30;
   /* A shadow doesn't show on black: raised surfaces get a light edge. */
@@ -53,8 +51,7 @@
 /* Cards in a dialog are a step up from its page, and what's on them another. */
 window:not(.album-colours) dialog { --card-bg-color: var(--t-raised); --t-fill: var(--t-track); --t-track: #48484a; --t-separator: #48484a; --t-text2: #a8a8ae; --destructive-color: #ff6961; --error-color: #ff6961; }
 
-/* The song card on the player bar, and a phone's floating one. */
-window:not(.album-colours):not(.small-window) .song-card,
+/* A phone's floating player. */
 window:not(.album-colours).small-window .pbar { background-color: var(--t-raised); }
 
 /* Album Colours, always dark: fills, cards and quiet text are see-through
@@ -66,8 +63,6 @@ window.album-colours {
   --t-separator: alpha(white, 0.10);
   --t-hover: alpha(white, 0.08);
   --t-tint: alpha(white, 0.16);
-  --t-thumb: alpha(white, 0.22);
-  --t-thumb-edge: transparent;
   --t-track: alpha(white, 0.16);
   --t-field-edge: alpha(white, 0.45);
 }

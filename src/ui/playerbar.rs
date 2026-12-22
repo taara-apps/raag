@@ -18,7 +18,6 @@ use crate::app::{Ctx, ProgressStyle};
 use crate::library::Track;
 use crate::library::lyrics::{self, Line, Lyrics};
 use crate::library::shape::Shape;
-use crate::player::Repeat;
 
 /// What the lyric line is showing, so it's only redrawn when that changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -293,9 +292,7 @@ impl PlayerBar {
     }
 
     pub fn set_track(&self, ctx: &Rc<Ctx>, t: Option<&Track>) {
-        while let Some(c) = self.heart_slot.first_child() {
-            self.heart_slot.remove(&c);
-        }
+        super::common::clear(&self.heart_slot);
         match t {
             Some(t) => {
                 self.cover.load(ctx, t);
@@ -477,25 +474,7 @@ impl PlayerBar {
     }
 
     pub fn set_modes(&self, ctx: &Ctx) {
-        let on = |b: &gtk::Button, v: bool| {
-            if v {
-                b.add_css_class("on")
-            } else {
-                b.remove_css_class("on")
-            }
-        };
-        on(&self.shuffle, ctx.player.shuffle());
-        let r = ctx.player.repeat();
-        on(&self.repeat, r != Repeat::Off);
-        set_icon(
-            &self.repeat_img,
-            if r == Repeat::One {
-                "repeat-one"
-            } else {
-                "repeat"
-            },
-        );
-        super::widgets::say_modes(&self.shuffle, &self.repeat, ctx.player.shuffle(), r);
+        super::widgets::show_modes(&self.shuffle, &self.repeat, &self.repeat_img, &ctx.player);
     }
 
     pub fn set_shape(&self, shape: Option<Rc<Shape>>) {

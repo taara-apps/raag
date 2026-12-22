@@ -24,23 +24,21 @@ use crate::app::{Ctx, ProgressStyle};
 use crate::config::{APP_ID, APP_NAME};
 use crate::library::Track;
 
-/// The sections, as the sidebar lists them.
-const SECTIONS: [&str; 6] = ["home", "mixes", "all", "albums", "artists", "favs"];
+/// The sections' names in code, as the sidebar lists them.
+fn sections() -> impl Iterator<Item = &'static str> {
+    sidebar::SECTIONS.into_iter().map(|(key, _, _)| key)
+}
 
 /// A section name, also from settings or older code ("songs", "home").
 fn section(key: &str) -> &'static str {
-    SECTIONS.into_iter().find(|s| *s == key).unwrap_or("home")
+    sections().find(|s| *s == key).unwrap_or("home")
 }
 
 fn section_title(key: &str) -> &'static str {
-    match key {
-        "home" => "Home",
-        "mixes" => "Mixes",
-        "albums" => "Albums",
-        "artists" => "Artists",
-        "favs" => "Favourites",
-        _ => "Songs",
-    }
+    sidebar::SECTIONS
+        .into_iter()
+        .find(|(k, _, _)| *k == key)
+        .map_or("Songs", |(_, title, _)| title)
 }
 
 /// Preferences' Music Folders list, and how to refill it.
@@ -503,16 +501,25 @@ pub struct Ui {
     /// Runs the open search again (lyrics search finished building).
     search_again: RefCell<Option<Rc<dyn Fn()>>>,
     /// (compact, narrow, tiny, short) as last applied by `update_layout`.
-    layout: Cell<Option<[bool; 4]>>,
+    layout: Cell<Option<Layout>>,
     /// Pages whose content is out of date; rebuilt when next shown.
     dirty: RefCell<std::collections::HashSet<&'static str>>,
-    /// Navigation tag → playlist id, for open playlist pages.
-    playlist_tags: RefCell<std::collections::HashMap<String, i64>>,
     /// The section last on screen, timers that free the heavy ones after
     /// they've been out of sight a while, and where they were scrolled.
     shown_root: Cell<Option<&'static str>>,
     unload_timers: RefCell<std::collections::HashMap<&'static str, glib::SourceId>>,
     saved_scroll: RefCell<std::collections::HashMap<&'static str, f64>>,
+}
+
+/// How much room the window has.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Layout {
+    /// Under 900 px wide.
+    compact: bool,
+    /// Under 600 px wide.
+    phone: bool,
+    /// Under 560 px tall.
+    short: bool,
 }
 
 /// Where in the sidebar a page belongs.
@@ -700,7 +707,7 @@ impl Ui {
     pub fn refresh_on_timer(&self, ctx: &Rc<Ctx>) {
         self.dirty
             .borrow_mut()
-            .extend(SECTIONS.into_iter().filter(|s| *s != "home"));
+            .extend(sections().filter(|s| *s != "home"));
         self.refresh_visible(ctx);
         self.sidebar.refresh(ctx);
         self.np.refresh_queue(ctx);
@@ -717,11 +724,23 @@ impl Ui {
     /// The library changed: rebuild the section on screen (keeping its
     /// scroll position) and the others only when they're next opened.
     pub fn refresh_library(&self, ctx: &Rc<Ctx>) {
-        self.dirty.borrow_mut().extend(SECTIONS);
+        self.dirty.borrow_mut().extend(sections());
         self.refresh_visible(ctx);
         crate::debug::timed("refresh: sidebar", || self.sidebar.refresh(ctx));
         self.np.refresh_queue(ctx);
         self.nav.update_header(ctx);
+    }
+
+    /// What scrolls a section.
+    fn scroller_of(&self, section: &str) -> Option<gtk::ScrolledWindow> {
+        match section {
+            "home" => Some(self.home.root.clone()),
+            "mixes" => Some(self.mixes.root.clone()),
+            "albums" => Some(self.albums.root.clone()),
+            "artists" => Some(self.artists.root.clone()),
+            "all" => self.songs.scroller(),
+            _ => self.favs.scroller(),
+        }
     }
 
     fn refresh_visible(&self, ctx: &Rc<Ctx>) {
@@ -731,25 +750,14 @@ impl Ui {
         if !self.dirty.borrow_mut().remove(page) {
             return;
         }
-        let (scroller, refresh): (Option<gtk::ScrolledWindow>, Box<dyn Fn()>) = match page {
-            "home" => (
-                Some(self.home.root.clone()),
-                Box::new(|| self.home.refresh(ctx)),
-            ),
-            "mixes" => (
-                Some(self.mixes.root.clone()),
-                Box::new(|| self.mixes.refresh(ctx)),
-            ),
-            "albums" => (
-                Some(self.albums.root.clone()),
-                Box::new(|| self.albums.refresh(ctx)),
-            ),
-            "artists" => (
-                Some(self.artists.root.clone()),
-                Box::new(|| self.artists.refresh(ctx)),
-            ),
-            "all" => (self.songs.scroller(), Box::new(|| self.songs.refresh(ctx))),
-            _ => (self.favs.scroller(), Box::new(|| self.favs.refresh(ctx))),
+        let scroller = self.scroller_of(page);
+        let refresh: Box<dyn Fn()> = match page {
+            "home" => Box::new(|| self.home.refresh(ctx)),
+            "mixes" => Box::new(|| self.mixes.refresh(ctx)),
+            "albums" => Box::new(|| self.albums.refresh(ctx)),
+            "artists" => Box::new(|| self.artists.refresh(ctx)),
+            "all" => Box::new(|| self.songs.refresh(ctx)),
+            _ => Box::new(|| self.favs.refresh(ctx)),
         };
         let mut saved = self.saved_scroll.borrow_mut().remove(page);
         // A fresh Home starts at the top, wherever the old one was left.
@@ -793,15 +801,7 @@ impl Ui {
         if self.shown_root.get() == Some(page) {
             return;
         }
-        let scroller = match page {
-            "home" => Some(self.home.root.clone()),
-            "mixes" => Some(self.mixes.root.clone()),
-            "albums" => Some(self.albums.root.clone()),
-            "artists" => Some(self.artists.root.clone()),
-            "all" => self.songs.scroller(),
-            _ => self.favs.scroller(),
-        };
-        if let Some(sw) = scroller {
+        if let Some(sw) = self.scroller_of(page) {
             self.saved_scroll
                 .borrow_mut()
                 .insert(page, sw.vadjustment().value());
@@ -822,10 +822,10 @@ impl Ui {
 
     pub fn on_favs_changed(&self, ctx: &Rc<Ctx>) {
         self.sidebar.refresh(ctx);
-        let showing = self.nav.visible_root() == Some("favs");
-        // Rebuilding under the pointer would yank rows away; do it once you leave.
-        if !showing {
-            self.favs.refresh(ctx);
+        // Rebuilding under the pointer would yank rows away, and out of sight
+        // it can wait until the page shows.
+        if self.nav.visible_root() != Some("favs") {
+            self.dirty.borrow_mut().insert("favs");
         }
         self.nav.update_header(ctx);
     }
@@ -1098,9 +1098,7 @@ impl Ui {
         self.select_bar.set_revealed(false);
         self.select_bar.set_visible(false);
         self.window.remove_css_class("selecting");
-        self.orbit
-            .root
-            .set_visible(self.layout.get().is_some_and(|l| l[1]));
+        self.orbit.root.set_visible(self.is_phone());
         self.update_select_button();
         set_selection_actions(app, false);
     }
@@ -1136,9 +1134,9 @@ impl Ui {
     /// Which title the top page has: on phones its name in big letters
     /// until it scrolls, else the header bar's. Favourites has its own.
     fn sync_title(&self, ctx: &Ctx) {
-        let phone = self.layout.get().is_some_and(|l| l[1]);
+        let phone = self.is_phone();
         let root = self.nav.visible_root();
-        let own = root == Some("favs") && !ctx.fav_ids().is_empty();
+        let own = root == Some("favs") && ctx.has_favs();
         self.big
             .turn(phone && root.is_some() && !own && !self.search_btn.is_active());
         self.library_btn.set_visible(
@@ -1146,16 +1144,8 @@ impl Ui {
         );
         self.favs_more
             .set_visible(phone && own && !self.search_btn.is_active());
-        let a = match root {
-            Some("home") => Some(self.home.root.vadjustment()),
-            Some("mixes") => Some(self.mixes.root.vadjustment()),
-            Some("albums") => Some(self.albums.root.vadjustment()),
-            Some("artists") => Some(self.artists.root.vadjustment()),
-            Some("all") => self.songs.scroller().map(|s| s.vadjustment()),
-            Some(_) => self.favs.scroller().map(|s| s.vadjustment()),
-            None => None,
-        };
-        if let Some(a) = a {
+        let scroller = root.and_then(|r| self.scroller_of(r));
+        if let Some(a) = scroller.map(|s| s.vadjustment()) {
             self.big.follow(&a);
             if own {
                 // Wider: once the page's own title has gone by.
@@ -1174,7 +1164,7 @@ impl Ui {
     /// Phones: pages run on under the bars at the bottom, and leave this
     /// much room at their end.
     fn room_for_bars(&self) {
-        let phone = self.layout.get().is_some_and(|l| l[1]);
+        let phone = self.is_phone();
         let h = self.np_rev.bottom_bar_height();
         self.split.set_margin_bottom(if phone { 0 } else { h });
         let under = if phone { h } else { 0 };
@@ -1221,7 +1211,7 @@ impl Ui {
         // Phones have both at the bottom; there, what the page offers goes
         // in its header instead.
         for b in [menu.upcast_ref::<gtk::Widget>(), search.upcast_ref()] {
-            super::widgets::on_width(b, |b, wide| b.set_visible(wide));
+            super::widgets::wide_only(b);
         }
         header.pack_end(&menu);
         header.pack_end(&search);
@@ -1392,7 +1382,6 @@ impl Ui {
         }
         if let Some((w, t, s)) = pages::playlist_page(ctx, id) {
             let tag = self.push(ctx, w, t, s);
-            self.playlist_tags.borrow_mut().insert(tag.clone(), id);
             self.belongs(tag, Home::Playlist(id));
         }
         if from_sidebar {
@@ -1402,10 +1391,10 @@ impl Ui {
 
     pub fn playlist_renamed(&self, id: i64, name: &str) {
         let tags: Vec<String> = self
-            .playlist_tags
+            .homes
             .borrow()
             .iter()
-            .filter(|(_, p)| **p == id)
+            .filter(|(_, h)| matches!(h, Home::Playlist(p) if *p == id))
             .map(|(t, _)| t.clone())
             .collect();
         for tag in tags {
@@ -1416,10 +1405,12 @@ impl Ui {
     /// A deleted playlist's page can't stay on screen.
     pub fn playlist_deleted(&self, id: i64) {
         let top = self.nav.pages.borrow().last().map(|(tag, _)| tag.clone());
-        if top.is_some_and(|t| self.playlist_tags.borrow().get(&t) == Some(&id)) {
+        let here = top.is_some_and(
+            |t| matches!(self.homes.borrow().get(&t), Some(Home::Playlist(p)) if *p == id),
+        );
+        if here {
             self.back();
         }
-        self.playlist_tags.borrow_mut().retain(|_, p| *p != id);
     }
 
     pub fn show_mix(&self, ctx: &Rc<Ctx>, id: &str) {
@@ -1441,7 +1432,11 @@ impl Ui {
     /// rest over the page. Under 600 it fills the window, opened by the bar
     /// at the bottom.
     fn apply_collapse(&self, ctx: &Ctx) {
-        let [medium, phone, ..] = self.layout.get().unwrap_or_default();
+        let Layout {
+            compact: medium,
+            phone,
+            ..
+        } = self.layout.get().unwrap_or_default();
         self.split.set_collapsed(medium);
         self.split.set_enable_show_gesture(medium && !phone);
         self.split.set_enable_hide_gesture(medium && !phone);
@@ -1469,7 +1464,7 @@ impl Ui {
     /// The bar at the bottom: the player (once something plays), and on
     /// phones the way around.
     fn show_bar(&self, playing: bool) {
-        let phone = self.layout.get().is_some_and(|l| l[1]);
+        let phone = self.is_phone();
         self.bar.root.set_visible(playing);
         self.np_rev.set_reveal_bottom_bar(playing || phone);
         // Toasts sit above it.
@@ -1591,7 +1586,7 @@ impl Ui {
         let show = !self.split.shows_sidebar();
         if !self.split.is_collapsed() {
             ctx.prefs.set_bool("sidebar-hidden", !show);
-        } else if show && !self.layout.get().is_some_and(|l| l[1]) {
+        } else if show && !self.is_phone() {
             self.sidebar.show_part(ctx, None);
             self.sidebar_page.set_title("Raag");
         }
@@ -1599,44 +1594,57 @@ impl Ui {
         self.update_sidebar_buttons();
     }
 
+    /// Whether the window is as narrow as a phone's.
+    fn is_phone(&self) -> bool {
+        self.layout.get().is_some_and(|l| l.phone)
+    }
+
     /// Fit the window (Taara's breakpoints): below 900 the sidebar lies over
-    /// the page, the Album column hides and Now Playing shows one thing at a
-    /// time; below 600 it's a phone, with a mini player and the bar at the
-    /// bottom. `level` counts how many apply.
+    /// the page and the Album column hides; below 600 it's a phone, with a
+    /// mini player, the bar at the bottom, and Now Playing showing one thing
+    /// at a time. `level` counts how many apply.
     pub fn set_width_level(&self, ctx: &Ctx, level: u8) {
-        let short = self.layout.get().is_some_and(|l| l[3]);
-        self.update_layout(ctx, [level >= 1, level >= 2, level >= 3, short]);
+        let layout = Layout {
+            compact: level >= 1,
+            phone: level >= 2,
+            ..self.layout.get().unwrap_or_default()
+        };
+        self.update_layout(ctx, layout);
     }
 
     /// A breakpoint stopped applying; when moving between two, the new one
     /// may apply first, so only reset if this one is still the current.
     pub fn leave_width_level(&self, ctx: &Ctx, level: u8) {
-        let current = self
-            .layout
-            .get()
-            .map_or(0, |l| l[..3].iter().filter(|b| **b).count() as u8);
-        if current == level {
+        let now = self.layout.get().unwrap_or_default();
+        if u8::from(now.compact) + u8::from(now.phone) == level {
             self.set_width_level(ctx, 0);
         }
     }
 
     /// Short windows show only the player in Now Playing.
     pub fn set_height(&self, ctx: &Ctx, height: i32) {
-        let [compact, narrow, tiny, _] = self.layout.get().unwrap_or_default();
-        self.update_layout(ctx, [compact, narrow, tiny, height <= 560]);
+        let layout = Layout {
+            short: height <= 560,
+            ..self.layout.get().unwrap_or_default()
+        };
+        self.update_layout(ctx, layout);
     }
 
-    fn update_layout(&self, ctx: &Ctx, now: [bool; 4]) {
+    fn update_layout(&self, ctx: &Ctx, now: Layout) {
         let before = self.layout.replace(Some(now));
         if before == Some(now) {
             return;
         }
-        let [compact, narrow, _, short] = now;
-        if before.map(|b| b[0]) != Some(compact) {
+        let Layout {
+            compact,
+            phone: narrow,
+            short,
+        } = now;
+        if before.map(|b| b.compact) != Some(compact) {
             self.set_compact(compact);
             self.apply_collapse(ctx);
         }
-        if before.map(|b| b[1]) != Some(narrow) {
+        if before.map(|b| b.phone) != Some(narrow) {
             // Songs switches between its table and its list.
             self.exit_selection(&ctx.app);
             self.apply_collapse(ctx);
@@ -1781,7 +1789,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         let list = super::picker::picker(&c, &ids);
         b.set_popover(Some(&gtk::Popover::builder().child(&list).build()));
     });
-    super::widgets::on_width(&add, |a, wide| a.set_visible(wide));
+    super::widgets::wide_only(&add);
     let actions: gtk::Box = object(&b, "select_actions");
     actions.append(&add);
     actions.append(&more);
@@ -1873,9 +1881,9 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     sidebar_view.add_top_bar(&side_big.root);
     // Phones: the big title says it.
     let side_name: gtk::Label = object(&b, "sidebar_name");
-    super::widgets::on_width(&side_name, |l, wide| l.set_visible(wide));
+    super::widgets::wide_only(&side_name);
     let side_title: gtk::Label = object(&b, "sidebar_title");
-    super::widgets::on_width(&side_title, |l, wide| l.set_visible(!wide));
+    super::widgets::phone_only(&side_title);
     {
         let mut scrolled = vec![
             home.root.clone(),
@@ -1992,7 +2000,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     });
     window.set_content(Some(&watch));
     // RaagLayout's breakpoints. Only one applies at a time: the narrowest.
-    for (level, width) in [(1u8, 899), (2, 599), (3, 400)] {
+    for (level, width) in [(1u8, 899), (2, 599)] {
         let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
             width as f64,
@@ -2113,12 +2121,11 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         layout: Cell::new(None),
         search_again: RefCell::default(),
         dirty: RefCell::default(),
-        playlist_tags: RefCell::default(),
         shown_root: Cell::new(None),
         unload_timers: RefCell::default(),
         saved_scroll: RefCell::default(),
     };
-    ui.update_layout(ctx, [false; 4]);
+    ui.update_layout(ctx, Layout::default());
     show_page(&roots, start);
     ui.sidebar.select_root(start);
     ui.nav.update_header(ctx);
@@ -2145,7 +2152,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     search_btn.connect_active_notify(move |b| {
         if let Some(ui) = c.ui.get() {
             // The field says it already.
-            let phone = ui.layout.get().is_some_and(|l| l[1]);
+            let phone = ui.is_phone();
             b.set_visible(!b.is_active() && !phone);
             ui.update_sidebar_buttons();
         }
@@ -2473,18 +2480,25 @@ fn keep_scroll(
     });
 }
 
-/// Cancel, then the main button, at the bottom right of a dialog. On phones
-/// the two share its width.
-pub fn dialog_buttons(cancel: &gtk::Button, main: &gtk::Button) -> gtk::Box {
+/// Cancel (which closes the dialog), then the main button, at the bottom
+/// right of a dialog. On phones the two share its width.
+pub fn dialog_buttons(dialog: &adw::Dialog, main: &gtk::Button) -> gtk::Box {
+    let cancel = gtk::Button::with_label("Cancel");
+    let d = dialog.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(d) = d.upgrade() {
+            d.close();
+        }
+    });
     let row = gtk::Box::builder()
         .spacing(8)
         .css_classes(["dialog-foot"])
         .build();
-    row.append(cancel);
+    row.append(&cancel);
     row.append(main);
     cancel.set_hexpand(true);
     let main = main.downgrade();
-    super::widgets::on_width(cancel, move |b, wide| {
+    super::widgets::on_width(&cancel, move |b, wide| {
         b.set_halign(if wide {
             gtk::Align::End
         } else {
@@ -2513,7 +2527,6 @@ fn name_dialog(
         .title(heading)
         .content_width(400)
         .build();
-    let cancel = gtk::Button::with_label("Cancel");
     let commit = gtk::Button::builder()
         .label(confirm)
         .css_classes(["text-button", "suggested-action"])
@@ -2540,35 +2553,51 @@ fn name_dialog(
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&form));
-    view.add_bottom_bar(&dialog_buttons(&cancel, &commit));
+    view.add_bottom_bar(&dialog_buttons(&dialog, &commit));
     dialog.set_child(Some(&view));
 
-    let b = commit.clone();
-    entry.connect_changed(move |e| b.set_sensitive(!e.text().trim().is_empty()));
-    let d = dialog.clone();
-    cancel.connect_clicked(move |_| {
-        d.close();
+    // Weak: these live on the dialog itself.
+    let b = commit.downgrade();
+    entry.connect_changed(move |e| {
+        if let Some(b) = b.upgrade() {
+            b.set_sensitive(!e.text().trim().is_empty());
+        }
     });
-    let (d, e) = (dialog.clone(), entry.clone());
+    let (d, e) = (dialog.downgrade(), entry.clone());
     commit.connect_clicked(move |_| {
         let name = e.text().trim().to_string();
         if !name.is_empty() {
-            d.close();
+            if let Some(d) = d.upgrade() {
+                d.close();
+            }
             done(name);
         }
     });
-    let b = commit.clone();
-    entry.connect_activate(move |_| {
-        if b.is_sensitive() {
-            b.emit_clicked();
-        }
-    });
+    super::common::enter_presses(&entry, &commit);
     dialog.present(Some(&ctx.ui().window));
     entry.grab_focus();
     entry.select_region(0, -1);
 }
 
-/// A row with a segmented choice, saved under `key`.
+/// Name a new playlist holding these songs, and open it if asked to.
+fn new_playlist(ctx: &Rc<Ctx>, ids: Vec<i64>, open: bool) {
+    let n = ctx.playlists.borrow().len() + 1;
+    let c = ctx.clone();
+    name_dialog(
+        ctx,
+        "New playlist",
+        &format!("Playlist {n}"),
+        "Create",
+        move |name| {
+            if let Some(id) = c.create_playlist(&name, &ids)
+                && open
+            {
+                c.ui().show_playlist(&c, id, true);
+            }
+        },
+    );
+}
+
 /// Learn How Songs Sound's description, with how far it has got.
 fn learned_so_far(ctx: &Ctx) -> String {
     let (heard, total) =
@@ -2582,6 +2611,7 @@ fn learned_so_far(ctx: &Ctx) -> String {
     )
 }
 
+/// A row with a segmented choice, saved under `key`.
 fn choice_row<const N: usize>(
     ctx: &Rc<Ctx>,
     title: &str,
@@ -2589,6 +2619,17 @@ fn choice_row<const N: usize>(
     choice: super::lyrics::Choice<N>,
     changed: impl Fn(&Rc<Ctx>) + 'static,
 ) -> adw::ActionRow {
+    choice_row_and_group(ctx, title, subtitle, choice, changed).0
+}
+
+/// `choice_row` that also hands back its segmented control.
+fn choice_row_and_group<const N: usize>(
+    ctx: &Rc<Ctx>,
+    title: &str,
+    subtitle: &str,
+    choice: super::lyrics::Choice<N>,
+    changed: impl Fn(&Rc<Ctx>) + 'static,
+) -> (adw::ActionRow, adw::ToggleGroup) {
     let (key, options, default) = choice;
     let group = adw::ToggleGroup::builder()
         .homogeneous(false)
@@ -2649,7 +2690,7 @@ fn choice_row<const N: usize>(
             g.add_css_class("below");
         }
     });
-    row
+    (row, group)
 }
 
 /// Preferences: the sections in a sidebar, the chosen one beside it (on its
@@ -2693,9 +2734,9 @@ pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::Dialog {
         stack.add_named(&page, Some(&name));
         names.push((name, title));
     }
-    let bar = |child: &gtk::Widget| {
+    let bar = |child: &gtk::Widget, head: &adw::HeaderBar| {
         let view = adw::ToolbarView::new();
-        view.add_top_bar(&adw::HeaderBar::new());
+        view.add_top_bar(head);
         view.set_content(Some(child));
         view
     };
@@ -2703,17 +2744,13 @@ pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::Dialog {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(&list)
         .build();
-    let side = bar(sections.upcast_ref());
     // The name at the start, over the rows, as in the main window.
-    if let Some(head) = find_all(side.upcast_ref(), &|w| w.is::<adw::HeaderBar>())
-        .into_iter()
-        .find_map(|w| w.downcast::<adw::HeaderBar>().ok())
-    {
-        head.set_show_title(false);
-        head.pack_start(&super::common::label("Preferences", &["sidebar-name"]));
-    }
+    let head = adw::HeaderBar::builder().show_title(false).build();
+    head.pack_start(&super::common::label("Preferences", &["sidebar-name"]));
+    let side = bar(sections.upcast_ref(), &head);
     let side = adw::NavigationPage::new(&side, "Preferences");
-    let content = adw::NavigationPage::new(&bar(stack.upcast_ref()), "General");
+    let content =
+        adw::NavigationPage::new(&bar(stack.upcast_ref(), &adw::HeaderBar::new()), "General");
     content.add_css_class("prefs-page");
     let split = adw::NavigationSplitView::builder()
         .sidebar(&side)
@@ -3084,11 +3121,7 @@ fn reset_home_row(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::ActionRow {
         let was = c.home_reset();
         c.ui().replan_home(&c);
         let Some(d) = d.upgrade() else { return };
-        let toast = adw::Toast::builder()
-            .title("Home starts over")
-            .button_label("Undo")
-            .timeout(5)
-            .build();
+        let toast = crate::ui::common::undo_toast("Home starts over");
         let c2 = c.clone();
         toast.connect_button_clicked(move |_| {
             c2.home_restore(&was);
@@ -3113,10 +3146,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
         .title("Music folders")
         .description("Where Raag finds your music. Removing a folder only takes its songs out of Raag; the files stay where they are.")
         .build();
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list"])
-        .build();
+    let list = super::common::boxed_list();
     folders.add(&list);
     let fill: Rc<dyn Fn()> = {
         let (c, list) = (ctx.clone(), list.downgrade());
@@ -3338,7 +3368,7 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::Dialog) -> adw::AlertDialog {
         .css_classes(["boxed-list"])
         .selection_mode(gtk::SelectionMode::None)
         .build();
-    let layout = choice_row(
+    let (layout, group) = choice_row_and_group(
         ctx,
         "Folders",
         "",
@@ -3423,10 +3453,8 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::Dialog) -> adw::AlertDialog {
         })
     };
     refill();
-    if let Some(group) = find_toggle_group(layout.upcast_ref()) {
-        let r = refill.clone();
-        group.connect_active_name_notify(move |_| r());
-    }
+    let r = refill.clone();
+    group.connect_active_name_notify(move |_| r());
     let c = ctx.clone();
     alert.connect_response(None, move |_, response| {
         if response == "organize"
@@ -3706,21 +3734,6 @@ fn upgrade_dialog(
         }
     });
     alert.present(Some(parent));
-}
-
-/// The segmented control inside a `choice_row`.
-fn find_toggle_group(w: &gtk::Widget) -> Option<adw::ToggleGroup> {
-    if let Some(g) = w.downcast_ref::<adw::ToggleGroup>() {
-        return Some(g.clone());
-    }
-    let mut child = w.first_child();
-    while let Some(c) = child {
-        if let Some(g) = find_toggle_group(&c) {
-            return Some(g);
-        }
-        child = c.next_sibling();
-    }
-    None
 }
 
 fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
@@ -4613,10 +4626,7 @@ fn install_actions(ctx: &Rc<Ctx>) {
         }
     });
     app.add_action(&section);
-    for (i, key) in ["home", "mixes", "all", "albums", "artists", "favs"]
-        .iter()
-        .enumerate()
-    {
+    for (i, key) in sections().enumerate() {
         app.set_accels_for_action(
             &format!("app.section::{key}"),
             &[&format!("<Ctrl>{}", i + 1)],
@@ -4768,22 +4778,11 @@ fn install_actions(ctx: &Rc<Ctx>) {
     with_id(
         "playlist-new",
         Box::new(move |song| {
-            let n = c.playlists.borrow().len() + 1;
-            let c2 = c.clone();
-            name_dialog(
-                &c,
-                "New playlist",
-                &format!("Playlist {n}"),
-                "Create",
-                move |name| {
-                    let ids: Vec<i64> = if song >= 0 { vec![song] } else { vec![] };
-                    if let Some(id) = c2.create_playlist(&name, &ids)
-                        && ids.is_empty()
-                    {
-                        c2.ui().show_playlist(&c2, id, true);
-                    }
-                },
-            );
+            if song >= 0 {
+                new_playlist(&c, vec![song], false);
+            } else {
+                new_playlist(&c, vec![], true);
+            }
         }),
     );
     let c = ctx.clone();
@@ -4883,17 +4882,7 @@ fn install_actions(ctx: &Rc<Ctx>) {
         "playlist-new-songs",
         Box::new(move |ids| {
             c.ui().exit_selection(&c.app);
-            let n = c.playlists.borrow().len() + 1;
-            let c2 = c.clone();
-            name_dialog(
-                &c,
-                "New playlist",
-                &format!("Playlist {n}"),
-                "Create",
-                move |name| {
-                    c2.create_playlist(&name, &ids);
-                },
-            );
+            new_playlist(&c, ids, false);
         }),
     );
     let list_and_ids = |name: &str, f: Box<dyn Fn(i64, Vec<i64>)>| {

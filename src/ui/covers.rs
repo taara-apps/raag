@@ -51,14 +51,10 @@ pub fn choose(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
         .css_classes(["suggested-action", "text-button"])
         .sensitive(false)
         .build();
-    let cancel = gtk::Button::with_label("Cancel");
     let picked: Rc<RefCell<Option<Pick>>> = Rc::default();
 
     // The three ways.
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list"])
-        .build();
+    let list = super::common::boxed_list();
     let group = gtk::CheckButton::new();
     let way = |title: &str, about: &str, art: &gtk::Widget| {
         let row = adw::ActionRow::builder()
@@ -225,7 +221,11 @@ pub fn choose(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
             let Some(bytes) = picture_file(&c, parent.as_ref(), &n).await else {
                 return;
             };
-            let Ok(texture) = gdk::Texture::from_bytes(&glib::Bytes::from(&bytes)) else {
+            // A photo from a phone takes a while to decode.
+            let read = gio::spawn_blocking(move || {
+                gdk::Texture::from_bytes(&glib::Bytes::from(&bytes)).map(|t| (t, bytes))
+            });
+            let Ok(Ok((texture, bytes))) = read.await else {
                 return c.ui().toast("Couldn’t read that picture");
             };
             preview.set_custom_image(Some(&texture));
@@ -256,15 +256,9 @@ pub fn choose(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
         .build();
     let view = adw::ToolbarView::builder().content(&sw).build();
     view.add_top_bar(&adw::HeaderBar::new());
-    view.add_bottom_bar(&super::window::dialog_buttons(&cancel, &go));
+    view.add_bottom_bar(&super::window::dialog_buttons(&dialog, &go));
     dialog.set_child(Some(&view));
 
-    let d = dialog.downgrade();
-    cancel.connect_clicked(move |_| {
-        if let Some(d) = d.upgrade() {
-            d.close();
-        }
-    });
     let (c, d, name) = (ctx.clone(), dialog.downgrade(), name.to_string());
     go.connect_clicked(move |_| {
         let Some(pick) = picked.take() else { return };
@@ -291,20 +285,9 @@ async fn picture_file(ctx: &Ctx, parent: Option<&gtk::Window>, name: &str) -> Op
     for kind in ["image/jpeg", "image/png", "image/webp"] {
         filter.add_mime_type(kind);
     }
-    let filters = gio::ListStore::new::<gtk::FileFilter>();
-    filters.append(&filter);
-    let chooser = gtk::FileDialog::builder()
-        .title(format!("Choose a Picture of {name}"))
-        .modal(true)
-        .filters(&filters)
-        .default_filter(&filter)
-        .build();
-    let file = chooser.open_future(parent).await.ok()?;
-    match file.load_bytes_future().await {
-        Ok((bytes, _)) => Some(bytes.to_vec()),
-        Err(e) => {
-            ctx.ui().toast(&format!("Couldn’t open the picture: {e}"));
-            None
-        }
-    }
+    let title = format!("Choose a Picture of {name}");
+    super::common::pick_file(parent, &title, &filter)
+        .await?
+        .map_err(|e| ctx.ui().toast(&format!("Couldn’t open the picture: {e}")))
+        .ok()
 }

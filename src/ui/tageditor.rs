@@ -83,7 +83,6 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
         .content_width(640)
         .build();
     let header = adw::HeaderBar::new();
-    let cancel = gtk::Button::with_label("Cancel");
     let save = gtk::Button::builder()
         .label("Save")
         .css_classes(["text-button", "suggested-action"])
@@ -91,7 +90,7 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
         .build();
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
-    view.add_bottom_bar(&super::window::dialog_buttons(&cancel, &save));
+    view.add_bottom_bar(&super::window::dialog_buttons(&dialog, &save));
     let banner = adw::Banner::new(&match (n, locked) {
         (1, _) => "This song’s file can’t be changed, so nothing can be saved".to_string(),
         (_, l) if l == n => "These songs’ files can’t be changed, so nothing can be saved".into(),
@@ -176,12 +175,20 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
         Rc::new(move |s: &str| t.add_toast(adw::Toast::new(&glib::markup_escape_text(s))))
     };
     let choose = gio::SimpleAction::new("choose", None);
-    let (d, set, s) = (dialog.clone(), set_cover.clone(), say.clone());
-    choose.connect_activate(move |_, _| choose_image(&d, set.clone(), s.clone()));
+    let (d, set, s) = (dialog.downgrade(), set_cover.clone(), say.clone());
+    choose.connect_activate(move |_, _| {
+        if let Some(d) = d.upgrade() {
+            choose_image(&d, set.clone(), s.clone());
+        }
+    });
     actions.add_action(&choose);
     let paste = gio::SimpleAction::new("paste", None);
-    let (d, set, s) = (dialog.clone(), set_cover.clone(), say.clone());
-    paste.connect_activate(move |_, _| paste_image(&d, set.clone(), s.clone()));
+    let (d, set, s) = (dialog.downgrade(), set_cover.clone(), say.clone());
+    paste.connect_activate(move |_, _| {
+        if let Some(d) = d.upgrade() {
+            paste_image(&d, set.clone(), s.clone());
+        }
+    });
     actions.add_action(&paste);
     let remove = gio::SimpleAction::new("remove", None);
     let set = set_cover.clone();
@@ -219,19 +226,11 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
         both.append(&line);
         names.append(&both);
         // Enter in a field saves, as the default button would.
-        let s = save.clone();
-        entry.connect_activate(move |_| {
-            if s.is_sensitive() {
-                s.emit_clicked();
-            }
-        });
+        super::common::enter_presses(&entry, &save);
         rows.push(r);
     }
     top.append(&names);
-    let more = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list"])
-        .build();
+    let more = super::common::boxed_list();
     for (field, max) in [
         (Field::Track, 999.0),
         (Field::Disc, 99.0),
@@ -243,11 +242,8 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
     }
     page.append(&more);
 
-    let d = dialog.clone();
-    cancel.connect_clicked(move |_| {
-        d.close();
-    });
-    let (d, c) = (dialog.clone(), ctx.clone());
+    // Weak throughout: these live on the dialog itself.
+    let (d, c) = (dialog.downgrade(), ctx.clone());
     let rows = Rc::new(rows);
     let do_save = Rc::new(move || {
         let mut changes = Changes {
@@ -263,7 +259,9 @@ fn build(ctx: &Rc<Ctx>, paths: Vec<PathBuf>, read: Vec<(Details, bool)>) -> adw:
         changes
             .fields
             .retain(|(f, v)| !f.numeric() || v.chars().all(|c| c.is_ascii_digit()));
-        d.close();
+        if let Some(d) = d.upgrade() {
+            d.close();
+        }
         c.save_details(paths.clone(), changes);
     });
     let s = do_save.clone();
@@ -461,25 +459,12 @@ fn choose_image(dialog: &adw::Dialog, set: Rc<dyn Fn(Option<Vec<u8>>)>, say: Rc<
     let filter = gtk::FileFilter::new();
     filter.set_name(Some("Images"));
     filter.add_mime_type("image/*");
-    let filters = gio::ListStore::new::<gtk::FileFilter>();
-    filters.append(&filter);
-    let chooser = gtk::FileDialog::builder()
-        .title("Choose Cover")
-        .modal(true)
-        .filters(&filters)
-        .default_filter(&filter)
-        .build();
     let parent = dialog.root().and_downcast::<gtk::Window>();
     glib::spawn_future_local(async move {
-        let Ok(file) = chooser.open_future(parent.as_ref()).await else {
-            return;
-        };
-        let bytes = match file.load_bytes_future().await {
-            Ok((b, _)) => b.to_vec(),
-            Err(e) => {
-                say(&format!("Couldn’t open the image: {e}"));
-                return;
-            }
+        let bytes = match super::common::pick_file(parent.as_ref(), "Choose Cover", &filter).await {
+            Some(Ok(b)) => b,
+            Some(Err(e)) => return say(&format!("Couldn’t open the image: {e}")),
+            None => return,
         };
         match gio::spawn_blocking(move || tags::prepare_cover(bytes)).await {
             Ok(Ok(b)) => set(Some(b)),

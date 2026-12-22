@@ -1,14 +1,23 @@
-<img src="data/icons/hicolor/scalable/apps/io.github.taara_apps.Raag.svg" width="96" alt="">
+<div align="center">
+
+<img src="data/icons/hicolor/scalable/apps/io.github.taara_apps.Raag.svg" width="112" alt="">
 
 # Raag
 
 **Play your music.**
 
-Raag finds the songs on your computer, shows their lyrics in time with the
-music and learns what you like. Everything works offline, and nothing leaves
-your computer unless you turn it on.
+A music player for the songs you already have.<br>
+It shows their lyrics as they're sung, learns what you like, and works offline.
 
-![Raag's Home: picks for right now, a line from a song you love, and shelves that learn](data/screenshots/01-home.png)
+[**Download**](https://github.com/taara-apps/raag/releases/latest) · [Website](https://taara-apps.github.io/#/raag) · [What it does](#what-it-does) · [Install](#install-and-run)
+
+<a href="https://taara-apps.github.io/assets/video/raag-film.mp4"><img src="docs/images/film.webp" width="880" alt="Album covers fly in and land in Raag's album page. Click to watch the film with sound."></a>
+
+[▶ Watch the film, with sound](https://taara-apps.github.io/assets/video/raag-film.mp4) (51 seconds)
+
+</div>
+
+![Raag's Home in a window, with picks for right now and a line from a loved song, and Now Playing in a phone-sized window](docs/images/hero.jpg)
 
 Raag is a GNOME app built with GTK 4, libadwaita and GStreamer, in Rust. It is
 free and open source under the GNU General Public License, version 3 or later
@@ -28,10 +37,12 @@ free and open source under the GNU General Public License, version 3 or later
   tags, with their `.lrc` files and folder covers. It shows every move before
   making it, and plays, favourites and lyrics stay attached.
 
+![An album page in the light style over the album grid in the dark style](docs/images/library.jpg)
+
 **Lyrics**
 
 - Synced lyrics from a `.lrc` file next to the song, from the song's own
-  tags, or found online: on lrclib.net. Timed lyrics found
+  tags, or found online on lrclib.net. Timed lyrics found
   online are saved beside the song as a `.lrc` file. When only plain lyrics
   exist, Raag listens for the singing and places each line by ear (roughly:
   expect a line to be a few seconds off).
@@ -40,6 +51,8 @@ free and open source under the GNU General Public License, version 3 or later
 - **Punjabi and Hindi in Latin letters.** Gurmukhi and Devanagari lyrics can be
   shown as "Hinglish" for people who speak the language but don't read the
   script: Preferences → Lyrics → Script (Original, Latin or Both).
+
+![Lyrics in the big player: the line being sung is bright, the ones to come are dimmed](docs/images/lyrics.jpg)
 
 **Finding things**
 
@@ -74,6 +87,10 @@ free and open source under the GNU General Public License, version 3 or later
 - Ctrl+J jumps to the chorus, if the song has lyrics and repeats itself. Most
   do.
 - Skips long silence where songs begin and end, but leaves albums alone.
+
+![Home, Albums, Now Playing and Artists in narrow, phone-sized windows](docs/images/phones.jpg)
+
+The songs, artists and covers in these pictures are made up.
 
 ## Install and run
 

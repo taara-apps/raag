@@ -858,6 +858,34 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
         cam.scrolled(&format!("preferences-{page}")).await;
         cam.close_dialogs().await;
     }
+    let check = crate::ui::checkup::open(ctx, &ui.window);
+    wait(1400).await;
+    cam.page("library-check-up").await;
+    let rows: Vec<adw::ActionRow> = on_screen(check.upcast_ref())
+        .into_iter()
+        .filter_map(|w| w.downcast::<adw::ActionRow>().ok())
+        .filter(|r| r.is_activatable() && r.is_mapped())
+        .collect();
+    for (row, name) in rows
+        .iter()
+        .zip(["library-check-up-1", "library-check-up-2"])
+    {
+        adw::prelude::ActionRowExt::activate(row);
+        wait(1200).await;
+        cam.page(name).await;
+        if let Some(nav) = on_screen(check.upcast_ref())
+            .into_iter()
+            .find_map(|w| w.downcast::<adw::NavigationView>().ok())
+        {
+            nav.pop();
+        }
+        wait(1200).await;
+    }
+    cam.close_dialogs().await;
+    crate::ui::window::organize_dialog(ctx, &ui.window);
+    wait(1200).await;
+    cam.page("organize-library").await;
+    cam.close_dialogs().await;
     for (name, n) in [("edit-details", 1), ("edit-details-of-several", 3)] {
         crate::ui::tageditor::open(ctx, &ids[..n]);
         wait(1800).await;

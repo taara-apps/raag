@@ -1,6 +1,7 @@
 //! The in-memory library: raw rows turned into clean, de-duplicated tracks
 //! with canonical artists and grouped versions.
 
+pub mod checkup;
 pub mod db;
 pub mod import;
 pub mod lrclib;

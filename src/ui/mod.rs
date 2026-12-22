@@ -17,6 +17,7 @@ pub mod notice;
 pub mod orbit;
 pub mod steps;
 
+pub mod fresh;
 pub mod icons;
 pub mod logview;
 pub mod lyrics;

@@ -10,6 +10,7 @@ use adw::prelude::*;
 use gtk::glib;
 
 use super::common::{label, set_text};
+use super::fresh;
 use super::widgets::{icon_button, pill};
 use crate::app::Ctx;
 use crate::app::sleep::{CHOICES, MOST, minutes};
@@ -17,18 +18,21 @@ use crate::app::sleep::{CHOICES, MOST, minutes};
 const RING: i32 = 56;
 
 /// The clock in the player's row of buttons; filled while a timer is on.
-pub fn button(ctx: &Rc<Ctx>, position: gtk::PositionType, classes: &[&str]) -> gtk::Button {
+pub fn button(ctx: &Rc<Ctx>, position: gtk::PositionType, classes: &[&str]) -> gtk::Widget {
     let b = icon_button("sleep", 16, "Sleep Timer", classes);
     ctx.sleep.buttons.borrow_mut().push(b.downgrade());
+    show_state(ctx, &b, None);
     let c = ctx.clone();
     b.connect_clicked(move |b| {
         show(&c, b, position);
+        fresh::used_now(&c, fresh::SLEEP);
+        show_state(&c, b, c.sleep_line().as_deref());
     });
-    b
+    fresh::mark(ctx, &b, fresh::SLEEP)
 }
 
 /// `line`: what the timer is about to do, when it's on.
-pub fn show_state(b: &gtk::Button, line: Option<&str>) {
+pub fn show_state(ctx: &Ctx, b: &gtk::Button, line: Option<&str>) {
     if line.is_some() {
         b.add_css_class("on");
     } else {
@@ -39,6 +43,7 @@ pub fn show_state(b: &gtk::Button, line: Option<&str>) {
         None => "Sleep Timer".to_string(),
     };
     b.set_tooltip_text(Some(&say));
+    let say = fresh::spoken(ctx, &say, fresh::SLEEP);
     b.update_property(&[gtk::accessible::Property::Label(&say)]);
 }
 

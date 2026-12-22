@@ -418,6 +418,9 @@ headerbar { min-height: 52px; }
 .recent-list { background: none; }
 .recent-list > row { min-height: 36px; border-radius: 9999px; }
 
+/* "New", on what came with an update, until it's used. */
+.new-chip { font-size: 10px; font-weight: 700; padding: 0 5px; margin-top: -5px; min-height: 14px; border-radius: 9999px; background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+
 /* Audio Output panel */
 popover.output-popover > contents { padding: 16px; }
 

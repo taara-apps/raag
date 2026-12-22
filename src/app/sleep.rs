@@ -156,7 +156,7 @@ impl Ctx {
         let line = self.sleep_line();
         self.sleep.buttons.borrow_mut().retain(|b| {
             let Some(b) = b.upgrade() else { return false };
-            crate::ui::sleep::show_state(&b, line.as_deref());
+            crate::ui::sleep::show_state(self, &b, line.as_deref());
             true
         });
         self.ui().np.show_from(self);

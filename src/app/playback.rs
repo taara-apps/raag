@@ -542,9 +542,9 @@ impl Ctx {
             .and_then(|s| s.parse().ok())
             .unwrap_or(0);
         let all: Vec<i64> = q.split(',').filter_map(|s| s.parse().ok()).collect();
-        let Some(&current) = all.get(index) else {
+        if index >= all.len() {
             return;
-        };
+        }
         // The songs you added that are still in the library.
         let added: usize = self
             .db
@@ -556,15 +556,43 @@ impl Ctx {
             .take(added)
             .filter(|id| lib.get(**id).is_some())
             .count();
-        let ids: Vec<i64> = all
-            .into_iter()
-            .filter(|id| lib.get(*id).is_some())
-            .collect();
-        let Some(new_index) = ids.iter().position(|i| *i == current) else {
+        let Some((ids, new_index)) = still_there(&all, index, |id| lib.get(id).is_some()) else {
             return;
         };
         drop(lib);
         self.player.restore(ids, new_index, pos);
         self.player.set_added(added);
+    }
+}
+
+/// A saved queue without the songs that are gone, and where the one that was
+/// playing is in it now. (It may be in there more than once.)
+fn still_there(
+    all: &[i64],
+    index: usize,
+    known: impl Fn(i64) -> bool,
+) -> Option<(Vec<i64>, usize)> {
+    if !known(*all.get(index)?) {
+        return None;
+    }
+    let before = all[..index].iter().filter(|id| known(**id)).count();
+    let ids = all.iter().copied().filter(|id| known(*id)).collect();
+    Some((ids, before))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still_there;
+
+    #[test]
+    fn a_saved_queue_comes_back_at_the_same_place() {
+        let known = |id: i64| id != 9;
+        // Song 1 twice: the second one was playing.
+        assert_eq!(
+            still_there(&[1, 9, 2, 1, 3], 3, known),
+            Some((vec![1, 2, 1, 3], 2))
+        );
+        assert_eq!(still_there(&[1, 9], 1, known), None);
+        assert_eq!(still_there(&[1], 4, known), None);
     }
 }

@@ -122,7 +122,7 @@ fn main() -> glib::ExitCode {
     let start: Rc<dyn Fn() -> Option<Rc<app::Ctx>>> = Rc::new(move || {
         let app = a.upgrade()?;
         if c.borrow().is_none() {
-            c.replace(Some(open(&app)));
+            c.replace(open(&app));
         }
         c.borrow().clone()
     });
@@ -138,13 +138,13 @@ fn main() -> glib::ExitCode {
             existing.raise();
             return;
         }
-        c.replace(Some(open(app)));
+        c.replace(open(app));
     });
 
     let c = ctx.clone();
     app.connect_open(move |app, files, _| {
         if c.borrow().is_none() {
-            c.replace(Some(open(app)));
+            c.replace(open(app));
         }
         if let Some(ctx) = c.borrow().as_ref() {
             ctx.raise();
@@ -175,10 +175,14 @@ fn main() -> glib::ExitCode {
 /// How long a Raag started only to answer GNOME Shell search waits for more.
 const SEARCH_LINGER_MS: u32 = 10_000;
 
-/// Open Raag properly, with its window.
-fn open(app: &adw::Application) -> Rc<app::Ctx> {
+/// Open Raag properly, with its window, or say what's in the way.
+fn open(app: &adw::Application) -> Option<Rc<app::Ctx>> {
     app.set_inactivity_timeout(0);
-    app::Ctx::start(app)
+    if let Some(why) = ui::trouble::find() {
+        ui::trouble::show(app, &why);
+        return None;
+    }
+    Some(app::Ctx::start(app))
 }
 
 /// Raag's icons are Taara's, with GNOME's own (Adwaita) for the rest.

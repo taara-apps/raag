@@ -126,6 +126,8 @@ pub struct DownloadJob {
 struct SongDownloads {
     queue: RefCell<std::collections::VecDeque<DownloadJob>>,
     running: Cell<bool>,
+    /// No more after the song being fetched.
+    stop: Cell<bool>,
     /// Video ids queued or downloading.
     pending: RefCell<HashSet<String>>,
     /// Download buttons, told when their song's state changes.

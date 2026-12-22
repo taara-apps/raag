@@ -94,8 +94,8 @@ computers.
 | Ubuntu 26.04 or later, Debian testing | `raag-<version>-x86_64.deb` | `sudo apt install ./raag-*.deb` |
 | Any other distro, or an older one | `raag-<version>.flatpak` | `flatpak install ./raag-*.flatpak` |
 
-Opening the file in Software works too. Everything Raag needs comes with it
-or is installed along with it, YouTube Music's tools included;
+Everything Raag needs comes with it or is installed along with it, YouTube
+Music's tools included;
 [the whole list](build-aux/packages/DEPENDENCIES.md) says what each part is
 for. On a system that's too old, the RPM and the deb say so and change
 nothing: take the Flatpak there.

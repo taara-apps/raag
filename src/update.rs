@@ -731,19 +731,21 @@ pub struct HowTo {
 pub fn how_to(kind: Kind, update: &Update) -> HowTo {
     let arch = std::env::consts::ARCH;
     let file = match kind {
-        Kind::Rpm | Kind::Deb => file_for(kind, &update.version, arch),
+        Kind::Flatpak | Kind::Rpm | Kind::Deb => file_for(kind, &update.version, arch),
         _ => file_for(Kind::Release, &update.version, arch),
     };
     match kind {
+        // The Flatpak comes from the release page as a single file: there's
+        // no store behind it that would bring updates by itself.
         Kind::Flatpak => HowTo {
             from: "Installed with Flatpak",
-            about: "Flatpak keeps Raag up to date, so the update comes through Software rather than from Raag itself.".into(),
+            about: format!("Download {file} from the release page. Installing it updates this copy; your library and settings stay."),
             steps: vec![
-                "Open Software and go to Updates",
-                "Find Raag and choose Update",
+                "Download it from the release page",
+                "Open it with Software, or use the command in your Downloads folder",
                 "Restart Raag when it’s done",
             ],
-            command: Some(format!("flatpak update {}", crate::config::APP_ID)),
+            command: Some(format!("flatpak install ./{file}")),
         },
         Kind::Source => HowTo {
             from: "Built from the source",
@@ -849,6 +851,7 @@ mod tests {
         assert_eq!(found(Kind::Source).installed, Some(21_000_000));
         // The packages from the release page say how to install them.
         for (kind, command) in [
+            (Kind::Flatpak, "flatpak install ./raag-1.2.3.flatpak"),
             (Kind::Rpm, "sudo dnf install ./raag-1.2.3-"),
             (Kind::Deb, "sudo apt install ./raag-1.2.3-"),
         ] {

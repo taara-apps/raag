@@ -335,7 +335,7 @@ impl Updates {
         body.append(&words(&facts.join(" "), &["caption", "dimmed"]));
         let later = self.closing("Later");
         let (page, d) = (u.page.clone(), self.dialog.clone());
-        if matches!(kind, Kind::Flatpak | Kind::System) {
+        if kind == Kind::System {
             body.append(&notes_link(&page));
             let go = pill(Some("external"), "Open Software", true);
             let c = self.ctx.clone();

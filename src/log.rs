@@ -1,22 +1,48 @@
 //! A record of what happened, for Preferences → Log: Raag's own messages
 //! (from any thread), GTK and GLib warnings, and the toasts and problems
-//! the window showed. The last 1,000 lines, kept in memory only; nothing
+//! the window showed. The last 1,000 entries, kept in memory only; nothing
 //! is written to disk or sent anywhere. Everything also still goes to the
 //! terminal (stderr).
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const KEEP: usize = 1000;
 
-static LINES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
-/// The last message and how many times in a row it came, so repeats fold
-/// into one line ("… (×12)").
-static LAST: Mutex<(String, u32)> = Mutex::new((String::new(), 0));
-/// Lines ever added, so a view can tell when there's something new.
-static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ENTRIES: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
+/// Entries ever added, so a view can tell when there's something new.
+static COUNT: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Copy)]
+/// One thing that happened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// Counts up, so later entries have higher ones.
+    pub id: u64,
+    /// When it happened (the last time, if it repeated).
+    pub at: i64,
+    pub level: Level,
+    pub message: String,
+    /// How many times in a row: repeats fold into one entry.
+    pub times: u32,
+}
+
+impl Entry {
+    /// As one line of text: "08:12:00 warning lookup failed (×12)".
+    fn line(&self) -> String {
+        let time = gtk::glib::DateTime::from_unix_local(self.at)
+            .and_then(|d| d.format("%H:%M:%S"))
+            .map(|t| t.to_string())
+            .unwrap_or_default();
+        let line = format!("{time} {:<7} {}", self.level.word(), self.message);
+        match self.times {
+            0 | 1 => line,
+            n => format!("{line} (×{n})"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     Info,
     Warning,
@@ -35,34 +61,35 @@ impl Level {
 
 /// Note `message` at `level` (and print it).
 pub fn add(level: Level, message: &str) {
-    let time = gtk::glib::DateTime::now_local()
-        .and_then(|d| d.format("%H:%M:%S"))
-        .map(|t| t.to_string())
-        .unwrap_or_default();
     let message = message.trim_end();
     eprintln!("raag: {message}");
-    let line = format!("{time} {:<7} {message}", level.word());
-    let repeats = LAST.lock().ok().map(|mut last| {
-        if last.0 == message {
-            last.1 += 1;
-        } else {
-            *last = (message.to_string(), 1);
+    record(level, message);
+}
+
+fn record(level: Level, message: &str) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let id = COUNT.fetch_add(1, Ordering::Relaxed);
+    let Ok(mut entries) = ENTRIES.lock() else {
+        return;
+    };
+    match entries.back_mut() {
+        Some(last) if last.level == level && last.message == message => {
+            last.times += 1;
+            last.at = at;
         }
-        last.1
-    });
-    if let Ok(mut lines) = LINES.lock() {
-        match repeats {
-            Some(n) if n > 1 && !lines.is_empty() => {
-                lines.pop_back();
-                lines.push_back(format!("{line} (×{n})"));
-            }
-            _ => lines.push_back(line),
-        }
-        while lines.len() > KEEP {
-            lines.pop_front();
-        }
+        _ => entries.push_back(Entry {
+            id,
+            at,
+            level,
+            message: message.to_string(),
+            times: 1,
+        }),
     }
-    COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    while entries.len() > KEEP {
+        entries.pop_front();
+    }
 }
 
 pub fn info(message: &str) {
@@ -77,27 +104,30 @@ pub fn error(message: &str) {
     add(Level::Error, message);
 }
 
-/// Everything kept, oldest first, one line each.
-pub fn text() -> String {
-    LINES
+/// Everything kept, oldest first.
+pub fn entries() -> Vec<Entry> {
+    ENTRIES
         .lock()
-        .map(|l| l.iter().cloned().collect::<Vec<_>>().join("\n"))
+        .map(|e| e.iter().cloned().collect())
         .unwrap_or_default()
 }
 
-/// How many lines have been added so far (also those since dropped).
+/// Everything kept as text, oldest first, one line each.
+pub fn text() -> String {
+    let lines: Vec<String> = entries().iter().map(Entry::line).collect();
+    lines.join("\n")
+}
+
+/// How many entries have been added so far (also those since dropped).
 pub fn count() -> u64 {
-    COUNT.load(std::sync::atomic::Ordering::Relaxed)
+    COUNT.load(Ordering::Relaxed)
 }
 
 pub fn clear() {
-    if let Ok(mut l) = LINES.lock() {
-        l.clear();
+    if let Ok(mut e) = ENTRIES.lock() {
+        e.clear();
     }
-    if let Ok(mut last) = LAST.lock() {
-        *last = (String::new(), 0);
-    }
-    COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    COUNT.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Also keep GTK's and GLib's warnings and criticals (they still go to the
@@ -120,22 +150,13 @@ pub fn catch_glib_warnings() {
             if harmless(&domain, &message) {
                 return glib::LogWriterOutput::Handled;
             }
-            let line = format!("{domain}: {message}");
-            if let Ok(mut lines) = LINES.lock() {
-                let time = glib::DateTime::now_local()
-                    .and_then(|d| d.format("%H:%M:%S"))
-                    .map(|t| t.to_string())
-                    .unwrap_or_default();
-                let word = match level {
-                    glib::LogLevel::Warning => "warning",
-                    _ => "error",
-                };
-                lines.push_back(format!("{time} {word:<7} {line}"));
-                while lines.len() > KEEP {
-                    lines.pop_front();
-                }
+            let level = match level {
+                glib::LogLevel::Warning => Level::Warning,
+                _ => Level::Error,
+            };
+            if !noise(&domain, &message) {
+                record(level, &format!("{domain}: {}", no_addresses(&message)));
             }
-            COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         glib::log_writer_default(level, fields)
     });
@@ -147,6 +168,28 @@ fn harmless(domain: &str, message: &str) -> bool {
     domain == "Gdk"
         && (message.starts_with("Duplicate call to gdk_frame_timings_presented()")
             || message.starts_with("gdk_frame_timings_presented() called on discarded frame"))
+}
+
+/// GTK warnings only a developer can use: still on the terminal, but they
+/// would bury everything else in the log. A widget that isn't laid out yet
+/// is skipped for one frame.
+fn noise(domain: &str, message: &str) -> bool {
+    domain == "Gtk"
+        && message.starts_with("Trying to snapshot")
+        && message.ends_with("without a current allocation")
+}
+
+/// Without memory addresses ("GtkBox 0x555f8fda4fd0" → "GtkBox"), so the
+/// same warning about several widgets folds into one entry.
+fn no_addresses(message: &str) -> String {
+    message
+        .split(' ')
+        .filter(|w| {
+            !w.strip_prefix("0x")
+                .is_some_and(|h| h.len() >= 6 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -172,6 +215,17 @@ mod tests {
             "Gtk",
             "Duplicate call to gdk_frame_timings_presented()"
         ));
+    }
+
+    #[test]
+    fn developer_noise_stays_out_and_addresses_go() {
+        let w = "Trying to snapshot GtkBox 0x555f8fda4fd0 without a current allocation";
+        assert!(noise("Gtk", w));
+        assert!(!noise("Gtk", "Failed to load the theme"));
+        assert_eq!(
+            no_addresses("GtkBox 0x555f8fda4fd0 is 0x2 wide"),
+            "GtkBox is 0x2 wide"
+        );
     }
 
     #[test]

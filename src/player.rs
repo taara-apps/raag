@@ -171,6 +171,8 @@ struct Inner {
     /// For the songs whose silence is known, by id.
     trims: RefCell<HashMap<i64, Trim>>,
     errors_in_row: Cell<usize>,
+    /// The sound output went away mid-song and is being looked for again.
+    reconnecting: Cell<bool>,
     /// Waiting for a stream's address: (queue index, start playing).
     waiting: Cell<Option<(usize, bool)>>,
     /// Paused internally to refill a network buffer.
@@ -327,6 +329,7 @@ impl Player {
             last_song: Cell::new(false),
             trims: RefCell::default(),
             errors_in_row: Cell::new(0),
+            reconnecting: Cell::new(false),
             waiting: Cell::new(None),
             buffering: Cell::new(false),
             resolve,
@@ -1145,6 +1148,7 @@ impl Player {
             // decoder starts too, and then fails.
             if self.state() == PlayState::Playing {
                 self.0.errors_in_row.set(0);
+                self.0.reconnecting.set(false);
             }
         }
         if self.0.skip_at.get().is_some_and(|at| Instant::now() >= at) {
@@ -1367,7 +1371,23 @@ impl Player {
                         bus.set_flushing(true);
                         bus.set_flushing(false);
                     }
-                    self.0.resume.set(at.filter(|(_, ms)| *ms > 0));
+                    let at = at.filter(|(_, ms)| *ms > 0);
+                    self.0.resume.set(at);
+                    // It was playing until now: the sound server restarts
+                    // after an update, or waking up. Look for it once more
+                    // before bothering anyone.
+                    if at.is_some() && !self.0.reconnecting.replace(true) {
+                        let weak = Rc::downgrade(&self.0);
+                        glib::timeout_add_local_once(Duration::from_millis(1_500), move || {
+                            if let Some(p) = weak.upgrade().map(Player)
+                                && p.0.resume.get() == at
+                                && p.state() == PlayState::Stopped
+                            {
+                                p.play();
+                            }
+                        });
+                        return;
+                    }
                     self.emit(PlayerEvent::Error(
                         "Can’t reach your speakers. Check the sound output, then press play".into(),
                     ));

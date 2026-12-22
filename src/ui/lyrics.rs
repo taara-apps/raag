@@ -89,7 +89,12 @@ pub struct LyricsView {
 /// were last looked for online, without finding any.
 fn no_lyrics(ctx: &Rc<Ctx>, t: &Track, looking: bool, asked: bool) -> Steps {
     if looking {
-        return Steps::new("No Lyrics Yet", "Looking for this song’s lyrics…", &[]);
+        return Steps::new(
+            None,
+            "No lyrics yet",
+            "Looking for this song’s lyrics…",
+            &[],
+        );
     }
     let name = format!("Name it “{}”", lyrics::lrc_name(t));
     let place = format!(
@@ -105,7 +110,8 @@ fn no_lyrics(ctx: &Rc<Ctx>, t: &Track, looking: bool, asked: bool) -> Steps {
         "The words, in time with the song."
     };
     let steps = Steps::new(
-        "No Lyrics Yet",
+        None,
+        "No lyrics yet",
         about,
         &[
             "Get a synced lyrics file (.lrc) for this song",
@@ -170,7 +176,7 @@ impl LyricsView {
             .margin_bottom(8)
             .css_classes(["dim-label"])
             .build();
-        foot.append(&icon("folder", 14));
+        foot.append(&icon("file", 14));
         foot.append(&source);
         let with = gtk::Box::new(gtk::Orientation::Vertical, 0);
         with.append(&EdgeFade::new(&scroller));
@@ -265,7 +271,8 @@ impl LyricsView {
         let Some(t) = t else {
             self.root.set_visible_child_name("none");
             self.say_none(Steps::new(
-                "No Lyrics Yet",
+                None,
+                "No lyrics yet",
                 "Play something to see its lyrics here.",
                 &[],
             ));

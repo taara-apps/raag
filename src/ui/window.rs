@@ -352,6 +352,15 @@ fn releases_page(about: &adw::AboutDialog) {
 /// Make About as tall as its first page, so nothing in it has to scroll
 /// (unless the window itself is shorter).
 fn show_all_rows(about: &adw::AboutDialog) {
+    for w in find_all(about.upcast_ref(), &|w| {
+        w.has_css_class("icon-dropshadow") || w.is::<adw::HeaderBar>()
+    }) {
+        if let Some(icon) = w.downcast_ref::<gtk::Image>() {
+            icon.set_pixel_size(88);
+        } else if let Some(bar) = w.downcast_ref::<adw::HeaderBar>() {
+            bar.set_show_title(true);
+        }
+    }
     let first = find_all(about.upcast_ref(), &|w| w.has_css_class("main-page"));
     let Some(child) = first
         .first()
@@ -363,13 +372,30 @@ fn show_all_rows(about: &adw::AboutDialog) {
     let rows = child
         .measure(gtk::Orientation::Vertical, about.content_width())
         .1;
-    // The header bar, and a little to breathe.
-    about.set_content_height(rows + 46 + 8);
+    // The header bar.
+    about.set_content_height(rows + 60);
 }
 
 /// Line up the Shortcuts window: every key cap as tall as the next, and no
 /// buttons that jump between its sections, as it's one short page.
 fn tidy_shortcuts(dialog: &adw::ShortcutsDialog) {
+    dialog.set_content_width(560);
+    // Its name in the title bar, and the search under it.
+    let bars = find_all(dialog.upcast_ref(), &|w| w.is::<adw::HeaderBar>());
+    if let Some(bar) = bars
+        .first()
+        .and_then(|w| w.downcast_ref::<adw::HeaderBar>())
+        && let Some(view) = bar.ancestor(adw::ToolbarView::static_type())
+        && let Some(search) = bar.title_widget()
+    {
+        bar.set_title_widget(Some(&adw::WindowTitle::new("Keyboard shortcuts", "")));
+        let line = gtk::Box::builder().css_classes(["dialog-search"]).build();
+        search.set_hexpand(true);
+        line.append(&search);
+        if let Some(view) = view.downcast_ref::<adw::ToolbarView>() {
+            view.add_top_bar(&line);
+        }
+    }
     let all = find_all(dialog.upcast_ref(), &|w| {
         w.has_css_class("keycap") || w.has_css_class("navigation-box")
     });
@@ -417,6 +443,9 @@ pub struct Ui {
     pub window: adw::ApplicationWindow,
     /// Problems you need to act on (Banner).
     banner: super::notice::Notice,
+    /// Where the open pages belong, by their tags.
+    homes: RefCell<std::collections::HashMap<String, Home>>,
+    menu_button: gtk::MenuButton,
     /// What Ctrl+Z takes back, newest last.
     undos: RefCell<Vec<Undo>>,
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
@@ -446,6 +475,9 @@ pub struct Ui {
     select_button: gtk::Button,
     merge_button: gtk::Button,
     header: adw::HeaderBar,
+    /// Phones: back to Library from a section, and Favourites' own ⋮.
+    library_btn: gtk::Button,
+    favs_more: gtk::MenuButton,
     select_header: adw::HeaderBar,
     select_title: adw::WindowTitle,
     select_bar: gtk::ActionBar,
@@ -481,6 +513,13 @@ pub struct Ui {
     shown_root: Cell<Option<&'static str>>,
     unload_timers: RefCell<std::collections::HashMap<&'static str, glib::SourceId>>,
     saved_scroll: RefCell<std::collections::HashMap<&'static str, f64>>,
+}
+
+/// Where in the sidebar a page belongs.
+enum Home {
+    Section(&'static str),
+    Playlist(i64),
+    Online(String),
 }
 
 impl Ui {
@@ -871,9 +910,6 @@ impl Ui {
     pub fn set_position(&self, pos: u64, dur: u64) {
         self.bar.set_position(pos, dur);
         self.np.set_position(pos, dur);
-        if self.np.wants_lines() {
-            self.np.set_lines(self.bar.lines_at(pos));
-        }
     }
 
     /// Test runs: (full player open, bar showing).
@@ -1035,6 +1071,9 @@ impl Ui {
         sel.set_selecting(true);
         self.select_title
             .set_title(&super::selection::title(sel.n_selected()));
+        // Of how many.
+        self.select_title.set_subtitle(&self.nav.title.subtitle());
+        self.songs.choosing(true);
         self.selecting.replace(Some(sel));
         self.header.set_visible(false);
         self.select_header.set_visible(true);
@@ -1053,6 +1092,7 @@ impl Ui {
             return;
         };
         sel.set_selecting(false);
+        self.songs.choosing(false);
         self.select_header.set_visible(false);
         self.header.set_visible(true);
         self.select_bar.set_revealed(false);
@@ -1101,6 +1141,11 @@ impl Ui {
         let own = root == Some("favs") && !ctx.fav_ids().is_empty();
         self.big
             .turn(phone && root.is_some() && !own && !self.search_btn.is_active());
+        self.library_btn.set_visible(
+            phone && root.is_some_and(|r| r != "home") && !self.search_btn.is_active(),
+        );
+        self.favs_more
+            .set_visible(phone && own && !self.search_btn.is_active());
         let a = match root {
             Some("home") => Some(self.home.root.vadjustment()),
             Some("mixes") => Some(self.mixes.root.vadjustment()),
@@ -1113,8 +1158,8 @@ impl Ui {
         if let Some(a) = a {
             self.big.follow(&a);
             if own {
-                // Until the page's own title has gone by.
-                self.header.set_show_title(a.value() > 240.0);
+                // Wider: once the page's own title has gone by.
+                self.header.set_show_title(phone || a.value() > 240.0);
             } else if !phone {
                 self.header.set_show_title(true);
             }
@@ -1173,8 +1218,14 @@ impl Ui {
             .action_name("app.search")
             .build();
         search.update_property(&[gtk::accessible::Property::Label("Search")]);
+        // Phones have both at the bottom; there, what the page offers goes
+        // in its header instead.
+        for b in [menu.upcast_ref::<gtk::Widget>(), search.upcast_ref()] {
+            super::widgets::on_width(b, |b, wide| b.set_visible(wide));
+        }
         header.pack_end(&menu);
         header.pack_end(&search);
+        pages::move_to_bar(&header);
         let tv = adw::ToolbarView::builder()
             .content(&with_aura(ctx, &widget))
             .top_bar_style(adw::ToolbarStyle::Raised)
@@ -1257,8 +1308,8 @@ impl Ui {
             },
             "YouTube Music".into(),
         );
+        self.belongs(name.clone(), Home::Online(id.to_string()));
         if from_sidebar {
-            self.sidebar.select_youtube(id);
             self.show_content();
         }
         let (c, id) = (ctx.clone(), id.to_string());
@@ -1287,7 +1338,8 @@ impl Ui {
 
     pub fn show_album(&self, ctx: &Rc<Ctx>, key: &str) {
         if let Some((w, t, s)) = pages::album_page(ctx, key) {
-            self.push(ctx, w, t, s);
+            let tag = self.push(ctx, w, t, s);
+            self.belongs(tag, Home::Section("albums"));
         }
     }
 
@@ -1309,7 +1361,8 @@ impl Ui {
 
     pub fn show_artist(&self, ctx: &Rc<Ctx>, name: &str) {
         if let Some((w, t, s)) = pages::artist_page(ctx, name) {
-            self.push(ctx, w, t, s);
+            let tag = self.push(ctx, w, t, s);
+            self.belongs(tag, Home::Section("artists"));
         }
     }
 
@@ -1339,10 +1392,10 @@ impl Ui {
         }
         if let Some((w, t, s)) = pages::playlist_page(ctx, id) {
             let tag = self.push(ctx, w, t, s);
-            self.playlist_tags.borrow_mut().insert(tag, id);
+            self.playlist_tags.borrow_mut().insert(tag.clone(), id);
+            self.belongs(tag, Home::Playlist(id));
         }
         if from_sidebar {
-            self.sidebar.select_playlist(id);
             self.show_content();
         }
     }
@@ -1371,7 +1424,8 @@ impl Ui {
 
     pub fn show_mix(&self, ctx: &Rc<Ctx>, id: &str) {
         if let Some((w, t, s)) = pages::mix_page(ctx, id) {
-            self.push(ctx, w, t, s);
+            let tag = self.push(ctx, w, t, s);
+            self.belongs(tag, Home::Section("mixes"));
         }
     }
 
@@ -1462,8 +1516,50 @@ impl Ui {
         self.sync_title(ctx);
     }
 
+    /// The page just opened belongs to this place in the sidebar.
+    fn belongs(&self, tag: String, to: Home) {
+        self.homes.borrow_mut().insert(tag, to);
+        self.update_sidebar_buttons();
+    }
+
+    /// Highlight where you are in the sidebar: the section, or the playlist,
+    /// that the page showing belongs to. The section is handed back.
+    fn mark_place(&self) -> Option<&'static str> {
+        if self.search_btn.is_active() {
+            self.sidebar.unselect();
+            return None;
+        }
+        let page = self.nav.view.visible_page();
+        if page.as_ref().is_none_or(|p| *p == self.nav.root_page) {
+            let root = self.nav.root.get();
+            self.sidebar.select_root(root);
+            return Some(root);
+        }
+        let homes = self.homes.borrow();
+        match page
+            .and_then(|p| p.tag())
+            .and_then(|t| homes.get(t.as_str()))
+        {
+            Some(Home::Section(key)) => {
+                self.sidebar.select_root(key);
+                Some(key)
+            }
+            Some(Home::Playlist(id)) => {
+                self.sidebar.select_playlist(*id);
+                None
+            }
+            Some(Home::Online(id)) => {
+                self.sidebar.select_youtube(id);
+                None
+            }
+            // Songs by …: where you came from.
+            None => Some(self.nav.root.get()),
+        }
+    }
+
     fn update_sidebar_buttons(&self) {
         use super::orbit::Place;
+        let section = self.mark_place();
         let shown = self.split.shows_sidebar();
         let say = if shown {
             "Hide Sidebar"
@@ -1478,7 +1574,7 @@ impl Ui {
         } else if self.sidebar.on_playlist() {
             Some(super::rail::PLAYLISTS)
         } else {
-            Some(self.nav.root.get())
+            section
         });
         self.orbit.select(match self.sidebar.part() {
             Some(sidebar::Part::Library) if shown => Place::Library,
@@ -1547,7 +1643,9 @@ impl Ui {
             super::widgets::set_wide(!narrow);
             self.update_select_button();
             // The Orbit bar has Search already.
-            self.search_btn.set_visible(!narrow);
+            self.search_btn
+                .set_visible(!narrow && !self.search_btn.is_active());
+            self.menu_button.set_visible(!narrow);
             // Room for Cancel, the count and Select All.
             self.select_header.set_show_end_title_buttons(!narrow);
             if narrow {
@@ -1557,34 +1655,18 @@ impl Ui {
             }
         }
         self.bar.set_narrow(narrow);
+        self.np.set_phone(narrow);
         self.np.set_short(short);
         self.sync_title(ctx);
     }
 
     pub fn set_compact(&self, narrow: bool) {
         self.songs.set_roomy(!narrow);
-        self.np.set_phone(narrow);
         if narrow {
             self.window.add_css_class("narrow")
         } else {
             self.window.remove_css_class("narrow")
         }
-        self.np.body.set_orientation(if narrow {
-            gtk::Orientation::Vertical
-        } else {
-            gtk::Orientation::Horizontal
-        });
-        // Wider windows get more: see NowPlaying::fit.
-        if narrow {
-            self.np.body.set_spacing(12);
-        }
-        self.np.body.set_margin_start(if narrow { 16 } else { 32 });
-        self.np.body.set_margin_end(if narrow { 16 } else { 32 });
-        self.np.left.set_halign(if narrow {
-            gtk::Align::Center
-        } else {
-            gtk::Align::Fill
-        });
     }
 
     /// Remember the window's size for next time.
@@ -1683,17 +1765,44 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     );
     more.set_direction(gtk::ArrowType::Up);
     more.set_icon_name("view-more-symbolic");
-    select_bar.pack_end(&more);
+    // Into a playlist, with the same list as everywhere.
+    let add = gtk::MenuButton::builder()
+        .child(
+            &adw::ButtonContent::builder()
+                .icon_name("list-add-symbolic")
+                .label("Add to Playlist…")
+                .build(),
+        )
+        .direction(gtk::ArrowType::Up)
+        .build();
+    let c = ctx.clone();
+    add.set_create_popup_func(move |b| {
+        let ids = c.ui().chosen_songs();
+        let list = super::picker::picker(&c, &ids);
+        b.set_popover(Some(&gtk::Popover::builder().child(&list).build()));
+    });
+    super::widgets::on_width(&add, |a, wide| a.set_visible(wide));
+    let actions: gtk::Box = object(&b, "select_actions");
+    actions.append(&add);
+    actions.append(&more);
+    // As wide as what's in it, in the middle of the page.
+    super::widgets::on_width(&select_bar, |b, wide| {
+        b.set_halign(if wide {
+            gtk::Align::Center
+        } else {
+            gtk::Align::Fill
+        });
+    });
     // Song and album menus' "Add to Playlist" (PlaylistPicker).
     let c = ctx.clone();
     super::menus::set_picker(Rc::new(move |ids| super::picker::picker(&c, ids)));
+    let c = ctx.clone();
+    super::menus::set_favourites(Rc::new(move |id| c.is_fav(id)));
     let search_bar: gtk::SearchBar = object(&b, "search_bar");
     let search_entry: gtk::SearchEntry = object(&b, "search_entry");
     let scope: adw::ToggleGroup = object(&b, "scope");
-    // Problems you need to act on float at the top of the page (Banner).
-    let banner = super::notice::Notice::new(Some(("Preferences", "app.preferences")));
-    banner.root.set_halign(gtk::Align::Center);
-    banner.root.set_valign(gtk::Align::Start);
+    // Problems you need to act on are said at the top of the page (Banner).
+    let banner = super::notice::Notice::new(Some(("Open Preferences", "app.preferences")));
     let progress = Progress::new(object(&b, "progress"));
     super::menus::hamburger(&menu_button);
     menu_button.set_menu_model(Some(&sidebar::main_menu()));
@@ -1745,14 +1854,28 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         .build();
     outer.add_named(&with_aura(ctx, &roots), Some("browse"));
     hide_offscreen_pages(&outer);
-    let page = gtk::Overlay::builder().child(&outer).build();
-    page.add_overlay(&banner.root);
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    page.append(&banner.root);
+    page.append(&outer);
     root_view.set_content(Some(&page));
+    // On phones Favourites has its ⋮ up here, like the other pages.
+    let c = ctx.clone();
+    let favs_more = super::menus::button(
+        "More Options for Favourites",
+        Rc::new(move || pages::favourites_menu(&c)),
+    );
+    favs_more.set_visible(false);
+    header.pack_end(&favs_more);
     // The page's big title on phones follows whichever page is showing.
     let big = BigTitle::new(&header);
     object::<gtk::Box>(&b, "big_slot").append(&big.root);
     let side_big = BigTitle::new(&object(&b, "sidebar_header"));
     sidebar_view.add_top_bar(&side_big.root);
+    // Phones: the big title says it.
+    let side_name: gtk::Label = object(&b, "sidebar_name");
+    super::widgets::on_width(&side_name, |l, wide| l.set_visible(wide));
+    let side_title: gtk::Label = object(&b, "sidebar_title");
+    super::widgets::on_width(&side_title, |l, wide| l.set_visible(!wide));
     {
         let mut scrolled = vec![
             home.root.clone(),
@@ -1811,6 +1934,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
     np_rev.set_bottom_bar(Some(&bottom));
     open_on_click(ctx, &bar.root);
     np_rev.set_sheet(Some(&super::widgets::Tall::new(&np.root)));
+    super::fullsheet::fill_window(&toasts, &np_rev, &np.root);
     // The bar is drawn over the bottom of the content; keep the content
     // above it so a page's last song isn't hidden underneath.
     // (Phones are different: see `room_for_bars`.)
@@ -1976,9 +2100,13 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         selecting: RefCell::default(),
         keep_search: Cell::new(false),
         banner,
+        homes: RefCell::default(),
+        menu_button: menu_button.clone(),
         undos: RefCell::default(),
         split: split.clone(),
         sidebar_toggle,
+        library_btn: object(&b, "library_button"),
+        favs_more,
         sidebar_page,
         orbit,
         progress,
@@ -2014,8 +2142,11 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         }
     });
     let c = ctx.clone();
-    search_btn.connect_active_notify(move |_| {
+    search_btn.connect_active_notify(move |b| {
         if let Some(ui) = c.ui.get() {
+            // The field says it already.
+            let phone = ui.layout.get().is_some_and(|l| l[1]);
+            b.set_visible(!b.is_active() && !phone);
             ui.update_sidebar_buttons();
         }
     });
@@ -2342,18 +2473,30 @@ fn keep_scroll(
     });
 }
 
-/// Cancel, then the main button, at the bottom right of a dialog.
+/// Cancel, then the main button, at the bottom right of a dialog. On phones
+/// the two share its width.
 pub fn dialog_buttons(cancel: &gtk::Button, main: &gtk::Button) -> gtk::Box {
     let row = gtk::Box::builder()
         .spacing(8)
-        .halign(gtk::Align::End)
-        .margin_top(16)
-        .margin_bottom(16)
-        .margin_start(16)
-        .margin_end(16)
+        .css_classes(["dialog-foot"])
         .build();
     row.append(cancel);
     row.append(main);
+    cancel.set_hexpand(true);
+    let main = main.downgrade();
+    super::widgets::on_width(cancel, move |b, wide| {
+        b.set_halign(if wide {
+            gtk::Align::End
+        } else {
+            gtk::Align::Fill
+        });
+        if let Some(main) = main.upgrade() {
+            main.set_hexpand(!wide);
+        }
+        if let Some(row) = b.parent().and_downcast::<gtk::Box>() {
+            row.set_homogeneous(!wide);
+        }
+    });
     row
 }
 
@@ -2368,7 +2511,7 @@ fn name_dialog(
 ) {
     let dialog = adw::Dialog::builder()
         .title(heading)
-        .content_width(360)
+        .content_width(400)
         .build();
     let cancel = gtk::Button::with_label("Cancel");
     let commit = gtk::Button::builder()
@@ -2388,9 +2531,9 @@ fn name_dialog(
         .orientation(gtk::Orientation::Vertical)
         .spacing(8)
         .margin_top(8)
-        .margin_bottom(8)
-        .margin_start(16)
-        .margin_end(16)
+        .margin_bottom(24)
+        .margin_start(24)
+        .margin_end(24)
         .build();
     form.append(&name);
     form.append(&entry);
@@ -2470,6 +2613,42 @@ fn choice_row<const N: usize>(
         .subtitle(subtitle)
         .build();
     row.add_suffix(&group);
+    // Phones: under the words, as wide as the row.
+    let below = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .build();
+    if let Some(words) = row.child() {
+        row.set_child(None::<&gtk::Widget>);
+        row.add_css_class("choice");
+        below.append(&words);
+        row.set_child(Some(&below));
+    }
+    let (at, under) = (row.downgrade(), below.downgrade());
+    super::widgets::on_width(&group, move |g, wide| {
+        let (Some(row), Some(below)) = (at.upgrade(), under.upgrade()) else {
+            return;
+        };
+        let is_below = g.parent().as_ref() == Some(below.upcast_ref());
+        if wide != is_below {
+            return;
+        }
+        if wide {
+            below.remove(g);
+            row.add_suffix(g);
+        } else {
+            row.remove(g);
+            below.append(g);
+        }
+        g.set_hexpand(!wide);
+        if let Some(g) = g.downcast_ref::<adw::ToggleGroup>() {
+            g.set_homogeneous(!wide);
+        }
+        if wide {
+            g.remove_css_class("below");
+        } else {
+            g.add_css_class("below");
+        }
+    });
     row
 }
 
@@ -2479,7 +2658,8 @@ pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::Dialog {
     let dialog = adw::Dialog::builder()
         .title("Preferences")
         .content_width(860)
-        .content_height(640)
+        .content_height(720)
+        .css_classes(["prefs"])
         .width_request(340)
         .height_request(290)
         .build();
@@ -2505,6 +2685,11 @@ pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::Dialog {
             .xalign(0.0)
             .build();
         list.append(&gtk::ListBoxRow::builder().child(&label).build());
+        // Rows as wide as the page.
+        for c in find_all(page.upcast_ref(), &|w| w.is::<adw::Clamp>()) {
+            c.set_property("maximum-size", 720);
+            c.set_property("tightening-threshold", 720);
+        }
         stack.add_named(&page, Some(&name));
         names.push((name, title));
     }
@@ -2518,13 +2703,22 @@ pub fn preferences(ctx: &Rc<Ctx>, page_name: &str) -> adw::Dialog {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(&list)
         .build();
-    let side = adw::NavigationPage::new(&bar(sections.upcast_ref()), "Preferences");
+    let side = bar(sections.upcast_ref());
+    // The name at the start, over the rows, as in the main window.
+    if let Some(head) = find_all(side.upcast_ref(), &|w| w.is::<adw::HeaderBar>())
+        .into_iter()
+        .find_map(|w| w.downcast::<adw::HeaderBar>().ok())
+    {
+        head.set_show_title(false);
+        head.pack_start(&super::common::label("Preferences", &["sidebar-name"]));
+    }
+    let side = adw::NavigationPage::new(&side, "Preferences");
     let content = adw::NavigationPage::new(&bar(stack.upcast_ref()), "General");
     content.add_css_class("prefs-page");
     let split = adw::NavigationSplitView::builder()
         .sidebar(&side)
         .content(&content)
-        .min_sidebar_width(180.0)
+        .min_sidebar_width(200.0)
         .max_sidebar_width(200.0)
         .show_content(true)
         .build();
@@ -2584,7 +2778,7 @@ fn log_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
         .title("Log")
         .build();
     let group = adw::PreferencesGroup::builder()
-        .title("Recent Activity")
+        .title("Recent activity")
         .description("Stays on this computer, until Raag closes")
         .build();
     let buttons = gtk::Box::builder().spacing(8).build();
@@ -2627,7 +2821,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .build();
     let playback = adw::PreferencesGroup::builder().title("Playback").build();
     let gapless = adw::SwitchRow::builder()
-        .title("Gapless Playback")
+        .title("Gapless playback")
         .subtitle("No silence between tracks on live and classical albums")
         .active(ctx.pref_bool("gapless"))
         .build();
@@ -2638,7 +2832,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     });
     playback.add(&gapless);
     let silence = adw::SwitchRow::builder()
-        .title("Skip Silence")
+        .title("Skip silence")
         .subtitle("Pass over long silence where songs begin and end, but not within an album")
         .active(ctx.pref_bool("skip-silence"))
         .build();
@@ -2656,7 +2850,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         |c| c.apply_replaygain(),
     ));
     let autoplay = adw::SwitchRow::builder()
-        .title("Keep the Music Going")
+        .title("Keep the music going")
         .subtitle("When the queue ends, play similar songs from your library")
         .active(ctx.player.autoplay())
         .build();
@@ -2667,7 +2861,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     });
     playback.add(&autoplay);
     let plain = adw::SwitchRow::builder()
-        .title("Plain Random Shuffle")
+        .title("Plain random shuffle")
         .subtitle("Shuffle without favouring songs you like")
         .active(ctx.pref_bool("plain-shuffle"))
         .build();
@@ -2679,7 +2873,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 
     let appearance = adw::PreferencesGroup::builder().title("Appearance").build();
     let matchc = adw::SwitchRow::builder()
-        .title("Album Colours")
+        .title("Album colours")
         .subtitle("Tint the app with the cover of the song that’s playing, on a dark background")
         .active(super::album_colours())
         .build();
@@ -2708,7 +2902,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     appearance.add(&matchc);
     appearance.add(&style);
     let icons = adw::SwitchRow::builder()
-        .title("Use System Icons")
+        .title("Use system icons")
         .subtitle("Draw icons with your icon theme. Some themes miss icons, so Raag brings its own")
         .active(ctx.pref_bool("system-icons"))
         .build();
@@ -2723,7 +2917,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     // Four options: a drop-down, which fits a phone too.
     let names: Vec<&str> = ProgressStyle::ALL.iter().map(|s| s.name()).collect();
     let style_row = adw::ComboRow::builder()
-        .title("Progress Bar")
+        .title("Progress bar")
         .subtitle("How the seek bar moves")
         .model(&gtk::StringList::new(&names))
         .build();
@@ -2741,7 +2935,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 
     let behaviour = adw::PreferencesGroup::builder().title("Behaviour").build();
     let bg = adw::SwitchRow::builder()
-        .title("Run in Background")
+        .title("Run in background")
         .subtitle("Keep playing after the window is closed")
         .active(ctx.pref_bool("background"))
         .build();
@@ -2749,7 +2943,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     bg.connect_active_notify(move |r| c.set_pref_bool("background", r.is_active()));
     behaviour.add(&bg);
     let notify = adw::SwitchRow::builder()
-        .title("Track Change Notifications")
+        .title("Track change notifications")
         .subtitle("Show the new song when it starts")
         .active(ctx.pref_bool("notify"))
         .build();
@@ -2765,7 +2959,8 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 /// music, an offer to use it (LibrarySources).
 pub fn welcome_page(ctx: &Rc<Ctx>) -> gtk::Widget {
     let steps = Rc::new(super::steps::Steps::new(
-        "No Music Yet",
+        Some("audio-x-generic-symbolic"),
+        "No music yet",
         "Looking for music…",
         &[
             "Add your music folder",
@@ -2816,7 +3011,7 @@ pub fn welcome_page(ctx: &Rc<Ctx>) -> gtk::Widget {
             steps.add_button(&other);
         } else {
             steps.say(
-                "No Music Yet",
+                "No music yet",
                 "Raag plays the music files on this computer. It only reads them; they stay as they are.",
                 "Add your music folder",
             );
@@ -2874,7 +3069,7 @@ pub fn choose_folder(ctx: &Rc<Ctx>, from: &gtk::Widget) {
 /// Start Home over: what it learned, what you hid and today's line.
 fn reset_home_row(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
-        .title("Reset What Home Has Learned")
+        .title("Reset what Home has learned")
         .subtitle("Home forgets which shelves you use and what you hid. Plays, favourites and playlists stay.")
         .build();
     let button = gtk::Button::builder()
@@ -2915,7 +3110,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     // then Add Folder… (the file portal, so the Flatpak reads only folders
     // you chose).
     let folders = adw::PreferencesGroup::builder()
-        .title("Music Folders")
+        .title("Music folders")
         .description("Where Raag finds your music. Removing a folder only takes its songs out of Raag; the files stay where they are.")
         .build();
     let list = gtk::ListBox::builder()
@@ -2934,7 +3129,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
                     .title(glib::markup_escape_text(&name))
                     .subtitle(plural(c.songs_in(&dir), "song"))
                     .build();
-                row.add_prefix(&gtk::Image::from_icon_name("folder-music-symbolic"));
+                row.add_prefix(&gtk::Image::from_icon_name("folder-symbolic"));
                 let tip = format!("Remove {name}");
                 let remove = gtk::Button::builder()
                     .icon_name("list-remove-symbolic")
@@ -2980,12 +3175,12 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     };
     library.add(
         &adw::ActionRow::builder()
-            .title("Your Library")
+            .title("Your library")
             .subtitle(stats)
             .build(),
     );
     let watch = adw::SwitchRow::builder()
-        .title("Watch for New Files")
+        .title("Watch for new files")
         .subtitle("Add music as soon as it lands in the folder")
         .active(ctx.pref_bool("watch"))
         .build();
@@ -2993,7 +3188,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     watch.connect_active_notify(move |r| c.set_watch(r.is_active()));
     library.add(&watch);
     let learn = adw::SwitchRow::builder()
-        .title("Learn How Songs Sound")
+        .title("Learn how songs sound")
         .subtitle(learned_so_far(ctx))
         .active(ctx.pref_bool("learn-sound"))
         .build();
@@ -3011,7 +3206,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     let row = learn.clone();
     library.add(&choice_row(
         ctx,
-        "Listening Detail",
+        "Listening detail",
         "Quick hears a minute of each song. Detailed hears all of it for a closer match, with about three times the work.",
         ("sound-detail", ["Quick", "Detailed"], "Quick"),
         move |c| {
@@ -3021,7 +3216,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     ));
     // Rescan Library lives here (LibrarySources), not in the primary menu.
     let rescan = adw::ActionRow::builder()
-        .title("Rescan Library")
+        .title("Rescan library")
         .subtitle(ctx.ui().scan_status())
         .build();
     ctx.ui().watch_scan(&rescan);
@@ -3035,7 +3230,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     library.add(&rescan);
     library.add(&reset_home_row(ctx, dialog));
     let rebuild = adw::ActionRow::builder()
-        .title("Rebuild Library Index")
+        .title("Rebuild library index")
         .subtitle("Read every file in your music folders again, if something looks wrong. Plays, favourites and playlists stay.")
         .build();
     let again_all = gtk::Button::builder()
@@ -3052,9 +3247,9 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     library.add(&rebuild);
     page.add(&library);
 
-    let tools = adw::PreferencesGroup::builder().title("Tidy Up").build();
+    let tools = adw::PreferencesGroup::builder().title("Tidy up").build();
     let organize = adw::ActionRow::builder()
-        .title("Organize Library")
+        .title("Organize library")
         .subtitle("Sort songs into Artist / Album / 01 Title folders using their tags. Lyrics files, covers, plays and favourites come along.")
         .build();
     let go = gtk::Button::builder()
@@ -3071,7 +3266,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     tools.add(&organize);
     // Music sitting in ~/Downloads, moved into the library when asked.
     let downloads = adw::ActionRow::builder()
-        .title("Music in Downloads")
+        .title("Music in downloads")
         .build();
     let found = ctx
         .downloads
@@ -3106,7 +3301,7 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     let merged = ctx.db.artist_merges().len();
     if merged > 0 {
         let row = adw::ActionRow::builder()
-            .title("Merged Artists")
+            .title("Merged artists")
             .subtitle(format!("{} shown under others", plural(merged, "artist")))
             .build();
         let show = gtk::Button::builder()
@@ -3125,33 +3320,6 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::Dialog) -> adw::PreferencesPage {
     upgrade_rows(ctx, dialog, &tools);
     page.add(&tools);
     page
-}
-
-/// Pick a picture file for an artist.
-fn choose_artist_picture(ctx: &Rc<Ctx>, name: String) {
-    let filter = gtk::FileFilter::new();
-    filter.set_name(Some("Pictures"));
-    for kind in ["image/jpeg", "image/png", "image/webp"] {
-        filter.add_mime_type(kind);
-    }
-    let filters = gio::ListStore::new::<gtk::FileFilter>();
-    filters.append(&filter);
-    let chooser = gtk::FileDialog::builder()
-        .title(format!("Choose a Picture of {name}"))
-        .modal(true)
-        .filters(&filters)
-        .default_filter(&filter)
-        .build();
-    let ctx = ctx.clone();
-    glib::spawn_future_local(async move {
-        let Ok(file) = chooser.open_future(Some(&ctx.ui().window)).await else {
-            return;
-        };
-        match file.load_bytes_future().await {
-            Ok((bytes, _)) => ctx.use_artist_image(&name, bytes.to_vec()).await,
-            Err(e) => ctx.ui().toast(&format!("Couldn’t open the picture: {e}")),
-        }
-    });
 }
 
 /// Shows what organizing would do, then does it.
@@ -3180,7 +3348,7 @@ fn organize_dialog(ctx: &Rc<Ctx>, parent: &adw::Dialog) -> adw::AlertDialog {
     layout.set_tooltip_text(Some("By Artist files collaborations under the main artist; As Tagged uses the album artist exactly"));
     options.append(&layout);
     let fix = adw::SwitchRow::builder()
-        .title("Fill In Missing Tags")
+        .title("Fill in missing tags")
         .active(true)
         .build();
     options.append(&fix);
@@ -3277,7 +3445,7 @@ fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::Dialog, group: &adw::PreferencesGro
         return;
     }
     let row = adw::ActionRow::builder()
-        .title("Upgrade Audio Quality")
+        .title("Upgrade audio quality")
         .build();
     let go = gtk::Button::builder()
         .label("Upgrade…")
@@ -3318,7 +3486,7 @@ fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::Dialog, group: &adw::PreferencesGro
         return;
     }
     let kept = adw::ActionRow::builder()
-        .title("Originals of Upgraded Songs")
+        .title("Originals of upgraded songs")
         .subtitle(format!(
             "{} kept, {}",
             plural(n, "old file"),
@@ -3577,7 +3745,7 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         MOTION,
         restyle,
     ));
-    style.add(&choice_row(ctx, "Text Size", "", SIZE, restyle));
+    style.add(&choice_row(ctx, "Text size", "", SIZE, restyle));
     style.add(&choice_row(ctx, "Alignment", "", ALIGN, restyle));
     style.add(&choice_row(
         ctx,
@@ -3596,12 +3764,12 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     page.add(&style);
 
     let synced = adw::PreferencesGroup::builder()
-        .title("Synced Lyrics")
+        .title("Synced lyrics")
         .description("Lyrics stored in a song’s tags usually have no timing, so Raag guesses. lrclib.net, and YouTube Music when it’s on, have real timings for many songs.")
         .build();
     let needing = ctx.songs_needing_lyrics().len();
     let fix = adw::ActionRow::builder()
-        .title("Fix Lyrics for All Songs")
+        .title("Fix lyrics for all songs")
         .subtitle(if needing == 0 {
             "Every song has synced lyrics".to_string()
         } else {
@@ -3618,7 +3786,7 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     }
     run.add_css_class("suggested-action");
     let save = adw::SwitchRow::builder()
-        .title("Save Lyrics Next to Songs")
+        .title("Save lyrics next to songs")
         .subtitle("When a song plays, its synced lyrics are saved beside it as a .lrc file, so other players get them too. Never replaces a lyrics file that’s already there.")
         .active(ctx.pref_bool("lyrics-save-files"))
         .build();
@@ -3648,7 +3816,7 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .description("Raag plays your files without the internet. Turn off Work Offline to use anything here that connects.")
         .build();
     let offline = adw::SwitchRow::builder()
-        .title("Work Offline")
+        .title("Work offline")
         .subtitle("Nothing connects to the internet: no YouTube Music, no lyrics downloads")
         .active(ctx.offline())
         .build();
@@ -3665,7 +3833,7 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .build();
     yt.add(&use_yt);
     let fast = adw::SwitchRow::builder()
-        .title("Faster Song Loading")
+        .title("Faster song loading")
         .subtitle("Load songs by a quicker route first. Turn this off if songs stop loading.")
         .active(ctx.pref_bool("youtube-fast"))
         .build();
@@ -3673,7 +3841,7 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     fast.connect_active_notify(move |r| c.set_pref_bool("youtube-fast", r.is_active()));
     yt.add(&fast);
     let photos = adw::SwitchRow::builder()
-        .title("Artist Photos")
+        .title("Artist photos")
         .subtitle("Look up photos of the artists in your library. Sends their names, without your account.")
         .active(ctx.pref_bool("artist-photos"))
         .build();
@@ -3684,13 +3852,13 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     });
     yt.add(&photos);
     let signin = adw::SwitchRow::builder()
-        .title("Sign In With Your Account")
+        .title("Sign in with your account")
         .subtitle("Your likes, playlists and Premium-quality downloads. The login is read from your browser when needed and kept in memory only, or from a cookies file you choose.")
         .active(ctx.youtube_account())
         .build();
     yt.add(&signin);
     let browsers: Rc<RefCell<Vec<crate::online::Browser>>> = Rc::default();
-    let browser = adw::ComboRow::builder().title("Sign In With").build();
+    let browser = adw::ComboRow::builder().title("Sign in with").build();
     // Filling the list moves its selection; that isn't the user choosing.
     let filling = Rc::new(Cell::new(false));
     let fill = {
@@ -3726,7 +3894,7 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     yt.add(&browser);
     // A cookies file: for a browser Raag can't read (one in a Flatpak, or
     // any browser when Raag is a Flatpak).
-    let cookies = adw::ActionRow::builder().title("Cookies File").build();
+    let cookies = adw::ActionRow::builder().title("Cookies file").build();
     let choose = gtk::Button::builder()
         .label("Choose…")
         .valign(gtk::Align::Center)
@@ -3783,7 +3951,7 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 
     let lyrics = adw::PreferencesGroup::builder().title("Lyrics").build();
     let lrc = adw::SwitchRow::builder()
-        .title("Download Synced Lyrics")
+        .title("Download synced lyrics")
         .subtitle("Look up lyrics on lrclib.net, and on YouTube Music when it’s on, for songs that have none. Sends the song’s title, artist, album and length.")
         .active(ctx.pref_bool("lyrics-online"))
         .build();
@@ -3969,7 +4137,7 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 fn tools_row(ctx: &Rc<Ctx>) -> adw::ActionRow {
     const WHAT: &str = "Update downloads yt-dlp from pypi.org and runs it";
     let row = adw::ActionRow::builder()
-        .title("YouTube Tools")
+        .title("YouTube tools")
         .subtitle(WHAT)
         .build();
     let bundled = gtk::Button::builder()
@@ -4076,7 +4244,7 @@ fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .title("Sidebar")
         .build();
     let parts = adw::PreferencesGroup::builder()
-        .title("Show in Sidebar")
+        .title("Show in sidebar")
         .description("Hide or show the sidebar itself with F9.")
         .build();
     for (key, title) in sidebar::PARTS {
@@ -4328,7 +4496,9 @@ fn show_about(ctx: &Rc<Ctx>) -> adw::AboutDialog {
         crate::config::SCHEMA_ID
     };
     about.set_application_icon(icon);
-    about.set_content_width(420);
+    about.set_content_width(400);
+    about.set_title("About Raag");
+    about.set_developer_name("A Taara app");
     about.set_developers(&["Naveen"]);
     about.add_legal_section(
         "Lexend",
@@ -4498,6 +4668,11 @@ fn install_actions(ctx: &Rc<Ctx>) {
     );
     let c = ctx.clone();
     simple(
+        "library",
+        Box::new(move || c.ui().orbit_to(&c, super::orbit::Place::Library)),
+    );
+    let c = ctx.clone();
+    simple(
         "toggle-sidebar",
         Box::new(move || c.ui().toggle_sidebar(&c)),
     );
@@ -4597,7 +4772,7 @@ fn install_actions(ctx: &Rc<Ctx>) {
             let c2 = c.clone();
             name_dialog(
                 &c,
-                "New Playlist",
+                "New playlist",
                 &format!("Playlist {n}"),
                 "Create",
                 move |name| {
@@ -4650,6 +4825,14 @@ fn install_actions(ctx: &Rc<Ctx>) {
         });
         app.add_action(&a);
     };
+    let fav = gio::SimpleAction::new("favourite", Some(glib::VariantTy::INT64));
+    let c = ctx.clone();
+    fav.connect_activate(move |_, p| {
+        if let Some(id) = p.and_then(|v| v.get::<i64>()) {
+            c.toggle_fav(id);
+        }
+    });
+    app.add_action(&fav);
     let c = ctx.clone();
     with_ids("play-songs", Box::new(move |ids| c.play_ids(ids, 0, "")));
     // Edit Details…: the TagEditor for these songs.
@@ -4704,7 +4887,7 @@ fn install_actions(ctx: &Rc<Ctx>) {
             let c2 = c.clone();
             name_dialog(
                 &c,
-                "New Playlist",
+                "New playlist",
                 &format!("Playlist {n}"),
                 "Create",
                 move |name| {
@@ -4813,21 +4996,11 @@ fn install_actions(ctx: &Rc<Ctx>) {
     });
     app.add_action(&merge);
 
-    let photo = gio::SimpleAction::new(
-        "artist-photo",
-        Some(&<(String, String)>::static_variant_type()),
-    );
+    let photo = gio::SimpleAction::new("artist-photo", Some(glib::VariantTy::STRING));
     let c = ctx.clone();
     photo.connect_activate(move |_, p| {
-        let Some((name, what)) = p.and_then(|v| v.get::<(String, String)>()) else {
-            return;
-        };
-        match what.as_str() {
-            "cover" => {
-                super::covers::choose(&c, &name);
-            }
-            "find" => c.find_artist_again(&name),
-            _ => choose_artist_picture(&c, name),
+        if let Some(name) = p.and_then(|v| v.get::<String>()) {
+            super::covers::choose(&c, &name);
         }
     });
     app.add_action(&photo);

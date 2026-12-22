@@ -48,7 +48,7 @@ const PARTS: &[(&str, &str)] = &[
     ("queue-panel", ".np-panel"),
     ("lyrics", ".lyr"),
     ("lyrics-sung-line", ".ly.cur"),
-    ("lyrics-sheet", ".lyrics-sheet"),
+    ("now-playing-views", ".np-views"),
     ("song-details", ".np-details"),
     ("notice", ".notice"),
     ("toast", "toast"),
@@ -138,7 +138,14 @@ struct Camera {
     parts: std::cell::RefCell<HashSet<String>>,
 }
 
+/// `RAAG_SCREENS_ONLY=1`: whole windows only, and no time to spare. Enough
+/// to look over a change.
+fn screens_only() -> bool {
+    std::env::var_os("RAAG_SCREENS_ONLY").is_some()
+}
+
 async fn wait(ms: u64) {
+    let ms = if screens_only() { ms * 2 / 5 } else { ms };
     glib::timeout_future(std::time::Duration::from_millis(ms)).await;
 }
 
@@ -350,6 +357,9 @@ impl Camera {
         };
         let file = format!("{}/screens/{n:02}-{name}.png", self.dir);
         self.save(scale, file).await;
+        if screens_only() {
+            return;
+        }
         let seen = on_screen(&self.window());
         // With the player or a dialog over the page, only what's in front.
         let front = |w: &gtk::Widget| {
@@ -537,7 +547,7 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
 
     ui.go_root(ctx, "home");
     wait(2000).await;
-    if size == "desktop" {
+    if size == "desktop" && !screens_only() {
         cam.states().await;
         ui.go_root(ctx, "all");
         wait(1500).await;
@@ -745,10 +755,6 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
         ("queue", "now-playing-queue"),
         ("details", "now-playing-details"),
     ] {
-        // Phones have no Details screen.
-        if small && tab == "details" {
-            continue;
-        }
         ui.open_np(Some(tab));
         wait(1800).await;
         cam.page(name).await;
@@ -785,6 +791,9 @@ pub async fn run(ctx: &Rc<Ctx>, dir: &str, spec: &str) {
         (crate::app::ProgressStyle::Shape, "shape"),
         (crate::app::ProgressStyle::Line, "line"),
     ] {
+        if screens_only() {
+            break;
+        }
         ctx.set_progress_style(style);
         wait(1500).await;
         cam.cut(".pbar .seek-bar", &format!("seek-bar-{name}"))

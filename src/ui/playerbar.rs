@@ -61,7 +61,7 @@ pub struct PlayerBar {
 impl PlayerBar {
     pub fn new(ctx: &Rc<Ctx>) -> Rc<Self> {
         // The card: song, divider, the line being sung.
-        let cover = CoverThumb::new(52);
+        let cover = CoverThumb::new(40);
         cover.fade_changes();
         cover.frame.add_css_class("mcov");
         let title = label("", &["row-title", "bar-title"]);
@@ -127,7 +127,7 @@ impl PlayerBar {
         shuffle.set_size_request(34, 34);
         let prev = icon_button("prev", 16, "Previous", &["flat", "circular", "fb"]);
         prev.set_size_request(34, 34);
-        let play_img = super::icons::PlayMorph::new(16);
+        let play_img = super::icons::PlayMorph::new(20);
         let play = gtk::Button::builder()
             .child(&play_img.image)
             .css_classes(["circular", "suggested-action", "bar-play"])
@@ -175,11 +175,11 @@ impl PlayerBar {
         // takes the spare width.
         let controls_col = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(4)
+            .spacing(0)
             .valign(gtk::Align::Center)
             .hexpand(false)
             .build();
-        controls_col.set_size_request(320, -1);
+        controls_col.set_size_request(440, -1);
         controls_col.append(&controls);
         controls_col.append(&seek_row);
 
@@ -205,7 +205,7 @@ impl PlayerBar {
         right.append(&vol_btn);
 
         let row = gtk::Box::builder()
-            .spacing(16)
+            .spacing(24)
             .css_classes(["pbar-row"])
             .build();
         row.append(&card);
@@ -371,19 +371,6 @@ impl PlayerBar {
         self.render_lyric(ctx.player.position_ms());
     }
 
-    /// The line at `pos` and the one after it (Now Playing on phones).
-    pub fn lines_at(&self, pos: u64) -> Option<(String, String)> {
-        let lines = self.lines.borrow();
-        let idx = lines.iter().rposition(|l| l.ms <= pos).unwrap_or(0);
-        let text = |i: usize| {
-            lines.get(i).map(|l| match l.text.trim() {
-                "" => "♪".to_string(),
-                t => t.to_string(),
-            })
-        };
-        Some((text(idx)?, text(idx + 1).unwrap_or_default()))
-    }
-
     /// The line being sung, the word being sung in the accent colour. Lyrics
     /// only time whole lines, so words are spread across the line by length.
     fn render_lyric(&self, pos: u64) {
@@ -527,6 +514,8 @@ impl PlayerBar {
     pub fn set_roomy(&self, roomy: bool) {
         self.roomy.set(roomy);
         self.arrange();
+        self.controls_col
+            .set_size_request(self.controls_width(), -1);
     }
 
     fn arrange(&self) {
@@ -542,7 +531,16 @@ impl PlayerBar {
         self.arrange();
         self.thin.set_visible(narrow);
         self.controls_col
-            .set_size_request(if narrow { -1 } else { 320 }, -1);
+            .set_size_request(self.controls_width(), -1);
+    }
+
+    /// The seek line is longer where the song's card can spare the room.
+    fn controls_width(&self) -> i32 {
+        match (self.narrow.get(), self.roomy.get()) {
+            (true, _) => -1,
+            (_, true) => 440,
+            _ => 320,
+        }
     }
 }
 

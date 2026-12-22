@@ -34,6 +34,7 @@ pub mod selection;
 pub mod sidebar;
 pub mod tageditor;
 pub mod tracktable;
+pub mod updates;
 pub mod vibe;
 pub mod whatsnew;
 pub mod widgets;

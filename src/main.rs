@@ -27,6 +27,8 @@ use gtk::{gio, glib};
 
 fn main() -> glib::ExitCode {
     debug::mark_start();
+    // Asked now: an update puts another file here while Raag runs.
+    let exe = std::env::current_exe();
     #[cfg(feature = "devtools")]
     devtools::maybe_make_library();
     #[cfg(feature = "devtools")]
@@ -153,7 +155,16 @@ fn main() -> glib::ExitCode {
         prefs::Prefs::flush();
     });
 
-    app.run()
+    let code = app.run();
+    if app::updates::restarting()
+        && let Ok(exe) = exe
+    {
+        // Becomes the new Raag; only returns if that didn't work.
+        use std::os::unix::process::CommandExt;
+        let e = std::process::Command::new(&exe).exec();
+        eprintln!("raag: can't open again: {e}");
+    }
+    code
 }
 
 /// Raag's icons are Taara's, with GNOME's own (Adwaita) for the rest.

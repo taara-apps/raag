@@ -37,6 +37,7 @@ mod playlists;
 mod shape;
 mod tags;
 mod tools;
+pub mod updates;
 mod upgrade;
 mod watchers;
 mod youtube;
@@ -444,6 +445,7 @@ impl Ctx {
         crate::debug::timed("startup: downloads check", || ctx.check_downloads());
         crate::debug::timed("startup: library views", || ctx.refresh_library_views());
         crate::debug::timed("startup: restore session", || ctx.restore_session());
+        ctx.resume_after_restart();
         if ctx.pref_bool("watch") {
             crate::debug::timed("startup: watcher", || ctx.start_watching());
         }
@@ -463,6 +465,7 @@ impl Ctx {
             c.rebuild_mixes();
             c.check_downloads();
             c.ui().refresh_on_timer(&c);
+            c.check_daily();
             glib::ControlFlow::Continue
         });
 
@@ -496,6 +499,7 @@ impl Ctx {
         glib::timeout_add_seconds_local_once(20, move || {
             if let Some(c) = weak.upgrade() {
                 c.listen_to_songs();
+                c.check_daily();
             }
         });
         crate::debug::maybe_snapshot(&ctx);

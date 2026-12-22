@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS shape (
     mtime INTEGER NOT NULL,
     shape BLOB NOT NULL
 );
--- Songs YouTube had nothing better for (library::upgrade), so they aren't
+-- Songs an add-on had nothing better for (library::upgrade), so they aren't
 -- asked about again for a while. Losing this only means asking again.
 CREATE TABLE IF NOT EXISTS upgrade_checks (
     video_id TEXT PRIMARY KEY,
@@ -108,7 +108,7 @@ pub struct CachedLyrics {
     /// Timed for another version (slowed, sped up) and stretched to fit.
     pub stretched: bool,
     pub checked_at: i64,
-    /// "LRCLIB" or "YouTube Music".
+    /// "LRCLIB", or an add-on's name.
     pub source: String,
 }
 
@@ -213,7 +213,7 @@ impl Db {
         // power cut can lose the last moments, never the database.
         conn.execute_batch("PRAGMA synchronous=NORMAL")?;
         conn.execute_batch(SCHEMA)?;
-        // Where downloaded lyrics came from ("LRCLIB", "YouTube Music");
+        // Where downloaded lyrics came from ("LRCLIB", an add-on's name);
         // added later, so older rows have none (they're all LRCLIB).
         let _ = conn.execute("ALTER TABLE lyrics_cache ADD COLUMN source TEXT", []);
         // Genre, mood, BPM and language (added later): read every file's
@@ -240,7 +240,7 @@ impl Db {
         // older plays don't say, and nobody guesses.
         let _ = conn.execute("ALTER TABLE plays ADD COLUMN length_ms INTEGER", []);
         let _ = conn.execute("ALTER TABLE plays ADD COLUMN picked_by TEXT", []);
-        // Lyrics looked up while YouTube Music's lookups always failed
+        // Lyrics looked up while an online lookup always failed
         // (signed in, before 2026-11-20): forget what came back empty or
         // untimed, once, so the next lookup asks again.
         let rechecked: Option<String> = conn

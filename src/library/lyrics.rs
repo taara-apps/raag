@@ -1,5 +1,5 @@
 //! Lyrics, best source first: a `.lrc` file next to the song, synced
-//! lyrics found online (LRCLIB or YouTube Music), timed lyrics in the
+//! lyrics found online (LRCLIB or an add-on), timed lyrics in the
 //! tags, and finally plain lyrics (found online, else from the tags) with
 //! estimated timing.
 
@@ -18,7 +18,7 @@ pub struct Line {
 
 pub enum Source {
     Synced(PathBuf),
-    /// Timed lyrics found online; `from` is "LRCLIB" or "YouTube Music".
+    /// Timed lyrics found online; `from` is "LRCLIB" or an add-on's name.
     Online {
         stretched: bool,
         from: String,
@@ -356,7 +356,7 @@ mod tests {
             Some(Online {
                 text,
                 stretched: false,
-                source: "YouTube Music",
+                source: "Radio",
             })
         };
         let label = |l: Option<Lyrics>, t: &Track| l.map(|l| l.source_label(t));
@@ -369,7 +369,7 @@ mod tests {
                 &t
             )
             .unwrap(),
-            "Synced lyrics · YouTube Music"
+            "Synced lyrics · Radio"
         );
         // Timed lyrics in the tags beat plain lyrics found online.
         assert_eq!(
@@ -382,7 +382,7 @@ mod tests {
         assert!(!l.is_synced());
         assert_eq!(
             l.source_label(&t),
-            "Lyrics from YouTube Music · timing is estimated"
+            "Lyrics from Radio · timing is estimated"
         );
         assert!(l.lines.iter().any(|x| x.text == "second line"));
         // Nothing online: the tags' plain lyrics.

@@ -1,9 +1,9 @@
-//! YouTube Music: search, streaming, downloads and the sidebar.
+//! Music from an add-on: search, streaming, downloads and the sidebar.
 
 use super::*;
 
 impl Ctx {
-    // ---------- YouTube Music ----------
+    // ---------- music from an add-on ----------
 
     /// Where a song's audio comes from. Streams are looked up in the
     /// background; downloaded songs play from disk.
@@ -44,7 +44,7 @@ impl Ctx {
         {
             return Resolve::Uri(url.clone());
         }
-        match (video, self.ytm()) {
+        match (video, self.source()) {
             (Some(v), Some(_)) => {
                 self.start_resolve(id, v);
                 Resolve::Pending
@@ -68,16 +68,15 @@ impl Ctx {
     }
 
     pub(crate) fn start_resolve(self: &Rc<Self>, id: i64, video_id: String) {
-        let Some(ytm) = self.ytm() else { return };
+        let Some(source) = self.source() else { return };
         if !self.resolving.borrow_mut().insert(id) {
             return;
         }
         let ctx = self.clone();
         let dir = self.stream_cache();
-        let fast = self.pref_bool("youtube-fast");
         glib::spawn_future_local(async move {
             let res = match std::fs::create_dir_all(&dir) {
-                Ok(()) => ytm.fetch(&video_id, &dir, fast).await,
+                Ok(()) => source.fetch(&video_id, &dir).await,
                 Err(e) => Err(e.to_string()),
             };
             ctx.resolving.borrow_mut().remove(&id);
@@ -93,15 +92,17 @@ impl Ctx {
                 }
                 Err(e) => {
                     crate::log::warn(&format!("stream lookup failed: {e}"));
-                    ctx.ui()
-                        .toast("Couldn’t stream this song from YouTube Music");
+                    ctx.ui().toast(&format!(
+                        "Couldn’t play this song from {}",
+                        source.addon.name
+                    ));
                     ctx.player.resolve_failed(id);
                 }
             }
         });
     }
 
-    /// Where songs played from YouTube Music are kept (trimmed to 300 MB).
+    /// Where songs played from an add-on are kept (trimmed to 300 MB).
     pub(crate) fn stream_cache(&self) -> std::path::PathBuf {
         self.paths
             .covers
@@ -110,7 +111,7 @@ impl Ctx {
             .join("streams")
     }
 
-    /// Make YouTube Music songs playable (downloaded ones map to the local
+    /// Make an add-on’s songs playable (downloaded ones map to the local
     /// file) and fetch their covers. Returns their track ids, in order.
     pub async fn online_tracks(self: &Rc<Self>, songs: &[Song]) -> Vec<i64> {
         let (ids, want) = self.add_online_tracks(songs);
@@ -150,12 +151,13 @@ impl Ctx {
             return;
         }
         let urls = want.iter().map(|(_, u)| u.clone()).collect();
-        let found: std::collections::HashMap<String, online::Cover> =
-            online::fetch_covers(urls, self.paths.covers.clone())
-                .await
-                .into_iter()
-                .filter_map(|(u, c)| Some((u, c?)))
-                .collect();
+        let Some(source) = self.source() else { return };
+        let found: std::collections::HashMap<String, online::Cover> = source
+            .all_covers(urls, self.paths.covers.clone())
+            .await
+            .into_iter()
+            .filter_map(|(u, c)| Some((u, c?)))
+            .collect();
         for (id, url) in want {
             if let Some(cover) = found.get(&url) {
                 self.set_online_cover(id, cover);
@@ -177,14 +179,17 @@ impl Ctx {
     /// A cover for a collection header (album, playlist, artist).
     pub async fn online_cover(self: &Rc<Self>, url: Option<String>) -> Option<gtk::gdk::Texture> {
         let url = url?;
-        let all = online::fetch_covers(vec![url], self.paths.covers.clone()).await;
+        let all = self
+            .source()?
+            .all_covers(vec![url], self.paths.covers.clone())
+            .await;
         let (_, c) = all.into_iter().next()?;
         let (key, _) = c?;
         gtk::gdk::Texture::from_filename(self.covers.path(&key, 512)).ok()
     }
 
-    pub fn ytm(&self) -> Option<Ytm> {
-        self.ytm.borrow().clone()
+    pub fn source(&self) -> Option<Source> {
+        self.addon_source.borrow().clone()
     }
 
     /// "Work Offline": nothing connects to the internet.
@@ -196,61 +201,64 @@ impl Ctx {
         !self.offline() && self.pref_bool("lyrics-online")
     }
 
-    /// The browser whose login YouTube Music uses: the chosen one if it's
-    /// still installed, else the first one found.
-    pub fn youtube_browser(&self) -> Option<online::Browser> {
-        let all = online::browsers();
-        let chosen = self.prefs.string("youtube-browser");
-        // The same install, else the same browser installed another way
-        // ("brave" from before Raag told installs apart), else the first.
-        let base = |k: &str| {
-            k.trim_end_matches("-flatpak")
-                .trim_end_matches("-snap")
-                .to_string()
-        };
-        all.iter()
-            .find(|b| b.key == chosen)
-            .or_else(|| all.iter().find(|b| base(&b.key) == base(&chosen)))
-            .or(all.first())
-            .cloned()
+    /// The add-on that's turned on, if it's still installed. None is until
+    /// the person picks one.
+    pub fn addon(&self) -> Option<online::Addon> {
+        online::addon::find(&self.prefs.string("addon"))
     }
 
-    /// Whether YouTube Music uses the account signed in in a browser (likes,
-    /// playlists, Premium quality) rather than working without one.
-    pub fn youtube_account(&self) -> bool {
-        self.pref_bool("youtube-account")
+    /// What to call the add-on whose music is shown.
+    pub fn source_name(&self) -> String {
+        self.source()
+            .map_or_else(|| "your add-on".into(), |s| s.addon.name)
     }
 
-    /// The browser login to use, if signing in is on.
-    pub fn youtube_login(&self) -> Option<online::Browser> {
-        if self.youtube_account() {
-            self.youtube_browser()
-        } else {
-            None
-        }
+    /// Whether an add-on is running that offers `feature`.
+    pub fn source_can(&self, feature: &str) -> bool {
+        self.source().is_some_and(|s| s.addon.can(feature))
     }
 
-    /// Start or stop YouTube Music to match the settings, and show or hide
-    /// it in search and the sidebar.
-    pub fn apply_online(self: &Rc<Self>) {
-        let want = !self.offline() && self.pref_bool("youtube") && online::available();
-        let running = self.ytm.borrow().is_some();
-        if want && !running {
-            let cache = self
+    /// Whether the add-on uses an account (likes, playlists) rather than
+    /// working without one.
+    pub fn source_account(&self) -> bool {
+        self.pref_bool("addon-account")
+    }
+
+    /// How to start an add-on, with the login to use if signing in is on.
+    pub fn launch(&self, addon: online::Addon) -> online::Launch {
+        let login = (addon.can("account") && self.source_account())
+            .then(|| self.prefs.string("addon-login").to_string());
+        online::Launch {
+            addon,
+            login,
+            cache_dir: self
                 .paths
                 .covers
                 .parent()
                 .unwrap_or(&self.paths.covers)
-                .to_path_buf();
-            let ytm = Ytm::start(&cache, self.youtube_login());
-            *self.ytm.borrow_mut() = ytm;
-        } else if !want && running {
-            // Dropping the last handle ends the worker and its helper process.
-            self.ytm.replace(None);
-            self.streams.borrow_mut().clear();
+                .to_path_buf(),
         }
-        let on = self.ytm.borrow().is_some();
-        self.ui().set_youtube(self, on);
+    }
+
+    /// Start or stop the add-on to match the settings, and show or hide it
+    /// in search and the sidebar.
+    pub fn apply_online(self: &Rc<Self>) {
+        let want = if self.offline() { None } else { self.addon() };
+        let running = self.addon_source.borrow().is_some();
+        match want {
+            Some(addon) if !running => {
+                let source = Source::start(self.launch(addon));
+                *self.addon_source.borrow_mut() = Some(source);
+            }
+            None if running => {
+                // Dropping the last handle ends the workers and their processes.
+                self.addon_source.replace(None);
+                self.streams.borrow_mut().clear();
+            }
+            _ => {}
+        }
+        let on = self.addon_source.borrow().is_some();
+        self.ui().set_addon(self, on);
         if on != running {
             self.retry_artist_pictures();
         }
@@ -260,28 +268,28 @@ impl Ctx {
             let weak = Rc::downgrade(self);
             glib::timeout_add_seconds_local_once(4, move || {
                 if let Some(c) = weak.upgrade() {
-                    c.load_youtube_sidebar();
+                    c.load_addon_sidebar();
                 }
             });
         }
     }
 
-    /// After changing the browser: restart the helper with the new login.
-    pub fn restart_youtube(self: &Rc<Self>) {
-        self.ytm.replace(None);
+    /// After changing the add-on or its login: start it again.
+    pub fn restart_source(self: &Rc<Self>) {
+        self.addon_source.replace(None);
         self.streams.borrow_mut().clear();
         // Your likes and playlists are only there while signed in.
-        self.ui().sidebar.clear_youtube(self);
+        self.ui().sidebar.clear_addon(self);
         self.apply_online();
     }
 
     /// Liked Songs and playlists in the sidebar, if signed in.
-    pub fn load_youtube_sidebar(self: &Rc<Self>) {
-        let Some(ytm) = self.ytm() else { return };
-        if !self.youtube_account() {
+    pub fn load_addon_sidebar(self: &Rc<Self>) {
+        let Some(source) = self.source() else { return };
+        if !self.source_account() || !source.addon.can("account") {
             return;
         }
-        if !crate::ui::sidebar::shows(self, "youtube") || self.ui().sidebar.has_youtube() {
+        if !crate::ui::sidebar::shows(self, "addon") || self.ui().sidebar.has_addon() {
             return;
         }
         if crate::debug::active() && !crate::debug::bench() {
@@ -289,23 +297,23 @@ impl Ctx {
         }
         let ctx = self.clone();
         glib::spawn_future_local(async move {
-            match ytm.playlists().await {
+            match source.playlists().await {
                 // Turned off while loading: leave it hidden.
-                Ok(p) if ctx.ytm().is_some() => ctx.ui().sidebar.set_youtube(&ctx, &p),
+                Ok(p) if ctx.source().is_some() => ctx.ui().sidebar.set_addon(&ctx, &p),
                 Ok(_) => {}
                 Err(e) => {
-                    crate::log::warn(&format!("YouTube Music playlists unavailable: {e}"));
+                    crate::log::warn(&format!("the add-on’s playlists are unavailable: {e}"));
                     // Probably offline at startup: try again once the network is back.
                     let monitor = gio::NetworkMonitor::default();
                     let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
                     let (c, h) = (ctx.clone(), handler.clone());
                     let id = monitor.connect_network_changed(move |m, available| {
                         if available
-                            && c.ytm().is_some()
+                            && c.source().is_some()
                             && let Some(id) = h.borrow_mut().take()
                         {
                             m.disconnect(id);
-                            c.load_youtube_sidebar();
+                            c.load_addon_sidebar();
                         }
                     });
                     handler.replace(Some(id));
@@ -358,9 +366,9 @@ impl Ctx {
 
     /// Queue songs to download (one, or an album's or playlist's).
     pub fn download(self: &Rc<Self>, label: String, video_ids: Vec<String>) {
-        if self.ytm().is_none() {
+        if self.source().is_none() {
             self.ui()
-                .toast("Turn on YouTube Music in Preferences to download");
+                .toast("Turn on an add-on in Preferences to download");
             return;
         }
         let ids: Vec<String> = video_ids
@@ -401,7 +409,7 @@ impl Ctx {
             self.ui().set_download(None);
             return;
         };
-        if self.ytm().is_none() {
+        if self.source().is_none() {
             // Turned off with songs still waiting: they aren't any more.
             self.dl.queue.borrow_mut().clear();
             self.dl.pending.borrow_mut().clear();
@@ -441,36 +449,34 @@ impl Ctx {
         });
     }
 
-    /// Where downloads go: next to the user's existing gytmdl downloads.
+    /// Where downloads go: a folder named after the add-on, in the music
+    /// folder (or in its "Music Download", where that's how it's been).
     pub(crate) fn download_dir(&self) -> PathBuf {
         let root = self.music_root();
-        let existing = root.join("Music Download").join("YouTube Music");
+        let name = self.source_name();
+        let existing = root.join("Music Download").join(&name);
         if existing.exists() {
             existing
         } else {
-            root.join("YouTube Music")
+            root.join(name)
         }
     }
 
     /// Download songs: a helper of their own (so search and streaming aren't
     /// held up) fetches and tags each one, then it's filed as
-    /// Artist/Album/NN Title.m4a. Nothing is ever overwritten. Signed in, the
-    /// helper uses the browser's login (kept in its memory) for Premium
-    /// quality where the account has it.
+    /// Artist/Album/NN Title.m4a. Nothing is ever overwritten.
     pub(crate) async fn download_songs(
         self: &Rc<Self>,
         ids: &[String],
         label: &str,
     ) -> Option<String> {
-        let cache = self
-            .paths
-            .covers
-            .parent()
-            .unwrap_or(&self.paths.covers)
-            .to_path_buf();
-        let Some(helper) = Ytm::start(&cache, self.youtube_login()) else {
-            return Some("YouTube Music isn’t installed".into());
+        let Some(addon) = self.addon() else {
+            return Some("the add-on isn’t installed".into());
         };
+        let name = addon.name.clone();
+        let launch = self.launch(addon);
+        let cache = launch.cache_dir.clone();
+        let helper = Source::start(launch);
         let temp = cache.join("download-tmp");
         if let Err(e) = std::fs::create_dir_all(&temp) {
             return Some(e.to_string());
@@ -481,11 +487,11 @@ impl Ctx {
         }
         let total = ids.len();
         let mut error = None;
-        // Songs that arrived without the login (so at 128 kbps).
+        // Songs that arrived without the login.
         let mut without = 0;
         for (i, id) in ids.iter().enumerate() {
             // Offline means now, not after this album.
-            if self.ytm().is_none() {
+            if self.source().is_none() {
                 self.dl.stop.set(true);
             }
             if self.dl.stop.get() {
@@ -504,17 +510,9 @@ impl Ctx {
                     c.stop_downloads();
                 }
             }));
-            let result = match helper
-                .download(
-                    id,
-                    &temp,
-                    self.lyrics_online(),
-                    self.pref_bool("youtube-fast"),
-                )
-                .await
-            {
+            let result = match helper.download(id, &temp, self.lyrics_online()).await {
                 Ok(mut d) => {
-                    crate::log::info(&format!("downloaded “{}” (format {})", d.title, d.format));
+                    crate::log::info(&format!("downloaded “{}”", d.title));
                     if let Some(why) = &d.signed_out {
                         without += 1;
                         crate::log::warn(&format!(
@@ -535,7 +533,7 @@ impl Ctx {
                 Ok((Some(saved), Some(l))) => {
                     if let Some(p) = saved.to_str() {
                         self.db
-                            .cache_lyrics(p, Some((&l.text, false, "YouTube Music")), now());
+                            .cache_lyrics(p, Some((&l.text, false, &name)), now());
                         self.lyrics_changed();
                     }
                     if l.synced {
@@ -550,9 +548,9 @@ impl Ctx {
             0 => {}
             1 => self
                 .ui()
-                .toast("Downloaded without your sign-in, at 128 kbps"),
+                .toast("Downloaded without your sign-in, so it may not be the best quality"),
             n => self.ui().toast(&format!(
-                "{n} songs downloaded without your sign-in, at 128 kbps"
+                "{n} songs downloaded without your sign-in, so they may not be the best quality"
             )),
         }
         error

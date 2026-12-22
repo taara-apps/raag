@@ -19,7 +19,7 @@ use crate::library::scanner::{self, ScanEvent};
 use crate::library::{Library, Track, watcher};
 use crate::library::{import, organize};
 use crate::mpris;
-use crate::online::{self, Song, Ytm};
+use crate::online::{self, Song, Source};
 use crate::player::{PlayState, Player, PlayerEvent, Repeat, Resolve};
 use crate::smart::{Brain, Mix, Stats};
 use crate::ui::common::Covers;
@@ -37,12 +37,12 @@ mod playback;
 mod playlists;
 mod shape;
 pub mod sleep;
+mod source;
 mod tags;
 mod tools;
 pub mod updates;
 mod upgrade;
 mod watchers;
-mod youtube;
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -114,8 +114,8 @@ pub(crate) struct Found {
     text: String,
     stretched: bool,
     synced: bool,
-    /// "LRCLIB" or "YouTube Music".
-    source: &'static str,
+    /// "LRCLIB", or the add-on's name.
+    source: String,
 }
 
 /// Songs waiting to be downloaded, and what to call them while they are.
@@ -124,7 +124,7 @@ pub struct DownloadJob {
     video_ids: Vec<String>,
 }
 
-/// Songs being downloaded from YouTube Music, one job at a time.
+/// Songs being downloaded from an add-on, one job at a time.
 #[derive(Default)]
 struct SongDownloads {
     queue: RefCell<std::collections::VecDeque<DownloadJob>>,
@@ -222,9 +222,9 @@ pub struct Ctx {
     library_was_empty: Cell<bool>,
     now_watchers: RefCell<Vec<(glib::WeakRef<gtk::Widget>, NowFn)>>,
     fav_watchers: RefCell<Vec<FavWatch>>,
-    /// YouTube Music: running when it's turned on, gytmdl is installed and
-    /// we're not working offline.
-    ytm: RefCell<Option<Ytm>>,
+    /// The add-on music comes from: running when one is turned on and we're
+    /// not working offline.
+    addon_source: RefCell<Option<Source>>,
     /// Stream URLs by online track id, with when they were fetched.
     streams: RefCell<std::collections::HashMap<i64, (String, i64)>>,
     resolving: RefCell<HashSet<i64>>,
@@ -255,12 +255,6 @@ impl Ctx {
         let db = Db::open(&paths.db).expect("cannot open library database");
         let prefs = crate::prefs::Prefs::open();
         prefs.migrate_from(&db);
-        // Older versions handed downloads a temporary cookie file; one may
-        // be left from a download that was cut short. (Not from test runs:
-        // they share the real runtime folder.)
-        if !crate::debug::active() {
-            let _ = std::fs::remove_file(glib::user_runtime_dir().join("raag-ytm-cookies.txt"));
-        }
         crate::debug::mark("activate");
         let mut lib =
             Library::build_merged(db.load_tracks().unwrap_or_default(), &db.artist_merges());
@@ -364,7 +358,7 @@ impl Ctx {
                 last_save: Cell::new(0),
                 now_watchers: RefCell::default(),
                 fav_watchers: RefCell::default(),
-                ytm: RefCell::new(None),
+                addon_source: RefCell::new(None),
                 streams: RefCell::default(),
                 resolving: RefCell::default(),
                 dl: SongDownloads::default(),
@@ -832,11 +826,9 @@ pub fn release_memory() {
     }
 }
 
-/// Move a song downloaded without an account into the library, as
-/// `Album Artist/Album/NN Title.m4a` (gytmdl's layout). If that file is
-/// already there, the new copy is dropped instead.
-/// Move a downloaded song into the library; returns where it went (`None`
-/// when that file was already there).
+/// Move a downloaded song into the library, as `Album Artist/Album/NN
+/// Title.m4a` (what Organize Library makes, too); returns where it went. If
+/// that file is already there, the new copy is dropped and it's `None`.
 fn file_download(
     d: &online::Downloaded,
     root: &std::path::Path,
@@ -850,9 +842,17 @@ fn file_download(
     let dir = root
         .join(safe(&artist))
         .join(safe(d.album.as_deref().unwrap_or(&d.title)));
+    // Only ever a kind of song Raag plays.
+    let kind = d
+        .path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|_| crate::library::scanner::is_audio(&d.path))
+        .ok_or("what arrived isn’t a song")?
+        .to_ascii_lowercase();
     let name = match d.track {
-        Some(n) => format!("{n:02} {}.m4a", safe(&d.title)),
-        None => format!("{}.m4a", safe(&d.title)),
+        Some(n) => format!("{n:02} {}.{kind}", safe(&d.title)),
+        None => format!("{}.{kind}", safe(&d.title)),
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let target = dir.join(name);
@@ -938,7 +938,6 @@ mod tests {
                 album_artist: "A & B".into(),
                 track: Some(3),
                 lyrics: None,
-                format: "141".into(),
                 signed_out: None,
             }
         };
@@ -953,6 +952,17 @@ mod tests {
         assert_eq!(super::file_download(&song("second"), &root).unwrap(), None);
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "first");
         assert!(!base.join("tmp/abc.m4a").exists());
+        // It keeps the kind it arrived as, and only songs get in.
+        let mut other = song("third");
+        other.path = base.join("tmp/abc.OPUS");
+        std::fs::write(&other.path, "third").unwrap();
+        assert_eq!(
+            super::file_download(&other, &root).unwrap(),
+            Some(dest.with_extension("opus"))
+        );
+        other.path = base.join("tmp/abc.sh");
+        std::fs::write(&other.path, "echo no").unwrap();
+        assert!(super::file_download(&other, &root).is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

@@ -116,8 +116,8 @@ impl Ctx {
         }
     }
 
-    /// Look up lyrics in the background: LRCLIB first, then YouTube Music
-    /// (when it's on) if LRCLIB has nothing timed. Timed lyrics beat plain
+    /// Look up lyrics in the background: LRCLIB first, then the add-on
+    /// (when one is on) if LRCLIB has nothing timed. Timed lyrics beat plain
     /// ones, which are shown with estimated timing. Returns whether a lookup
     /// is running. A failed lookup waits 10 minutes before retrying.
     pub fn lookup_lyrics(self: &Rc<Self>, t: &Track) -> bool {
@@ -163,13 +163,13 @@ impl Ctx {
                     text: f.lrc,
                     stretched: f.stretched,
                     synced: f.synced,
-                    source: "LRCLIB",
+                    source: "LRCLIB".into(),
                 })),
                 Err(e) => Err(e),
             };
             let found = match lrclib {
                 Ok(Some(f)) if f.synced => Ok(Some(f)),
-                other => match ctx.youtube_lyrics(&t).await {
+                other => match ctx.source_lyrics(&t).await {
                     Some(y)
                         if y.synced
                             || other.as_ref().is_ok_and(Option::is_none)
@@ -187,7 +187,7 @@ impl Ctx {
                         &path,
                         found
                             .as_ref()
-                            .map(|f| (f.text.as_str(), f.stretched, f.source)),
+                            .map(|f| (f.text.as_str(), f.stretched, f.source.as_str())),
                         now(),
                     );
                     ctx.lyrics_changed();
@@ -210,12 +210,12 @@ impl Ctx {
         true
     }
 
-    /// A song's lyrics from YouTube Music, if it's on: by the song's own
-    /// YouTube ID when it was downloaded from there, else by title, main
+    /// A song's lyrics from the add-on, if one is on that has them: by the
+    /// song's own ID there when it was downloaded from there, else by title, main
     /// artist and length.
-    pub(crate) async fn youtube_lyrics(&self, t: &Track) -> Option<Found> {
-        let ytm = self.ytm()?;
-        let found = ytm
+    pub(crate) async fn source_lyrics(&self, t: &Track) -> Option<Found> {
+        let source = self.source().filter(|s| s.addon.can("lyrics"))?;
+        let found = source
             .lyrics(
                 t.video_id(),
                 &t.title,
@@ -228,10 +228,10 @@ impl Ctx {
                 text: f.text,
                 stretched: false,
                 synced: f.synced,
-                source: "YouTube Music",
+                source: source.addon.name.clone(),
             }),
             Err(e) => {
-                crate::log::warn(&format!("YouTube Music lyrics lookup failed: {e}"));
+                crate::log::warn(&format!("the add-on’s lyrics lookup failed: {e}"));
                 None
             }
         }

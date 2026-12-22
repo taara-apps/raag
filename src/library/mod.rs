@@ -178,17 +178,17 @@ impl Track {
         self.artists.first().map(String::as_str).unwrap_or("")
     }
 
-    /// Streamed from YouTube Music, not a file on disk.
+    /// Streamed from an add-on, not a file on disk.
     pub fn is_online(&self) -> bool {
         self.id < 0
     }
 
-    /// The YouTube video this came from (tags of downloads, or the stream).
+    /// Its ID in the add-on it came from (tags of downloads, or the stream).
     pub fn video_id(&self) -> Option<&str> {
         self.source_id.as_deref()
     }
 
-    /// A song from YouTube Music, playable by streaming.
+    /// A song from an add-on, playable by streaming.
     pub fn online(
         video_id: &str,
         title: &str,
@@ -207,7 +207,7 @@ impl Track {
         let song_key = names::key(&p.base);
         Track {
             id: online_id(video_id),
-            path: PathBuf::from(format!("ytm:{video_id}")),
+            path: PathBuf::from(format!("source:{video_id}")),
             is_single: album.is_empty() || names::key(&album) == song_key,
             title: p.base,
             versions: p.versions,
@@ -246,7 +246,7 @@ impl Track {
     /// "M4A · 274 kbps"
     pub fn format(&self) -> String {
         if self.is_online() {
-            return "Streaming from YouTube Music".into();
+            return "Streaming from an add-on".into();
         }
         let ext = self
             .path
@@ -379,10 +379,10 @@ pub struct Library {
     artist_index: HashMap<String, usize>,
     pub albums: Vec<Album>,
     album_index: HashMap<String, usize>,
-    /// YouTube video id → local track, to spot songs already downloaded.
+    /// Add-on's song ID → local track, to spot songs already downloaded.
     by_video: HashMap<String, i64>,
     by_path: HashMap<std::path::PathBuf, i64>,
-    /// Songs being streamed from YouTube Music (negative ids).
+    /// Songs being streamed from an add-on (negative ids).
     pub online: HashMap<i64, Track>,
     typical: std::cell::OnceCell<f32>,
 }
@@ -435,7 +435,7 @@ impl Library {
         }
     }
 
-    /// The downloaded copy of a YouTube video, if there is one.
+    /// The downloaded copy of an add-on's song, if there is one.
     pub fn local_for_video(&self, video_id: &str) -> Option<i64> {
         self.by_video.get(video_id).copied()
     }
@@ -780,7 +780,7 @@ impl Library {
     }
 }
 
-/// Stable negative id for a streamed YouTube video.
+/// Stable negative id for a streamed song.
 pub fn online_id(video_id: &str) -> i64 {
     -((scanner::fnv1a(video_id.as_bytes()) >> 2) as i64) - 1
 }
@@ -799,7 +799,7 @@ pub fn album_key(t: &Track) -> String {
     format!("{}|{}", names::key(title), names::key(artist))
 }
 
-/// Same YouTube video, or same song+version+artists with matching length.
+/// Same song of an add-on, or same song+version+artists with matching length.
 /// `s` itself, and `s` with each one of its letters left out.
 fn one_letter_less(s: &str) -> Vec<String> {
     let chars: Vec<char> = s.chars().collect();

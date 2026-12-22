@@ -869,7 +869,7 @@ impl Ui {
     pub fn search_again(&self) {
         let again = self.search_again.borrow().clone();
         if self.nav.searching.get()
-            && self.scope.active_name().as_deref() != Some("youtube")
+            && self.scope.active_name().as_deref() != Some("addon")
             && let Some(f) = again
         {
             f();
@@ -974,12 +974,12 @@ impl Ui {
         &self.chips
     }
 
-    /// Snapshot runs: type a query into search (optionally on YouTube Music).
+    /// Snapshot runs: type a query into search (optionally on the add-on).
     #[cfg(feature = "devtools")]
-    pub fn debug_search(&self, q: &str, youtube: bool) {
+    pub fn debug_search(&self, q: &str, online: bool) {
         self.search_btn.set_active(!q.is_empty());
         self.scope
-            .set_active_name(Some(if youtube { "youtube" } else { "library" }));
+            .set_active_name(Some(if online { "addon" } else { "library" }));
         self.search_entry.set_text(q);
     }
 
@@ -1000,14 +1000,17 @@ impl Ui {
         self.search_entry.set_position(-1);
     }
 
-    /// YouTube Music turned on or off: offer it in search and the sidebar.
-    pub fn set_youtube(&self, ctx: &Rc<Ctx>, on: bool) {
+    /// An add-on turned on or off: offer it in search and the sidebar.
+    pub fn set_addon(&self, ctx: &Rc<Ctx>, on: bool) {
         self.scope.set_visible(on);
+        if let Some(t) = self.scope.toggle_by_name("addon") {
+            t.set_label(Some(&ctx.source_name()));
+        }
         if !on {
-            if self.scope.active_name().as_deref() == Some("youtube") {
+            if self.scope.active_name().as_deref() == Some("addon") {
                 self.scope.set_active_name(Some("library"));
             }
-            self.sidebar.clear_youtube(ctx);
+            self.sidebar.clear_addon(ctx);
         }
     }
 
@@ -1268,20 +1271,25 @@ impl Ui {
     }
 
     pub fn show_online_album(&self, ctx: &Rc<Ctx>, browse_id: &str) {
-        let Some(ytm) = ctx.ytm() else { return };
+        let Some(source) = ctx.source() else { return };
         let (sw, content) = pages::loading_page("Loading album…");
-        let name = self.push(ctx, sw.upcast(), "Album".into(), "YouTube Music".into());
+        let name = self.push(ctx, sw.upcast(), "Album".into(), source.addon.name.clone());
         let (c, id) = (ctx.clone(), browse_id.to_string());
         glib::spawn_future_local(async move {
-            let coll = ytm.album(&id).await;
-            if let Some((t, sub)) =
-                pages::fill_online_collection(&c, &content, coll, "Album · YouTube Music").await
+            let coll = source.album(&id).await;
+            if let Some((t, sub)) = pages::fill_online_collection(
+                &c,
+                &content,
+                coll,
+                &format!("Album · {}", source.addon.name),
+            )
+            .await
             {
                 c.ui().retitle(
                     &name,
                     t,
                     if sub.is_empty() {
-                        "YouTube Music".into()
+                        source.addon.name.clone()
                     } else {
                         sub
                     },
@@ -1292,18 +1300,19 @@ impl Ui {
 
     pub fn show_online_artist(&self, ctx: &Rc<Ctx>, browse_id: &str) {
         let (sw, content) = pages::loading_page("Loading artist…");
-        let name = self.push(ctx, sw.upcast(), "Artist".into(), "YouTube Music".into());
+        let name = self.push(ctx, sw.upcast(), "Artist".into(), ctx.source_name());
         let (c, id) = (ctx.clone(), browse_id.to_string());
         glib::spawn_future_local(async move {
             if let Some(n) = pages::fill_online_artist(&c, &content, &id).await {
-                c.ui().retitle(&name, n, "Artist · YouTube Music".into());
+                c.ui()
+                    .retitle(&name, n, format!("Artist · {}", c.source_name()));
             }
         });
     }
 
     /// Liked Songs ("LM") or one of the account's playlists.
     pub fn show_online_playlist(&self, ctx: &Rc<Ctx>, id: &str, from_sidebar: bool) {
-        let Some(ytm) = ctx.ytm() else { return };
+        let Some(source) = ctx.source() else { return };
         if from_sidebar {
             self.nav.clear_history();
         }
@@ -1321,7 +1330,7 @@ impl Ui {
             } else {
                 "Playlist".into()
             },
-            "YouTube Music".into(),
+            source.addon.name.clone(),
         );
         self.belongs(name.clone(), Home::Online(id.to_string()));
         if from_sidebar {
@@ -1330,17 +1339,17 @@ impl Ui {
         let (c, id) = (ctx.clone(), id.to_string());
         glib::spawn_future_local(async move {
             let coll = if liked {
-                ytm.liked().await
+                source.liked().await
             } else {
-                ytm.playlist(&id).await
+                source.playlist(&id).await
             };
             let kicker = if liked {
-                "Liked on YouTube Music"
+                format!("Liked on {}", source.addon.name)
             } else {
-                "Playlist · YouTube Music"
+                format!("Playlist · {}", source.addon.name)
             };
-            if let Some((t, _)) = pages::fill_online_collection(&c, &content, coll, kicker).await {
-                c.ui().retitle(&name, t, "YouTube Music".into());
+            if let Some((t, _)) = pages::fill_online_collection(&c, &content, coll, &kicker).await {
+                c.ui().retitle(&name, t, source.addon.name.clone());
             }
         });
     }
@@ -1449,7 +1458,7 @@ impl Ui {
     pub fn apply_sidebar_prefs(&self, ctx: &Rc<Ctx>) {
         self.sidebar.apply_prefs(ctx);
         self.rail.apply_prefs(ctx);
-        ctx.load_youtube_sidebar();
+        ctx.load_addon_sidebar();
     }
 
     /// 900 px and wider: the sidebar beside the page, unless you've hidden
@@ -1569,7 +1578,7 @@ impl Ui {
                 None
             }
             Some(Home::Online(id)) => {
-                self.sidebar.select_youtube(id);
+                self.sidebar.select_addon(id);
                 None
             }
             // Songs by …: where you came from.
@@ -1961,8 +1970,8 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
         });
     }
 
-    scope.set_active_name(Some(if ctx.prefs.string("search-scope") == "youtube" {
-        "youtube"
+    scope.set_active_name(Some(if ctx.prefs.string("search-scope") == "addon" {
+        "addon"
     } else {
         "library"
     }));
@@ -2253,7 +2262,7 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
             generation.set(generation.get() + 1);
             let my_gen = generation.get();
             n.found.set(false);
-            let online = scope.active_name().as_deref() == Some("youtube");
+            let online = scope.active_name().as_deref() == Some("addon");
             let empty = q.trim().is_empty();
             let chips = &c.ui().chips;
             chips.root.set_visible(!empty && !online);
@@ -2305,13 +2314,13 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
                 }
             };
             if online {
-                let (sw, content) = pages::loading_page("Searching YouTube Music…");
+                let (sw, content) = pages::loading_page(&format!("Searching {}…", c.source_name()));
                 n.outer.add_named(&with_aura(&c, &sw), Some("search"));
                 n.outer.set_visible_child_name("search");
-                n.title.set_subtitle("YouTube Music");
+                n.title.set_subtitle(&c.source_name());
                 let (c, n, generation) = (c.clone(), n.clone(), generation.clone());
                 glib::spawn_future_local(async move {
-                    // Wait for typing to pause before asking YouTube.
+                    // Wait for typing to pause before asking.
                     glib::timeout_future(std::time::Duration::from_millis(300)).await;
                     if generation.get() != my_gen {
                         return;
@@ -2320,8 +2329,11 @@ pub fn build(ctx: &Rc<Ctx>) -> Ui {
                         .await
                         .unwrap_or(0);
                     if generation.get() == my_gen {
-                        n.title
-                            .set_subtitle(&format!("{} on YouTube Music", plural(count, "result")));
+                        n.title.set_subtitle(&format!(
+                            "{} on {}",
+                            plural(count, "result"),
+                            c.source_name()
+                        ));
                         if count > 0 {
                             n.found.set(true);
                             keep();
@@ -3613,9 +3625,13 @@ pub fn organize_dialog(ctx: &Rc<Ctx>, parent: &impl IsA<gtk::Widget>) -> adw::Al
 
 /// Upgrade Audio Quality, and the old files it keeps.
 fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::Dialog, group: &adw::PreferencesGroup) {
-    if !ctx.pref_bool("youtube") {
-        return;
+    if ctx.upgrading.get() || ctx.addon().is_some_and(|a| a.can("upgrade")) {
+        upgrade_row(ctx, dialog, group);
     }
+    originals_row(ctx, dialog, group);
+}
+
+fn upgrade_row(ctx: &Rc<Ctx>, dialog: &adw::Dialog, group: &adw::PreferencesGroup) {
     let row = adw::ActionRow::builder()
         .title("Upgrade audio quality")
         .build();
@@ -3640,8 +3656,9 @@ fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::Dialog, group: &adw::PreferencesGro
         go.set_sensitive(false);
     } else {
         row.set_subtitle(&glib::markup_escape_text(&format!(
-            "{} from YouTube Music could be 256 kbps (YouTube’s best)",
-            plural(found.len(), "song")
+            "{} from {} could sound better",
+            plural(found.len(), "song"),
+            ctx.source_name()
         )));
         let (c, d) = (ctx.clone(), dialog.downgrade());
         go.connect_clicked(move |_| {
@@ -3652,7 +3669,10 @@ fn upgrade_rows(ctx: &Rc<Ctx>, dialog: &adw::Dialog, group: &adw::PreferencesGro
     }
     row.add_suffix(&go);
     group.add(&row);
+}
 
+/// The old files upgrades kept: there also without the add-on.
+fn originals_row(ctx: &Rc<Ctx>, dialog: &adw::Dialog, group: &adw::PreferencesGroup) {
     let (n, bytes) = ctx.kept_originals();
     if n == 0 {
         return;
@@ -3819,7 +3839,7 @@ fn upgrade_dialog(
                 "Choose the songs to upgrade.".to_string()
             } else {
                 format!(
-                    "{} chosen, about {} to download. Each is replaced with YouTube Music’s 256 kbps version, when there is one of the same length.\n\nThey go {} at a time, a few seconds apart, with a {}-minute rest after each batch. Stop any time; songs already done stay done. Tags, lyrics and playlists stay, and the old files are kept until you remove them.",
+                    "{} chosen, about {} to download. Each is replaced with a better version, when there is one of the same length.\n\nThey go {} at a time, a few seconds apart, with a {}-minute rest after each batch. Stop any time; songs already done stay done. Tags, lyrics and playlists stay, and the old files are kept until you remove them.",
                     plural(chosen.len(), "song"),
                     glib::format_size(bytes),
                     upgrade::BATCH,
@@ -3922,7 +3942,7 @@ fn lyrics_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
 
     let synced = adw::PreferencesGroup::builder()
         .title("Synced lyrics")
-        .description("Lyrics stored in a song’s tags usually have no timing, so Raag guesses. lrclib.net, and YouTube Music when it’s on, have real timings for many songs.")
+        .description("Lyrics stored in a song’s tags usually have no timing, so Raag guesses. lrclib.net has real timings for many songs.")
         .build();
     let fix = adw::ActionRow::builder()
         .title("Fix lyrics for all songs")
@@ -3982,142 +4002,16 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .build();
     let offline = adw::SwitchRow::builder()
         .title("Work offline")
-        .subtitle("Nothing connects to the internet: no YouTube Music, no lyrics downloads")
+        .subtitle("Nothing connects to the internet")
         .active(ctx.offline())
         .build();
     mode.add(&offline);
     page.add(&mode);
 
-    let yt = adw::PreferencesGroup::builder()
-        .title("YouTube Music")
-        .description("Search, stream and download from YouTube Music, without an account. Sign in only if you want your own likes and playlists.")
-        .build();
-    let use_yt = adw::SwitchRow::builder()
-        .title("Use YouTube Music")
-        .active(ctx.pref_bool("youtube"))
-        .build();
-    yt.add(&use_yt);
-    let fast = adw::SwitchRow::builder()
-        .title("Faster song loading")
-        .subtitle("Load songs by a quicker route first. Turn this off if songs stop loading.")
-        .active(ctx.pref_bool("youtube-fast"))
-        .build();
-    let c = ctx.clone();
-    fast.connect_active_notify(move |r| c.set_pref_bool("youtube-fast", r.is_active()));
-    yt.add(&fast);
-    let photos = adw::SwitchRow::builder()
-        .title("Artist photos")
-        .subtitle("Look up photos of the artists in your library. Sends their names, without your account.")
-        .active(ctx.pref_bool("artist-photos"))
-        .build();
-    let c = ctx.clone();
-    photos.connect_active_notify(move |r| {
-        c.set_pref_bool("artist-photos", r.is_active());
-        c.retry_artist_pictures();
-    });
-    yt.add(&photos);
-    let signin = adw::SwitchRow::builder()
-        .title("Sign in with your account")
-        .subtitle("Your likes, playlists and Premium-quality downloads. The login is read from your browser when needed and kept in memory only, or from a cookies file you choose.")
-        .active(ctx.youtube_account())
-        .build();
-    yt.add(&signin);
-    let browsers: Rc<RefCell<Vec<crate::online::Browser>>> = Rc::default();
-    let browser = adw::ComboRow::builder().title("Sign in with").build();
-    // Filling the list moves its selection; that isn't the user choosing.
-    let filling = Rc::new(Cell::new(false));
-    let fill = {
-        let (c, browsers, browser, filling) = (
-            ctx.clone(),
-            browsers.clone(),
-            browser.clone(),
-            filling.clone(),
-        );
-        move || {
-            let all = crate::online::browsers();
-            let names: Vec<&str> = all.iter().map(|b| b.name.as_str()).collect();
-            filling.set(true);
-            browser.set_model(Some(&gtk::StringList::new(&names)));
-            if let Some(i) = c
-                .youtube_browser()
-                .and_then(|b| all.iter().position(|x| *x == b))
-            {
-                browser.set_selected(i as u32);
-            }
-            filling.set(false);
-            if all.is_empty() {
-                browser.set_subtitle("No browser Raag can read. Choose a cookies file below, or use Firefox, Chrome, Brave, Edge, Vivaldi, Opera, LibreWolf, Zen and others.");
-                browser.set_sensitive(false);
-            } else {
-                browser.set_subtitle("Be signed in to music.youtube.com there");
-                browser.set_sensitive(true);
-            }
-            *browsers.borrow_mut() = all;
-        }
-    };
-    fill();
-    yt.add(&browser);
-    // A cookies file: for a browser Raag can't read (one in a Flatpak, or
-    // any browser when Raag is a Flatpak).
-    let cookies = adw::ActionRow::builder().title("Cookies file").build();
-    let choose = gtk::Button::builder()
-        .label("Choose…")
-        .valign(gtk::Align::Center)
-        .build();
-    let forget = gtk::Button::builder()
-        .label("Remove")
-        .valign(gtk::Align::Center)
-        .build();
-    cookies.add_suffix(&forget);
-    cookies.add_suffix(&choose);
-    let cookies_shown = {
-        let (cookies, forget) = (cookies.clone(), forget.clone());
-        move || {
-            let saved = crate::online::cookies_file().is_file();
-            forget.set_visible(saved);
-            cookies.set_subtitle(if saved {
-                "Saved · Raag keeps a private copy. When YouTube signs it out, export a new one."
-            } else {
-                "Export one from music.youtube.com with a cookies.txt browser extension while signed in"
-            });
-        }
-    };
-    cookies_shown();
-    yt.add(&cookies);
-    let account = adw::ActionRow::builder().title("Account").build();
-    let check = gtk::Button::builder()
-        .label("Check")
-        .valign(gtk::Align::Center)
-        .build();
-    account.add_suffix(&check);
-    yt.add(&account);
-    // The browser, cookies and account rows only matter when signing in.
-    let account_rows = {
-        let (browser, cookies, account) = (browser.clone(), cookies.clone(), account.clone());
-        move |on: bool| {
-            browser.set_visible(on);
-            cookies.set_visible(on);
-            account.set_visible(on);
-        }
-    };
-    account_rows(ctx.youtube_account());
-    if !crate::online::available() {
-        use_yt.set_subtitle("Not set up yet. Run Raag’s install script again to add it");
-        use_yt.set_sensitive(false);
-        signin.set_visible(false);
-        account_rows(false);
-        fast.set_visible(false);
-        photos.set_visible(false);
-    }
-    if crate::online::available() {
-        yt.add(&tools_row(ctx));
-    }
-    page.add(&yt);
-
     let lyrics = adw::PreferencesGroup::builder().title("Lyrics").build();
     let lrc = adw::SwitchRow::builder()
         .title("Download synced lyrics")
-        .subtitle("Look up lyrics on lrclib.net, and on YouTube Music when it’s on, for songs that have none. Sends the song’s title, artist, album and length.")
+        .subtitle("Look up lyrics on lrclib.net for songs that have none. Sends the song’s title, artist, album and length.")
         .active(ctx.pref_bool("lyrics-online"))
         .build();
     let c = ctx.clone();
@@ -4133,185 +4027,278 @@ fn online_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     updates.add(&super::updates::automatic_row(ctx));
     page.add(&updates);
 
-    // Account status: asks YouTube Music only when "Check" is pressed or
-    // something changes, never just for opening Preferences.
-    let status: Rc<dyn Fn(bool)> = {
-        let (c, account, check) = (ctx.clone(), account.clone(), check.clone());
-        Rc::new(move |ask: bool| {
-            let idle = if c.offline() {
-                Some("Off while working offline")
-            } else if !c.pref_bool("youtube") {
-                Some("Off · Raag won’t connect to YouTube")
-            } else if c.ytm().is_none() {
-                Some("Couldn’t start YouTube Music")
-            } else if c.youtube_login().is_none() {
-                Some("Choose a browser or a cookies file")
-            } else {
-                None
-            };
-            check.set_sensitive(idle.is_none());
-            if let Some(text) = idle {
-                account.set_subtitle(text);
-                return;
+    let addons: Rc<Vec<AddonGroup>> = Rc::new(
+        crate::online::addon::installed()
+            .into_iter()
+            .map(|a| addon_group(ctx, a))
+            .collect(),
+    );
+    for a in addons.iter() {
+        page.add(&a.group);
+        // One at a time: turning one on turns the others off.
+        let (c, all) = (ctx.clone(), Rc::downgrade(&addons));
+        let id = a.id.clone();
+        a.switch.connect_active_notify(move |r| {
+            let current = c.prefs.string("addon");
+            if r.is_active() {
+                c.prefs.set_string("addon", &id);
+                // Another add-on's logins mean nothing to this one.
+                if current != id {
+                    c.prefs.set_string("addon-login", "");
+                }
+            } else if current == id {
+                c.prefs.set_string("addon", "");
             }
-            let login = c.youtube_browser();
-            let from_file = login
-                .as_ref()
-                .is_some_and(|b| b.key == crate::online::COOKIES_FILE);
-            let who = match login {
-                Some(_) if from_file => "your cookies file".to_string(),
-                Some(b) => b.name,
-                None => "your browser".into(),
+            c.restart_source();
+            for a in all.upgrade().iter().flat_map(|all| all.iter()) {
+                if a.id != id && r.is_active() {
+                    a.switch.set_active(false);
+                }
+                (a.show)();
+            }
+        });
+    }
+
+    let sync = {
+        let (c, lyrics, addons) = (ctx.clone(), lyrics.clone(), addons.clone());
+        move || {
+            lyrics.set_sensitive(!c.offline());
+            for a in addons.iter() {
+                a.group.set_sensitive(!c.offline());
+                (a.show)();
+            }
+        }
+    };
+    sync();
+    let c = ctx.clone();
+    offline.connect_active_notify(move |r| {
+        c.set_pref_bool("offline", r.is_active());
+        c.apply_online();
+        // "Let Raag Find Them" is there only when it can connect.
+        c.ui().np.lyrics.restyle(&c);
+        sync();
+    });
+    page
+}
+
+/// An installed add-on's part of Preferences → Online.
+struct AddonGroup {
+    id: String,
+    group: adw::PreferencesGroup,
+    switch: adw::SwitchRow,
+    /// Bring the rows in line with the settings.
+    show: Rc<dyn Fn()>,
+}
+
+fn addon_group(ctx: &Rc<Ctx>, addon: crate::online::Addon) -> AddonGroup {
+    let esc = |s: &str| glib::markup_escape_text(s).to_string();
+    let group = adw::PreferencesGroup::builder()
+        .title(esc(&addon.name))
+        .description(esc(&addon.about))
+        .build();
+    let on = {
+        let (c, id) = (ctx.clone(), addon.id.clone());
+        move || c.prefs.string("addon") == id
+    };
+    let switch = adw::SwitchRow::builder()
+        .title("Use this add-on")
+        .subtitle(
+            "You installed it; it isn’t part of Raag. It can do everything Raag can, so only use one you trust.",
+        )
+        .active(on())
+        .build();
+    group.add(&switch);
+
+    let photos = adw::SwitchRow::builder()
+        .title("Artist photos")
+        .subtitle("Look up photos of the artists in your library. Sends their names.")
+        .active(ctx.pref_bool("artist-photos"))
+        .build();
+    let c = ctx.clone();
+    photos.connect_active_notify(move |r| {
+        c.set_pref_bool("artist-photos", r.is_active());
+        c.retry_artist_pictures();
+    });
+    group.add(&photos);
+
+    let signin = adw::SwitchRow::builder()
+        .title("Sign in with your account")
+        .subtitle(esc(&addon.account_note))
+        .active(ctx.source_account())
+        .build();
+    group.add(&signin);
+    let login = adw::ComboRow::builder().title("Sign in with").build();
+    group.add(&login);
+    let account = adw::ActionRow::builder().title("Account").build();
+    let check = gtk::Button::builder()
+        .label("Check")
+        .valign(gtk::Align::Center)
+        .build();
+    account.add_suffix(&check);
+    group.add(&account);
+    let update = update_row(ctx, &addon);
+    group.add(&update.row);
+
+    // The logins the add-on offers. Filling the list moves its selection;
+    // that isn't the person choosing.
+    let logins: Rc<RefCell<Vec<crate::online::Login>>> = Rc::default();
+    let filling = Rc::new(Cell::new(false));
+    let fill: Rc<dyn Fn()> = {
+        let (c, a, logins, login, filling) = (
+            ctx.clone(),
+            addon.clone(),
+            logins.clone(),
+            login.clone(),
+            filling.clone(),
+        );
+        Rc::new(move || {
+            let launch = c.launch(a.clone());
+            let (c, logins, login, filling) =
+                (c.clone(), logins.clone(), login.clone(), filling.clone());
+            login.set_sensitive(false);
+            login.set_subtitle("Looking…");
+            glib::spawn_future_local(async move {
+                let found = gio::spawn_blocking(move || launch.logins()).await;
+                let all = match found {
+                    Ok(Ok(all)) => all,
+                    Ok(Err(e)) => {
+                        crate::log::warn(&format!("the add-on’s logins: {e}"));
+                        Vec::new()
+                    }
+                    Err(_) => Vec::new(),
+                };
+                let names: Vec<&str> = all.iter().map(|l| l.name.as_str()).collect();
+                filling.set(true);
+                login.set_model(Some(&gtk::StringList::new(&names)));
+                let chosen = c.prefs.string("addon-login");
+                if let Some(i) = all.iter().position(|l| l.key == chosen) {
+                    login.set_selected(i as u32);
+                }
+                filling.set(false);
+                login.set_sensitive(!all.is_empty());
+                login.set_subtitle(if all.is_empty() {
+                    "It found no login it can use"
+                } else {
+                    ""
+                });
+                *logins.borrow_mut() = all;
+            });
+        })
+    };
+
+    // Asks the add-on only when "Check" is pressed or the login changes,
+    // never just for opening Preferences.
+    let status: Rc<dyn Fn(bool)> = {
+        let (c, account, check, on) = (ctx.clone(), account.clone(), check.clone(), on.clone());
+        Rc::new(move |ask: bool| {
+            let source = c.source().filter(|_| on());
+            check.set_sensitive(source.is_some());
+            let Some(source) = source else {
+                account.set_subtitle("Not connected");
+                return;
             };
             if !ask {
-                account.set_subtitle(&format!("Using your login from {who}"));
+                account.set_subtitle("Not checked yet");
                 return;
             }
             account.set_subtitle("Checking…");
             check.set_sensitive(false);
-            let (c, account, check) = (c.clone(), account.clone(), check.clone());
+            let (account, check) = (account.clone(), check.clone());
             glib::spawn_future_local(async move {
-                let Some(ytm) = c.ytm() else { return };
-                let text = match ytm.playlists().await {
-                    Ok(p) => format!("Signed in with {who} · {}", plural(p.len() + 1, "playlist")),
-                    Err(e)
-                        if e.contains("ookie")
-                            || e.contains("sign")
-                            || e.contains("Sign")
-                            || e.contains("401")
-                            || e.contains("403") =>
-                    {
-                        if from_file {
-                            "Not signed in · the cookies file’s login has run out: export a new one"
-                                .to_string()
-                        } else {
-                            format!("Not signed in · open music.youtube.com in {who} and sign in")
-                        }
-                    }
-                    Err(e) => format!(
-                        "Couldn’t reach YouTube Music ({})",
-                        e.chars().take(80).collect::<String>()
-                    ),
+                let text = match source.playlists().await {
+                    Ok(p) => format!("Signed in · {}", plural(p.len() + 1, "playlist")),
+                    Err(e) => reason(&e),
                 };
                 account.set_subtitle(&glib::markup_escape_text(&text));
                 check.set_sensitive(true);
             });
         })
     };
-    status(false);
     let st = status.clone();
     check.connect_clicked(move |_| st(true));
 
-    let sync = {
-        let (c, yt, lyrics) = (ctx.clone(), yt.clone(), lyrics.clone());
-        move || {
-            yt.set_sensitive(!c.offline());
-            lyrics.set_sensitive(!c.offline());
-        }
+    let show: Rc<dyn Fn()> = {
+        let (c, a, on) = (ctx.clone(), addon.clone(), on.clone());
+        let (photos, signin, login, account) = (
+            photos.clone(),
+            signin.clone(),
+            login.clone(),
+            account.clone(),
+        );
+        let (fill, status) = (fill.clone(), status.clone());
+        let filled = Cell::new(false);
+        Rc::new(move || {
+            let (on, signed) = (on(), c.source_account());
+            photos.set_visible(on && a.can("photos"));
+            signin.set_visible(on && a.can("account"));
+            let account_on = on && signed && a.can("account");
+            login.set_visible(account_on);
+            account.set_visible(account_on);
+            // An add-on that's off isn't started, not even to ask it this.
+            update.show(on && a.can("update") && !c.offline());
+            if account_on && !c.offline() && !filled.replace(true) {
+                fill();
+            }
+            status(false);
+        })
     };
-    sync();
-    let (c, st, sy) = (ctx.clone(), status.clone(), sync.clone());
-    offline.connect_active_notify(move |r| {
-        c.set_pref_bool("offline", r.is_active());
-        c.apply_online();
-        // "Let Raag Find Them" is there only when it can connect.
-        c.ui().np.lyrics.restyle(&c);
-        sy();
-        st(false);
-    });
-    let (c, st) = (ctx.clone(), status.clone());
-    use_yt.connect_active_notify(move |r| {
-        c.set_pref_bool("youtube", r.is_active());
-        c.apply_online();
-        st(r.is_active());
-    });
-    let (c, st) = (ctx.clone(), status.clone());
+
+    let (c, sh) = (ctx.clone(), show.clone());
     signin.connect_active_notify(move |r| {
-        c.set_pref_bool("youtube-account", r.is_active());
-        account_rows(r.is_active());
-        c.restart_youtube();
-        st(r.is_active());
+        c.set_pref_bool("addon-account", r.is_active());
+        c.restart_source();
+        sh();
     });
-    let (c, st) = (ctx.clone(), status.clone());
-    browser.connect_selected_notify(move |r| {
+    let (c, st) = (ctx.clone(), status);
+    login.connect_selected_notify(move |r| {
         if filling.get() {
             return;
         }
-        if let Some(b) = browsers.borrow().get(r.selected() as usize) {
-            c.prefs.set_string("youtube-browser", &b.key);
-            c.restart_youtube();
+        if let Some(l) = logins.borrow().get(r.selected() as usize) {
+            c.prefs.set_string("addon-login", &l.key);
+            c.restart_source();
             st(true);
         }
     });
-    let fill = Rc::new(fill);
-    let cookies_shown = Rc::new(cookies_shown);
-    let (c, st, fl, cs, row) = (
-        ctx.clone(),
-        status.clone(),
-        fill.clone(),
-        cookies_shown.clone(),
-        cookies.clone(),
-    );
-    choose.connect_clicked(move |b| {
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Cookies Files"));
-        filter.add_pattern("*.txt");
-        let filters = gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
-        let fd = gtk::FileDialog::builder()
-            .title("Choose a Cookies File")
-            .filters(&filters)
-            .modal(true)
-            .build();
-        let win = b.root().and_downcast::<gtk::Window>();
-        let (c, st, fl, cs, row) = (c.clone(), st.clone(), fl.clone(), cs.clone(), row.clone());
-        fd.open(win.as_ref(), gio::Cancellable::NONE, move |res| {
-            let Some(path) = res.ok().and_then(|f| f.path()) else {
-                return;
-            };
-            glib::spawn_future_local(async move {
-                let saved =
-                    gio::spawn_blocking(move || crate::online::save_cookies_file(&path)).await;
-                match saved {
-                    Ok(Ok(_)) => {
-                        c.prefs
-                            .set_string("youtube-browser", crate::online::COOKIES_FILE);
-                        fl();
-                        cs();
-                        c.restart_youtube();
-                        st(true);
-                    }
-                    Ok(Err(e)) => row.set_subtitle(&glib::markup_escape_text(&e)),
-                    Err(_) => {}
-                }
-            });
-        });
-    });
-    let (c, st) = (ctx.clone(), status.clone());
-    forget.connect_clicked(move |_| {
-        crate::online::remove_cookies_file();
-        if c.prefs.string("youtube-browser") == crate::online::COOKIES_FILE {
-            c.prefs.set_string("youtube-browser", "");
-        }
-        fill();
-        cookies_shown();
-        c.restart_youtube();
-        st(false);
-    });
-    page
+    AddonGroup {
+        id: addon.id,
+        group,
+        switch,
+        show,
+    }
 }
 
-/// Preferences → Online → YouTube Tools: let the user fetch a newer yt-dlp
-/// when YouTube changes and no Raag update has arrived, and go back again.
-fn tools_row(ctx: &Rc<Ctx>) -> adw::ActionRow {
-    const WHAT: &str = "Update downloads yt-dlp from pypi.org and runs it";
+/// What went wrong, short, without the program's name for the error.
+fn reason(e: &str) -> String {
+    let why = e.split_once("Error: ").map_or(e, |(_, why)| why);
+    why.chars().take(140).collect()
+}
+
+/// "Update" for an add-on that can update itself, and the way back.
+struct UpdateRow {
+    row: adw::ActionRow,
+    version: Rc<dyn Fn()>,
+}
+
+impl UpdateRow {
+    fn show(&self, on: bool) {
+        if on && !self.row.is_visible() {
+            (self.version)();
+        }
+        self.row.set_visible(on);
+    }
+}
+
+fn update_row(ctx: &Rc<Ctx>, addon: &crate::online::Addon) -> UpdateRow {
+    let note = addon.update_note.clone();
     let row = adw::ActionRow::builder()
-        .title("YouTube tools")
-        .subtitle(WHAT)
+        .title("Update the add-on")
+        .subtitle(glib::markup_escape_text(&note))
+        .visible(false)
         .build();
-    let bundled = gtk::Button::builder()
-        .label("Use Bundled")
-        .tooltip_text("Go back to the version that came with Raag")
+    let back = gtk::Button::builder()
+        .label("Go Back")
+        .tooltip_text("Go back to the version it came with")
         .valign(gtk::Align::Center)
         .visible(false)
         .build();
@@ -4319,37 +4306,24 @@ fn tools_row(ctx: &Rc<Ctx>) -> adw::ActionRow {
         .label("Update")
         .valign(gtk::Align::Center)
         .build();
-    row.add_suffix(&bundled);
+    row.add_suffix(&back);
     row.add_suffix(&update);
-    let cache = ctx
-        .paths
-        .covers
-        .parent()
-        .unwrap_or(&ctx.paths.covers)
-        .to_path_buf();
-    // Asking the helper which version it has doesn't connect to anything.
-    let show: Rc<dyn Fn()> = {
-        let (row, bundled, cache) = (row.clone(), bundled.clone(), cache.clone());
+    let version: Rc<dyn Fn()> = {
+        let (c, a) = (ctx.clone(), addon.clone());
+        let (row, back) = (row.clone(), back.clone());
         Rc::new(move || {
-            let (row, bundled, cache) = (row.clone(), bundled.clone(), cache.clone());
+            let launch = c.launch(a.clone());
+            let (row, back, note) = (row.clone(), back.clone(), note.clone());
             glib::spawn_future_local(async move {
-                let found = gio::spawn_blocking(move || crate::online::tools_version(&cache)).await;
-                let Ok(Ok(tools)) = found else { return };
-                let from = if tools.downloaded {
-                    "downloaded"
-                } else {
-                    "came with Raag"
-                };
-                row.set_subtitle(&glib::markup_escape_text(&format!(
-                    "Version {}, {from}. {WHAT}.",
-                    tools.version
-                )));
-                bundled.set_visible(tools.downloaded);
+                let found = gio::spawn_blocking(move || launch.version()).await;
+                let Ok(Ok(v)) = found else { return };
+                let text = format!("Version {}. {note}", v.version);
+                row.set_subtitle(&glib::markup_escape_text(&text));
+                back.set_visible(v.updated);
             });
         })
     };
-    show();
-    let (c, sh) = (ctx.clone(), show.clone());
+    let (c, a, shown) = (ctx.clone(), addon.clone(), version.clone());
     update.connect_clicked(move |b| {
         // Said in Preferences while it's open (the window's toasts are
         // behind it).
@@ -4363,48 +4337,47 @@ fn tools_row(ctx: &Rc<Ctx>) -> adw::ActionRow {
                 None => c.ui().toast(text),
             }
         };
-        // Only while YouTube Music may connect.
-        if c.ytm().is_none() {
-            return say("Turn on YouTube Music and turn off Work Offline first");
-        }
         b.set_sensitive(false);
         b.set_label("Updating…");
-        let (c, sh, b, cache) = (c.clone(), sh.clone(), b.clone(), cache.clone());
+        let launch = c.launch(a.clone());
+        let (c, a, b, shown) = (c.clone(), a.clone(), b.clone(), shown.clone());
         glib::spawn_future_local(async move {
-            let done = gio::spawn_blocking(move || crate::online::update_tools(&cache)).await;
+            let done = gio::spawn_blocking(move || launch.update()).await;
             b.set_sensitive(true);
             b.set_label("Update");
             let text = match done {
                 Ok(Ok((version, true))) => {
-                    // The helpers start again with the new one.
-                    c.restart_youtube();
-                    sh();
-                    format!("Updated YouTube tools to {version}")
+                    // It starts again as the new one.
+                    c.restart_source();
+                    shown();
+                    format!("Updated {} to {version}", a.name)
                 }
-                Ok(Ok((version, false))) => format!("YouTube tools {version} are up to date"),
+                Ok(Ok((version, false))) => format!("{} {version} is up to date", a.name),
                 Ok(Err(e)) => {
-                    crate::log::warn(&format!("cannot update yt-dlp: {e}"));
-                    // Why, without the Python error's class name.
-                    let why = e.split_once("Error: ").map_or(e.as_str(), |(_, why)| why);
-                    let why: String = why.chars().take(100).collect();
-                    format!("Couldn’t update the YouTube tools: {why}")
+                    crate::log::warn(&format!("cannot update {}: {e}", a.name));
+                    format!("Couldn’t update {}: {}", a.name, reason(&e))
                 }
-                Err(_) => "Couldn’t update the YouTube tools".into(),
+                Err(_) => format!("Couldn’t update {}", a.name),
             };
             say(&text);
         });
     });
-    let (c, sh) = (ctx.clone(), show);
-    bundled.connect_clicked(move |_| {
-        match crate::online::use_bundled_tools(&crate::online::tools_dir()) {
-            Ok(()) => {
-                c.restart_youtube();
-                sh();
+    let (c, a, shown) = (ctx.clone(), addon.clone(), version.clone());
+    back.connect_clicked(move |_| {
+        let launch = c.launch(a.clone());
+        let (c, shown) = (c.clone(), shown.clone());
+        glib::spawn_future_local(async move {
+            match gio::spawn_blocking(move || launch.reset()).await {
+                Ok(Ok(())) => {
+                    c.restart_source();
+                    shown();
+                }
+                Ok(Err(e)) => crate::log::warn(&format!("cannot go back: {e}")),
+                Err(_) => {}
             }
-            Err(e) => crate::log::warn(&format!("cannot go back to the bundled yt-dlp: {e}")),
-        }
+        });
     });
-    row
+    UpdateRow { row, version }
 }
 
 fn sidebar_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {

@@ -1,6 +1,5 @@
-//! Upgrade Audio Quality (Preferences → Tidy Up): songs downloaded from
-//! YouTube Music at 128 kbps are replaced with its 256 kbps version, for
-//! Premium accounts. See `library::upgrade` for the rules; this is the
+//! Upgrade Audio Quality (Preferences → Tidy Up): songs downloaded
+//! from an add-on are replaced with a better version it has. See `library::upgrade` for the rules; this is the
 //! run: one song at a time, a pause between them, and the Stop button.
 
 use super::*;
@@ -19,12 +18,12 @@ impl Ctx {
 
     /// Why upgrading can't be done now, if it can't.
     pub fn upgrade_gate(&self) -> Result<(), &'static str> {
-        if !self.pref_bool("youtube") {
-            Err("Turn on YouTube Music first")
-        } else if self.offline() {
+        if self.offline() {
             Err("Turn off Work Offline first")
-        } else if self.youtube_login().is_none() {
-            Err("Sign in to YouTube Music with your Premium account first")
+        } else if !self.source_can("upgrade") {
+            Err("Turn on the add-on the songs came from first")
+        } else if !self.source_account() {
+            Err("Sign in to the add-on with your account first")
         } else {
             Ok(())
         }
@@ -67,14 +66,16 @@ impl Ctx {
         let cache = self.upgrade_cache();
         let temp = cache.join("upgrade-tmp");
         let cancel = cache.join("upgrade.cancel");
-        let helper = Ytm::start(&cache, self.youtube_login());
-        let ready = helper.is_some() && std::fs::create_dir_all(&temp).is_ok();
-        if !ready {
-            self.ui().toast("YouTube Music isn’t available");
+        let addon = self
+            .addon()
+            .filter(|_| std::fs::create_dir_all(&temp).is_ok());
+        let Some(addon) = addon else {
+            self.ui().toast("The add-on isn’t available");
             self.finish_tool();
             return;
-        }
-        let helper = helper.expect("checked");
+        };
+        let name = addon.name.clone();
+        let helper = Source::start(self.launch(addon));
         for f in std::fs::read_dir(&temp).into_iter().flatten().flatten() {
             let _ = std::fs::remove_file(f.path());
         }
@@ -112,15 +113,14 @@ impl Ctx {
                 match asked {
                     Ok(Upgrade::Cancelled) => break,
                     Ok(Upgrade::NothingBetter | Upgrade::OtherLength) => {
-                        crate::log::info(&format!("“{}”: nothing better on YouTube", c.title));
+                        crate::log::info(&format!("“{}”: nothing better", c.title));
                         ctx.db.note_upgrade_check(&c.video_id, now());
                         nothing += 1;
                         misses += 1;
                         if upgrade::account_lacks_it(upgraded, misses) {
-                            ended = Some(
-                                "YouTube offered no 256 kbps for these songs. Is the signed-in account on Premium?"
-                                    .into(),
-                            );
+                            ended = Some(format!(
+                                "{name} has nothing better for these songs. Does your account include its best quality?"
+                            ));
                             break;
                         }
                     }
@@ -136,7 +136,7 @@ impl Ctx {
                         .unwrap_or_else(|_| Err("the swap stopped unexpectedly".into()));
                         match swapped {
                             Ok(_) => {
-                                crate::log::info(&format!("upgraded “{}” to 256 kbps", c.title));
+                                crate::log::info(&format!("upgraded “{}”", c.title));
                                 upgraded += 1;
                             }
                             Err(e) => {
@@ -151,14 +151,14 @@ impl Ctx {
                         }
                     }
                     // A refusal, a login that no longer works, a block: never
-                    // push on and ask YouTube again.
+                    // push on and ask again.
                     Err(e) => {
                         crate::log::warn(&format!("upgrading “{}” stopped: {e}", c.title));
-                        ended = Some(format!("YouTube stopped the upgrade: {e}"));
+                        ended = Some(format!("{name} stopped the upgrade: {e}"));
                         break;
                     }
                 }
-                // Easy on YouTube: a few seconds between songs, a longer
+                // Easy on whoever it is: a few seconds between songs, a longer
                 // rest after each batch, and ready to stop all the while.
                 if i + 1 < total {
                     if (i + 1) % upgrade::BATCH == 0 {
@@ -202,10 +202,7 @@ impl Ctx {
             ctx.finish_tool();
             let mut msg = match upgraded {
                 0 => "No songs upgraded".to_string(),
-                n => format!(
-                    "{} upgraded to 256 kbps",
-                    crate::ui::widgets::plural(n, "song")
-                ),
+                n => format!("{} upgraded", crate::ui::widgets::plural(n, "song")),
             };
             if nothing > 0 {
                 msg.push_str(&format!(" · {nothing} had nothing better"));

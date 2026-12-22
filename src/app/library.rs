@@ -29,7 +29,7 @@ impl Ctx {
             self.rescan_queued.set(true);
             return;
         }
-        // Once: files first read before Raag knew to look for the YouTube
+        // Once: files first read before Raag knew to look for the web
         // link in downloads are read again (plays and playlists stay).
         if self.db.setting("index.links").is_none() {
             self.db.forget_index();

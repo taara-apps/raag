@@ -44,7 +44,7 @@ pub fn is_audio(path: &Path) -> bool {
         .is_some_and(|e| AUDIO_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// yt-dlp and browsers write to temp names first.
+/// Downloaders and browsers write to temp names first.
 pub fn is_partial(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let lower = name.to_ascii_lowercase();
@@ -261,7 +261,7 @@ fn traits(tag: &lofty::tag::Tag) -> (Option<String>, Option<String>, Option<u32>
     )
 }
 
-/// The YouTube link in an MP4's `©url` atom, as downloads write it. lofty's
+/// The ID in the web link in an MP4's `©url` atom, as downloads write it. lofty's
 /// generic tag leaves that atom out, so it's read from the file's own list.
 pub(crate) fn mp4_source(path: &Path, tagged: &lofty::file::TaggedFile) -> Option<String> {
     use lofty::config::ParseOptions;
@@ -274,7 +274,7 @@ pub(crate) fn mp4_source(path: &Path, tagged: &lofty::file::TaggedFile) -> Optio
     let mp4 = Mp4File::read_from(&mut file, opts).ok()?;
     let atom = mp4.ilst()?.get(&AtomIdent::Fourcc(*b"\xa9url"))?;
     atom.data().find_map(|d| match d {
-        AtomData::UTF8(text) | AtomData::UTF16(text) => names::youtube_id(text),
+        AtomData::UTF8(text) | AtomData::UTF16(text) => names::link_id(text),
         _ => None,
     })
 }
@@ -320,7 +320,7 @@ fn read_track(
             .filter(|l| !l.trim().is_empty());
         row.source_id = tag
             .items()
-            .find_map(|it| it.value().text().and_then(names::youtube_id))
+            .find_map(|it| it.value().text().and_then(names::link_id))
             .or_else(|| mp4_source(path, &tagged));
         (row.genre, row.mood, row.bpm, row.language) = traits(tag);
         picture = tag
@@ -685,7 +685,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_youtube_link_of_a_download() {
+    fn reads_the_link_of_a_download() {
         use lofty::mp4::{Atom, AtomData, AtomIdent, Ilst};
         let dir = std::env::temp_dir().join(format!("raag-link-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -704,7 +704,7 @@ mod tests {
         let mut ilst = Ilst::new();
         ilst.insert(Atom::new(
             AtomIdent::Fourcc(*b"\xa9url"),
-            AtomData::UTF8("https://music.youtube.com/watch?v=ufCaQrNCUC4".into()),
+            AtomData::UTF8("https://music.example.com/watch?v=ufCaQrNCUC4".into()),
         ));
         ilst.save_to_path(&song, lofty::config::WriteOptions::default())
             .unwrap();

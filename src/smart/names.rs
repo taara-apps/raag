@@ -320,20 +320,19 @@ pub fn join_artists(names: &[String]) -> String {
     }
 }
 
-/// Pulls a YouTube video ID out of any text (URL tags, comments).
-pub fn youtube_id(text: &str) -> Option<String> {
-    for marker in ["watch?v=", "youtu.be/", "/shorts/"] {
-        if let Some(i) = text.find(marker) {
-            let id: String = text[i + marker.len()..]
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-                .collect();
-            if id.len() == 11 {
-                return Some(id);
-            }
-        }
-    }
-    None
+/// The song's ID in the web link a download carries in its tags: the `v` of
+/// `https://…?v=ID`.
+pub fn link_id(text: &str) -> Option<String> {
+    let at = text.find("://")?;
+    let query = &text[at..][text[at..].find('?')?..];
+    let v = query[1..]
+        .split(['&', '#', ' '])
+        .find_map(|p| p.strip_prefix("v="))?;
+    let id: String = v
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    (8..=64).contains(&id.len()).then_some(id)
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -344,7 +343,7 @@ pub struct PathGuess {
 }
 
 /// Best guess for files with no tags: "01 - Artist - Title.mp3" or the
-/// yt-dlp layout "<root>/Artist/Album/01 Title.m4a".
+/// usual layout "<root>/Artist/Album/01 Title.m4a".
 pub fn guess_from_path(path: &Path, root: &Path) -> PathGuess {
     let stem = path
         .file_stem()
@@ -497,11 +496,19 @@ mod tests {
     }
 
     #[test]
-    fn yt_id() {
+    fn ids_in_links() {
+        let id = |t: &str| link_id(t);
         assert_eq!(
-            youtube_id("https://music.youtube.com/watch?v=ufCaQrNCUC4").as_deref(),
+            id("https://music.example.com/watch?v=ufCaQrNCUC4").as_deref(),
             Some("ufCaQrNCUC4")
         );
+        assert_eq!(
+            id("from https://example.com/watch?list=x&v=ab_cd-ef12#t").as_deref(),
+            Some("ab_cd-ef12")
+        );
+        assert_eq!(id("https://example.com/album/12"), None);
+        assert_eq!(id("https://example.com/?v=1"), None);
+        assert_eq!(id("what about v=abcdefghijk"), None);
     }
 
     #[test]

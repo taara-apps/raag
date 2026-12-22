@@ -1,5 +1,5 @@
 //! Pictures of artists: one the person chose, else `artist.jpg` from the
-//! music folders, else YouTube Music's (when it's on), else the cover of one
+//! music folders, else the add-on's (when one is on), else the cover of one
 //! of their songs. Looked up once for artists that come on screen, one at a
 //! time in the background, and remembered.
 
@@ -14,7 +14,7 @@ use crate::ui::ground::Ground;
 
 /// Ask again for an artist without a picture after this long (seconds).
 const ASK_AGAIN: i64 = 30 * 86_400;
-/// After YouTube Music couldn't be reached, leave it alone this long.
+/// After the add-on couldn't be reached, leave it alone this long.
 const WAIT: i64 = 600;
 
 /// Shows an artist's picture anew, if its widget still shows that artist.
@@ -177,10 +177,10 @@ impl Ctx {
         }
     }
 
-    /// Whether YouTube Music may be asked for artists' pictures.
+    /// Whether an add-on may be asked for artists' pictures.
     fn artist_pictures_online(&self) -> bool {
         self.pref_bool("artist-photos")
-            && self.ytm().is_some()
+            && self.source_can("photos")
             && now() > self.artist_pictures.quiet_until.get()
     }
 
@@ -210,7 +210,7 @@ impl Ctx {
         });
     }
 
-    /// YouTube Music was turned on or off: artists may be looked up again,
+    /// An add-on was turned on or off: artists may be looked up again,
     /// those on screen right away.
     pub(crate) fn retry_artist_pictures(self: &Rc<Self>) {
         self.artist_pictures.tried.borrow_mut().clear();
@@ -249,17 +249,17 @@ impl Ctx {
         let found = match local {
             Some(k) => Some(k),
             None if !online => {
-                // Until YouTube Music is turned on (see `apply_online`).
+                // Until an add-on is turned on (see `apply_online`).
                 self.artist_pictures.tried.borrow_mut().insert(key);
                 return;
             }
             None => {
-                let Some(ytm) = self.ytm() else { return };
-                match ytm.artist_photo(name).await {
+                let Some(source) = self.source() else { return };
+                match source.artist_photo(name).await {
                     Ok(Some(url)) => {
                         let dir = self.paths.covers.clone();
-                        let got = gio::spawn_blocking(move || online::fetch_cover(&url, &dir));
-                        got.await.ok().flatten().map(|c| c.0)
+                        let got = source.all_covers(vec![url], dir).await;
+                        got.into_iter().find_map(|(_, c)| c).map(|c| c.0)
                     }
                     Ok(None) => None,
                     Err(e) => {
@@ -388,15 +388,16 @@ impl Ctx {
             }
             let toast = if ctx.artist_pictures_online() {
                 adw::Toast::new(&glib::markup_escape_text(&format!(
-                    "No photo of “{name}” on YouTube Music"
+                    "No photo of “{name}” on {}",
+                    ctx.source_name()
                 )))
             } else if failed {
-                adw::Toast::new("YouTube Music didn’t answer. Try again later")
+                adw::Toast::new("The add-on didn’t answer. Try again later")
             } else {
                 let why = if ctx.pref_bool("offline") {
-                    "Photos need Work Offline off and YouTube Music on"
-                } else if ctx.ytm().is_none() {
-                    "Photos need YouTube Music on"
+                    "Looking for photos needs Work Offline off and an add-on that has them"
+                } else if !ctx.source_can("photos") {
+                    "Looking for photos needs an add-on that has them"
                 } else {
                     "Artist Photos is off"
                 };

@@ -1,5 +1,5 @@
 //! The sidebar (Sidebar guide): Library (Home, Mixes, Songs, Albums, Artists,
-//! Favourites) and Playlists (yours, then YouTube Music's when it's on). It's
+//! Favourites) and Playlists (yours, then an add-on's when one is on). It's
 //! the way between sections; the header shows the section's name. Sections
 //! and counts can be hidden in Preferences. The sidebar's header, with the
 //! app name and New Playlist, is in data/ui/window.blp.
@@ -35,7 +35,7 @@ pub const PARTS: [(&str, &str); 9] = [
     ("artists", "Artists"),
     ("favs", "Favourites"),
     ("own", "Your playlists"),
-    ("youtube", "YouTube Music playlists"),
+    ("addon", "Playlists from your add-on"),
     ("counts", "Song counts"),
 ];
 
@@ -73,10 +73,10 @@ pub struct Sidebar {
     /// Playlists you made.
     own: gtk::ListBox,
     own_ids: RefCell<Vec<i64>>,
-    /// YouTube Music: Liked Songs and the account's playlists.
-    youtube: gtk::ListBox,
-    yt_ids: RefCell<Vec<String>>,
-    has_youtube: Cell<bool>,
+    /// From the add-on: Liked Songs and the account's playlists.
+    from_addon: gtk::ListBox,
+    addon_ids: RefCell<Vec<String>>,
+    has_addon: Cell<bool>,
     /// Phones: the one part showing (the bar at the bottom picks it).
     part: Cell<Option<Part>>,
 }
@@ -94,7 +94,7 @@ impl Sidebar {
                 .css_classes(["navigation-sidebar"])
                 .build()
         };
-        let (nav, own, youtube, more) = (list(), list(), list(), list());
+        let (nav, own, from_addon, more) = (list(), list(), list(), list());
         let lib_head = label("Library", &["sidebar-heading", "dim-label"]);
         let pl_head = label("Playlists", &["sidebar-heading", "dim-label"]);
         let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -105,7 +105,7 @@ impl Sidebar {
             nav.upcast_ref(),
             pl_head.upcast_ref(),
             own.upcast_ref(),
-            youtube.upcast_ref(),
+            from_addon.upcast_ref(),
             more.upcast_ref(),
         ] {
             col.append(w);
@@ -142,9 +142,9 @@ impl Sidebar {
             pl_head,
             own,
             own_ids: RefCell::default(),
-            youtube,
-            yt_ids: RefCell::default(),
-            has_youtube: Cell::new(false),
+            from_addon,
+            addon_ids: RefCell::default(),
+            has_addon: Cell::new(false),
             part: Cell::new(None),
         });
         for (key, name, icon_name) in SECTIONS {
@@ -173,10 +173,14 @@ impl Sidebar {
             }
         });
         let (c, s) = (ctx.clone(), Rc::downgrade(&sb));
-        sb.youtube.connect_row_activated(move |_, row| {
+        sb.from_addon.connect_row_activated(move |_, row| {
             let Some(s) = s.upgrade() else { return };
-            s.unselect_except(&s.youtube);
-            let id = s.yt_ids.borrow().get(row.index().max(0) as usize).cloned();
+            s.unselect_except(&s.from_addon);
+            let id = s
+                .addon_ids
+                .borrow()
+                .get(row.index().max(0) as usize)
+                .cloned();
             if let Some(id) = id {
                 c.ui().show_online_playlist(&c, &id, true);
             }
@@ -187,13 +191,13 @@ impl Sidebar {
 
     /// Nothing here is where you are (searching).
     pub fn unselect(&self) {
-        for l in [&self.nav, &self.own, &self.youtube] {
+        for l in [&self.nav, &self.own, &self.from_addon] {
             l.unselect_all();
         }
     }
 
     fn unselect_except(&self, keep: &gtk::ListBox) {
-        for l in [&self.nav, &self.own, &self.youtube] {
+        for l in [&self.nav, &self.own, &self.from_addon] {
             if l != keep {
                 l.unselect_all();
             }
@@ -220,7 +224,7 @@ impl Sidebar {
 
     /// The page showing is one of the playlists.
     pub fn on_playlist(&self) -> bool {
-        self.own.selected_row().is_some() || self.youtube.selected_row().is_some()
+        self.own.selected_row().is_some() || self.from_addon.selected_row().is_some()
     }
 
     pub fn part(&self) -> Option<Part> {
@@ -242,9 +246,9 @@ impl Sidebar {
         self.more.set_visible(part == Some(Part::Library));
         let own = lists && shows(ctx, "own") && !self.own_ids.borrow().is_empty();
         self.own.set_visible(own);
-        let yt = lists && shows(ctx, "youtube") && self.has_youtube.get();
-        self.youtube.set_visible(yt);
-        self.pl_head.set_visible((own || yt) && part.is_none());
+        let addon = lists && shows(ctx, "addon") && self.has_addon.get();
+        self.from_addon.set_visible(addon);
+        self.pl_head.set_visible((own || addon) && part.is_none());
     }
 
     /// Counts next to Songs, Albums, Artists and Favourites.
@@ -324,38 +328,38 @@ impl Sidebar {
     }
 
     /// Liked Songs plus the account's playlists.
-    pub fn set_youtube(&self, ctx: &Rc<Ctx>, playlists: &[crate::online::PlaylistRef]) {
-        self.youtube.remove_all();
+    pub fn set_addon(&self, ctx: &Rc<Ctx>, playlists: &[crate::online::PlaylistRef]) {
+        self.from_addon.remove_all();
         let mut ids = vec!["LM".to_string()];
-        self.youtube
+        self.from_addon
             .append(&row(icon("starred-symbolic"), "Liked Songs", None));
         for p in playlists {
             ids.push(p.id.clone());
-            self.youtube
+            self.from_addon
                 .append(&row(icon("view-list-symbolic"), &p.title, None));
         }
-        *self.yt_ids.borrow_mut() = ids;
-        self.has_youtube.set(true);
+        *self.addon_ids.borrow_mut() = ids;
+        self.has_addon.set(true);
         self.update_sections(ctx);
     }
 
-    pub fn has_youtube(&self) -> bool {
-        self.has_youtube.get()
+    pub fn has_addon(&self) -> bool {
+        self.has_addon.get()
     }
 
-    pub fn clear_youtube(&self, ctx: &Ctx) {
-        self.youtube.remove_all();
-        self.yt_ids.borrow_mut().clear();
-        self.has_youtube.set(false);
+    pub fn clear_addon(&self, ctx: &Ctx) {
+        self.from_addon.remove_all();
+        self.addon_ids.borrow_mut().clear();
+        self.has_addon.set(false);
         self.update_sections(ctx);
     }
 
-    pub fn select_youtube(&self, id: &str) {
-        self.unselect_except(&self.youtube);
-        let idx = self.yt_ids.borrow().iter().position(|m| m == id);
-        match idx.and_then(|i| self.youtube.row_at_index(i as i32)) {
-            Some(row) => self.youtube.select_row(Some(&row)),
-            None => self.youtube.unselect_all(),
+    pub fn select_addon(&self, id: &str) {
+        self.unselect_except(&self.from_addon);
+        let idx = self.addon_ids.borrow().iter().position(|m| m == id);
+        match idx.and_then(|i| self.from_addon.row_at_index(i as i32)) {
+            Some(row) => self.from_addon.select_row(Some(&row)),
+            None => self.from_addon.unselect_all(),
         }
     }
 }

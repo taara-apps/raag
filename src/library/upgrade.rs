@@ -1,9 +1,8 @@
-//! Upgrading songs downloaded from YouTube Music to its best quality
-//! (256 kbps AAC, what Premium offers), the one time Raag changes a song's
-//! audio. It only ever happens from Preferences → Tidy Up, after showing
-//! the songs, and with care:
+//! Upgrading songs downloaded from an add-on to a better version it has, the
+//! one time Raag changes a song's audio. It only ever happens from
+//! Preferences → Tidy Up, after showing the songs, and with care:
 //!
-//! - which songs: `.m4a` files that came from YouTube Music (they say so
+//! - which songs: `.m4a` files that came from an add-on (they say so
 //!   in their `©url` tag) and sit under [`ENOUGH_KBPS`]; anything already
 //!   good is never looked up, so costs no request;
 //! - what replaces them is checked first (a song of the same length, at
@@ -25,7 +24,7 @@ use super::Track;
 
 /// A song at this bitrate or more is left alone, and never looked up.
 pub const ENOUGH_KBPS: u32 = 200;
-/// What YouTube Music's best audio comes to, for the estimate of data.
+/// What better audio usually comes to, for the estimate of data.
 pub const BEST_KBPS: u64 = 256;
 /// A run goes in batches of this many songs...
 pub const BATCH: usize = 25;
@@ -85,7 +84,7 @@ pub fn candidates<'a>(
 }
 
 /// After this many songs in a row with no better version, and none
-/// upgraded, the account is taken not to have it (no Premium): stop.
+/// upgraded, the account is taken not to have it (another plan, say): stop.
 pub const GIVE_UP_AFTER: usize = 5;
 
 /// Whether to stop a run: it has found nothing better `misses` times in a
@@ -349,7 +348,7 @@ mod tests {
         ilst.insert(text(b"\xa9too", "an encoder"));
         ilst.insert(text(
             b"\xa9url",
-            "https://music.youtube.com/watch?v=ufCaQrNCUC4",
+            "https://music.example.com/watch?v=ufCaQrNCUC4",
         ));
         ilst.save_to_path(&path, WriteOptions::default()).unwrap();
         let length = lofty::read_from_path(&path)
@@ -489,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_only_low_quality_songs_from_youtube_not_looked_up_lately() {
+    fn picks_only_low_quality_songs_from_an_add_on_not_looked_up_lately() {
         let lib = super::super::Library::build(vec![
             row(1, "/m/a.m4a", 128, Some("aaaaaaaaaaa")),
             row(2, "/m/b.m4a", 256, Some("bbbbbbbbbbb")),

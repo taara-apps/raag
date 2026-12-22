@@ -78,11 +78,11 @@ pub fn choose(ctx: &Rc<Ctx>, name: &str) -> Option<adw::Dialog> {
         i.add_css_class("way");
         i
     };
-    let online = ctx.pref_bool("artist-photos") && ctx.ytm().is_some();
+    let online = ctx.pref_bool("artist-photos") && ctx.source_can("photos");
     let (_, automatic) = way(
         "Automatic",
         if online {
-            "Their artist.jpg in your music folders, or their photo on YouTube Music"
+            "Their artist.jpg in your music folders, or their photo from your add-on"
         } else {
             "Their artist.jpg in your music folders, or a song’s cover"
         },

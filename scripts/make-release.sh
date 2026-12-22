@@ -4,7 +4,11 @@
 #   raag-<version>.tar.gz                  the source, from the last commit
 #   raag-<version>-<arch>-linux.tar.gz     the ready-built app, with
 #                                          install.sh and uninstall.sh
-#   SHA256SUMS                             checksums of both
+#   raag-<version>-<arch>.rpm              for Fedora
+#   raag-<version>-<arch>.deb              for Ubuntu and Debian
+#   raag-<version>.flatpak                 for everything else
+#   raag-<version>-sizes.json              what Check for Updates reads
+#   SHA256SUMS                             checksums of all of them
 #
 #   scripts/make-release.sh [folder]       (default: ../releases)
 #
@@ -13,7 +17,11 @@
 #
 # With podman, the app is built from the source tarball in a clean Fedora 43
 # container: the oldest glibc (2.42) of the distros Raag supports, so the
-# build runs on all of them. Set RAAG_BUILD_IMAGE to use another image.
+# build runs on all of them. Set RAAG_BUILD_IMAGE to use another image. The
+# RPM and the deb are packed there too, around the same program. Without
+# podman there are no packages, and without flatpak-builder no Flatpak.
+#
+# scripts/check-packages.sh tries the packages out on clean systems.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,7 +29,8 @@ id=io.github.taara_apps.Raag
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 out="$(realpath -m "${1:-../releases}")/$version"
 
-if [ -n "$(git status --porcelain)" ]; then
+# Files git doesn't know can't end up in a release: it's made from the commit.
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "Commit your changes first: the source tarball is made from the last commit." >&2
   exit 1
 fi
@@ -45,7 +54,11 @@ tarball() { tar --sort=name --mtime="$when" --owner=0 --group=0 --numeric-owner 
 echo "Packing the source…"
 git archive --format=tar --prefix="raag-$version/" HEAD | gzip -n -9 > "$out/raag-$version.tar.gz"
 
-stage=$(mktemp -d)
+# Not /tmp: that's memory on many systems, and a build takes a few GB. Beside
+# the Flatpak's downloads, which have to be on the same disk as its build.
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/raag-release"
+mkdir -p "$cache"
+stage=$(mktemp -d -p "$cache")
 trap 'rm -rf "$stage"' EXIT
 # Neutral paths in panic messages instead of the builder's home folder.
 # Separated by 0x1f (CARGO_ENCODED_RUSTFLAGS), so a folder name with a space is fine.
@@ -55,15 +68,19 @@ image="${RAAG_BUILD_IMAGE:-registry.fedoraproject.org/fedora:43}"
 if command -v podman >/dev/null 2>&1; then
   echo "Building the app in $image (a few minutes)…"
   mkdir "$stage/build"
+  # Kept afterwards (raag-build), so the next release starts quicker.
+  podman build -q -t raag-build - >/dev/null <<EOF
+FROM $image
+RUN dnf install -y -q gcc rust cargo blueprint-compiler gtk4-devel libadwaita-devel gstreamer1-devel glib2 cmake python3 rpm-build dpkg >/tmp/dnf.log 2>&1 || { tail -20 /tmp/dnf.log; exit 1; }
+EOF
   podman run --rm --security-opt label=disable \
     -v "$out/raag-$version.tar.gz:/src.tar.gz:ro" -v "$stage/build:/out" \
-    -e CARGO_ENCODED_RUSTFLAGS="$remap" "$image" bash -c '
+    -e CARGO_ENCODED_RUSTFLAGS="$remap" raag-build bash -c '
       set -e
-      dnf install -y -q gcc rust cargo blueprint-compiler gtk4-devel libadwaita-devel gstreamer1-devel glib2 >/tmp/dnf.log 2>&1 \
-        || { tail -20 /tmp/dnf.log; exit 1; }
       mkdir /build && tar xzf /src.tar.gz -C /build --strip-components=1 && cd /build
       cargo build --release --locked --quiet
-      cp target/release/raag /out/raag'
+      cp target/release/raag /out/raag
+      python3 build-aux/packages/youtube-tools.py /out/tools'
   app="$stage/build/raag"
 else
   echo "podman isn't installed: building here. This build only runs on systems with" >&2
@@ -94,12 +111,60 @@ install -Dm644 README.md "$d/README.md"
 install -Dm644 COPYING "$d/COPYING"
 tarball "$stage" "$name" "$out/$name.tar.gz"
 
-# What the app's Check for Updates reads to tell people how much room the
-# new version takes: the program file, for the ready-built download and for
-# a source build (about the same). Add "flatpak": <bytes of the app's files>
-# by hand when publishing the Flatpak.
-printf '{"release": %s, "source": %s}\n' "$(stat -c %s "$d/raag")" "$(stat -c %s "$d/raag")" > "$out/raag-$version-sizes.json"
+sizes="\"release\": $(stat -c %s "$d/raag"), \"source\": $(stat -c %s "$d/raag")"
 
-(cd "$out" && sha256sum "raag-$version.tar.gz" "$name.tar.gz" "raag-$version-sizes.json" > SHA256SUMS)
+if [ -d "$stage/build/tools" ]; then
+  echo "Packing the RPM and the deb…"
+  t="$stage/tree"
+  install -Dm755 "$app" "$t/usr/bin/raag"
+  mkdir -p "$t/usr/lib/raag"
+  cp -r "$stage/build/tools/." "$t/usr/lib/raag/"
+  cp -r "$d/share" "$t/usr/share"
+  sed -i "s|@BINDIR@|/usr/bin|g" "$t/usr/share/dbus-1/services/$id.service"
+  chmod -R u=rwX,go=rX "$t"
+  chmod 755 "$t/usr/lib/raag/bin/qjs"
+  sizes="$sizes, \"package\": $(($(stat -c %s "$app") + $(find "$t/usr/lib/raag" -type f -printf '%s\n' | awk '{n += $1} END {print n}')))"
+  mkdir "$stage/packages"
+  podman run --rm --network none --security-opt label=disable \
+    -v "$t:/tree:ro" -v "$PWD/build-aux/packages:/aux:ro" -v "$PWD/COPYING:/COPYING:ro" -v "$stage/packages:/out" \
+    -e VERSION="$version" -e SOURCE_DATE_EPOCH="${when#@}" raag-build bash -c '
+      set -e
+      cp -r /tree /rpm && echo rpm > /rpm/usr/lib/raag/package
+      install -Dm644 /COPYING /rpm/usr/share/licenses/raag/COPYING
+      rpmbuild -bb --quiet --define "raag_version $VERSION" --define "raag_tree /rpm" --define "_topdir /rpmbuild" /aux/raag.spec
+      cp /rpmbuild/RPMS/*/raag-*.rpm "/out/raag-$VERSION-$(uname -m).rpm"
+
+      cp -r /tree /deb && echo deb > /deb/usr/lib/raag/package
+      mkdir -p /deb/DEBIAN /deb/usr/share/doc/raag
+      { echo "Raag, https://github.com/taara-apps/raag"; echo; echo "GPL-3.0-or-later. The full text is in /usr/share/common-licenses/GPL-3."
+        echo "The licences of the tools in /usr/lib/raag are beside them."; } > /deb/usr/share/doc/raag/copyright
+      case $(uname -m) in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+      sed "s|@VERSION@|$VERSION|; s|@ARCH@|$arch|; s|@SIZE@|$(du -sk /deb/usr | cut -f1)|" /aux/control.in > /deb/DEBIAN/control
+      (cd /deb && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+      find /deb -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+      dpkg-deb --root-owner-group -Zxz -b /deb "/out/raag-$VERSION-$(uname -m).deb" >/dev/null'
+  cp "$stage/packages/"* "$out/"
+fi
+
+if command -v flatpak-builder >/dev/null 2>&1; then
+  echo "Building the Flatpak (a few minutes)…"
+  mkdir "$stage/source"
+  tar xzf "$out/raag-$version.tar.gz" -C "$stage/source" --strip-components=1
+  # Offline, from the crates listed in cargo-sources.json, as Flathub does.
+  flatpak-builder --user --force-clean --disable-rofiles-fuse --state-dir="$cache/flatpak" \
+    --repo="$stage/repo" "$stage/flatpak" "$stage/source/build-aux/$id.local.json" > "$stage/flatpak.log" 2>&1 \
+    || { tail -40 "$stage/flatpak.log"; exit 1; }
+  scripts/check-flatpak.sh "$stage/flatpak"
+  sizes="$sizes, \"flatpak\": $(find "$stage/flatpak/files" -type f -printf '%s\n' | awk '{n += $1} END {print n}')"
+  # The runtime comes from Flathub, also where it isn't set up yet.
+  flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+    "$stage/repo" "$out/raag-$version.flatpak" "$id"
+fi
+
+# What the app's Check for Updates reads to tell people how much room the
+# new version takes, for each kind of install.
+printf '{%s}\n' "$sizes" > "$out/raag-$version-sizes.json"
+
+(cd "$out" && sha256sum raag-* > SHA256SUMS)
 echo "Done: $out"
 ls -l "$out"

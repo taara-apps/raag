@@ -84,13 +84,29 @@ free and open source under the GNU General Public License, version 3 or later
 
 ## Install and run
 
-There are two ways to get Raag: download the ready-built app, or build it
-from source. Either way it needs a distro with GNOME 49 or later (see the
-table below).
+The downloads are on the
+[Releases page](https://github.com/taara-apps/raag/releases), for x86_64
+computers.
 
-### Ready-built (x86_64)
+| You have | Get | Then, in your Downloads folder |
+| --- | --- | --- |
+| Fedora 43 or later | `raag-<version>-x86_64.rpm` | `sudo dnf install ./raag-*.rpm` |
+| Ubuntu 26.04 or later, Debian testing | `raag-<version>-x86_64.deb` | `sudo apt install ./raag-*.deb` |
+| Any other distro, or an older one | `raag-<version>.flatpak` | `flatpak install ./raag-*.flatpak` |
 
-Download `raag-<version>-x86_64-linux.tar.gz` from the
+Opening the file in Software works too. Everything Raag needs comes with it
+or is installed along with it, YouTube Music's tools included;
+[the whole list](build-aux/packages/DEPENDENCIES.md) says what each part is
+for. On a system that's too old, the RPM and the deb say so and change
+nothing: take the Flatpak there.
+
+If you installed Raag into your home folder before, remove that one first
+with its `uninstall.sh` (your library stays). Otherwise the icon keeps
+opening the old one.
+
+### In your home folder, without sudo
+
+This needs a distro with GNOME 49 or later (see the table below). Download `raag-<version>-x86_64-linux.tar.gz` from the
 [Releases page](https://github.com/taara-apps/raag/releases), then:
 
 ```sh
@@ -229,8 +245,8 @@ To update, pull the latest code and run `./scripts/install-local.sh` again.
 Raag can also tell you when a newer version is out: main menu → Check for
 Updates…. It says it is about to connect to GitHub and waits for your yes,
 then shows what's new, how big the download is and how the disk space
-changes, and how to update the way you installed it. It never downloads or
-installs anything itself.
+changes, and how to update the way you installed it. Only a copy installed
+in your home folder can update itself, when you press Download and Install.
 Your library and settings carry over.
 
 ### Uninstall
@@ -292,9 +308,8 @@ The principles every Taara app follows:
 
 The identity is three colours from the GNOME palette: **night**, **star**
 (gold) and **ember** (orange). They appear in the icons and the app's
-metadata, never hardcoded in the interface. Every app icon shares one ink tile
-and one touch of Taara gold. Raag's mark is sound bars that fade from loud to
-quiet, shaped like a play button, with the loudest bar in gold.
+metadata. Raag's icon is a guitar leaning into its tile, with a star where the
+sound comes out.
 
 Writing follows the same calm voice: short sentences, plain words, no
 exclamation marks, and GNOME's capitalisation rules.
@@ -396,7 +411,8 @@ That keeps the window responsive without locks around shared state.
 **YouTube Music** (`src/online/`, `data/ytmusic_helper.py`)
 
 - Raag runs a small Python helper with `ytmusicapi` and `yt-dlp`. In the
-  Flatpak they're bundled, with QuickJS for YouTube's JavaScript challenges;
+  Flatpak they're bundled, with QuickJS for YouTube's JavaScript challenges,
+  and the RPM and deb bring the same in `/usr/lib/raag`;
   elsewhere the helper uses the private Python environment the install scripts
   make in `~/.local/share/raag/youtube-env` (with Deno), or else the Python of
   your own gytmdl install.
@@ -443,7 +459,7 @@ There is no telemetry, no account with Raag, and no server of its own.
 ## YouTube Music
 
 Search all of YouTube Music, stream it and download what you want to keep.
-The Flatpak has everything this needs. The install scripts (`install.sh` in a
+The Flatpak, the RPM and the deb have everything this needs. The install scripts (`install.sh` in a
 release, `scripts/install-local.sh` from source) set it all up for you in
 `~/.local/share/raag/youtube-env`: `ytmusicapi`, `yt-dlp` and Deno for
 YouTube's JavaScript challenges, about 140 MB, nothing outside that folder.
@@ -511,9 +527,12 @@ Debugging and measuring:
    notes to `data/io.github.taara_apps.Raag.metainfo.xml`.
 2. Commit, then run `scripts/make-release.sh`. It tests, builds and writes
    the source tarball, the ready-built app (with `install.sh` and
-   `uninstall.sh`) and `SHA256SUMS` to `../releases/<version>/`.
-3. Tag the commit (`git tag v<version>`), push it, and attach the three
-   files to a GitHub release.
+   `uninstall.sh`), the RPM, the deb, the Flatpak, the sizes and
+   `SHA256SUMS` to `../releases/<version>/`.
+3. Run `scripts/check-packages.sh ../releases/<version>`. It installs the
+   packages on clean Fedora, Ubuntu and Debian systems and plays music there.
+4. Tag the commit (`git tag v<version>`), push it, and attach all the files
+   to a GitHub release.
 
 ## License
 

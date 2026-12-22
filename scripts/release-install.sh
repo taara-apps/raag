@@ -191,7 +191,7 @@ else
   for el in playbin3 audioconvert; do
     gst-inspect-1.0 --exists "$el" || fatal "the GStreamer base plugins (no \"$el\")" $(pk gstreamer1-plugins-base gstreamer1.0-plugins-base gst-plugins-base gstreamer-plugins-base)
   done
-  for el in spectrum level audiopanorama volume; do
+  for el in spectrum level audiopanorama scaletempo volume; do
     gst-inspect-1.0 --exists "$el" || { fatal "the GStreamer good plugins (no \"$el\")" $(pk gstreamer1-plugins-good gstreamer1.0-plugins-good gst-plugins-good gstreamer-plugins-good); break; }
   done
   # Playing needs a way out to the speakers.

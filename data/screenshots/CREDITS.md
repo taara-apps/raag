@@ -1,6 +1,6 @@
 # Credits for the store screenshots
 
-These credits are for `01-home.png` to `08-mixes.png` and `09-home-dark.png`. The older pictures in this folder are not covered.
+These credits are for `01-home.png` to `08-mixes.png` and `09-home-dark.png`.
 
 The pictures show the real Raag 0.4.0 window, 1000×700 at 2x scale, with its own shadow. GNOME Shell 50 took them with its window screenshot function, and nobody edited them.
 

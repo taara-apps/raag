@@ -485,6 +485,7 @@ impl Ctx {
         glib::timeout_add_seconds_local_once(2, move || {
             if let Some(c) = weak.upgrade() {
                 c.refresh_output();
+                c.offer_one_copy();
             }
         });
         let weak = Rc::downgrade(&ctx);

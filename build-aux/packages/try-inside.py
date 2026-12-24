@@ -22,7 +22,7 @@ def before():
     out = subprocess.run(["ldd", "/usr/bin/raag"], capture_output=True, text=True).stdout
     say("not found" not in out, "every library is there", [x for x in out.splitlines() if "not found" in x] or "")
     kind = pathlib.Path("/usr/lib/raag/package").read_text().strip()
-    say(kind in ("rpm", "deb"), "knows its package", kind)
+    say(kind in ("rpm", "deb", "copr"), "knows its package", kind)
     for f in ("glib-2.0/schemas/gschemas.compiled",):
         say(b"taara_apps.Raag" in pathlib.Path("/usr/share", f).read_bytes(), "settings are set up")
     for tool in ("pactl", "pw-dump"):

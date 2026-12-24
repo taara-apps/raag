@@ -131,7 +131,7 @@ nothing: take the Flatpak there.
 
 If you installed Raag into your home folder before, remove that one first
 with its `uninstall.sh` (your library stays). Otherwise the icon keeps
-opening the old one. Versions after 0.4.0 notice when there are two, and offer
+opening the old one. From 0.4.1 on, Raag notices when there are two, and offers
 to remove the one in your home folder for you.
 
 ### In your home folder, without sudo

@@ -11,9 +11,9 @@ It shows their lyrics as they're sung, learns what you like, and works offline.
 
 [**Download**](https://github.com/taara-apps/raag/releases/latest) · [Website](https://taara-apps.github.io/#/raag) · [What it does](#what-it-does) · [Install](#install-and-run)
 
-<a href="https://taara-apps.github.io/assets/video/raag-film.mp4"><img src="docs/images/film.webp" width="880" alt="Album covers fly in and land in Raag's album page. Click to watch the film with sound."></a>
+<a href="https://taara-apps.github.io/assets/video/raag-film.mp4"><img src="docs/images/film.webp" width="880" alt="A line from a song of 1909 lights up as it's sung, then Raag's lyrics and Home. Click to watch the film with sound."></a>
 
-[▶ Watch the film, with sound](https://taara-apps.github.io/assets/video/raag-film.mp4) (51 seconds)
+[▶ Watch the film, with sound](https://taara-apps.github.io/assets/video/raag-film.mp4) (64 seconds)
 
 </div>
 
@@ -108,9 +108,9 @@ Raag fits narrow windows too, down to 360 × 294.
 
 ![Home, Albums, Now Playing and Artists in narrow, phone-sized windows](docs/images/phones.jpg)
 
-The songs, artists and covers in the phone-sized pictures and the film are made
-up. The other pictures show recordings from before 1926 and public-domain art;
-[the credits](data/screenshots/CREDITS.md) name them all.
+The pictures and the film show recordings from before 1926,
+two poems and public-domain art. [The credits](data/screenshots/CREDITS.md)
+say where they come from.
 
 ## Install and run
 

@@ -21,6 +21,10 @@
 # RPM and the deb are packed there too, around the same program. Without
 # podman there are no packages, and without flatpak-builder no Flatpak.
 #
+# Set RAAG_SIGN_KEY to the ID of a GPG key to sign the RPM (this needs
+# rpmsign, from Fedora's rpm-sign); the public key goes in the folder as
+# raag-key.asc. From Fedora 45 on, `rpm` refuses packages without a signature.
+#
 # scripts/check-packages.sh tries the packages out on clean systems.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -40,6 +44,11 @@ if ! grep -q "<release version=\"$version\"" "data/$id.metainfo.xml.in"; then
 fi
 if [ -e "$out" ]; then
   echo "$out already exists; remove it to make $version again." >&2
+  exit 1
+fi
+
+if [ -n "${RAAG_SIGN_KEY:-}" ] && ! command -v rpmsign >/dev/null 2>&1; then
+  echo "RAAG_SIGN_KEY is set, but rpmsign isn't installed (sudo dnf install rpm-sign)." >&2
   exit 1
 fi
 
@@ -139,6 +148,13 @@ if [ -d "$stage/build" ]; then
       (cd /deb && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
       find /deb -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
       dpkg-deb --root-owner-group -Zxz -b /deb "/out/raag-$VERSION-$(uname -m).deb" >/dev/null'
+  if [ -n "${RAAG_SIGN_KEY:-}" ]; then
+    echo "Signing the RPM…"
+    rpmsign --define "_gpg_name $RAAG_SIGN_KEY" --addsign "$stage/packages/"*.rpm
+    gpg --batch --armor --export "$RAAG_SIGN_KEY" > "$out/raag-key.asc"
+  else
+    echo "RAAG_SIGN_KEY isn't set: the RPM has no signature (see docs/publishing.md)." >&2
+  fi
   cp "$stage/packages/"* "$out/"
 fi
 

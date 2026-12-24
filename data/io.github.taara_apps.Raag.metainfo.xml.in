@@ -78,6 +78,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.1" date="2026-12-24">
+      <description>
+        <p>Easier to install and update.</p>
+        <ul>
+          <li>Fixed Raag not starting when it was installed from a package over an older copy in the home folder</li>
+          <li>When Raag is installed twice, it offers to remove the copy in your home folder. Your library and settings stay</li>
+          <li>Opus files offer Raag under Open With</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-22">
       <description>
         <p>A new look, an ear for music, and packages for Fedora, Ubuntu and Debian.</p>

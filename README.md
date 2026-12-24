@@ -111,7 +111,8 @@ nothing: take the Flatpak there.
 
 If you installed Raag into your home folder before, remove that one first
 with its `uninstall.sh` (your library stays). Otherwise the icon keeps
-opening the old one.
+opening the old one. Versions after 0.4.0 notice when there are two, and offer
+to remove the one in your home folder for you.
 
 ### In your home folder, without sudo
 
@@ -508,6 +509,8 @@ Debugging and measuring:
    packages on clean Fedora, Ubuntu and Debian systems and plays music there.
 4. Tag the commit (`git tag v<version>`), push it, and attach all the files
    to a GitHub release.
+5. Update Flathub, COPR and the apt repository, where they're set up:
+   [docs/publishing.md](docs/publishing.md).
 
 ## License
 

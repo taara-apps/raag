@@ -17,7 +17,10 @@ It shows their lyrics as they're sung, learns what you like, and works offline.
 
 </div>
 
-![Raag's Home in a window, with picks for right now and a line from a loved song, and Now Playing in a phone-sized window](docs/images/hero.jpg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data/screenshots/09-home-dark.png">
+  <img src="data/screenshots/01-home.png" alt="Raag's Home: a pick for right now, and what's new in the library">
+</picture>
 
 Raag is a GNOME app built with GTK 4, libadwaita and GStreamer, in Rust. It is
 free and open source under the GNU General Public License, version 3 or later
@@ -28,16 +31,18 @@ free and open source under the GNU General Public License, version 3 or later
 **Your library**
 
 - Reads `~/Music`, or any folders you choose, and picks up new downloads on
-  its own. Audio sitting in `~/Downloads` can be moved in from Preferences →
-  Tidy Up.
+  its own. Music sitting in `~/Downloads` can be moved in from Preferences →
+  Library → Music in downloads.
 - Cleans up messy download tags: splits "A, B & C" credits, pulls "feat." out
   of titles, recognises Lofi, Slowed, Remix and Mashup versions and groups them
   with the original, merges misspelt artists and hides duplicate copies.
-- **Organize Library** moves songs to `Artist/Album/01 Title.ext` from their
+- **Organize library** moves songs to `Artist/Album/01 Title.ext` from their
   tags, with their `.lrc` files and folder covers. It shows every move before
   making it, and plays, favourites and lyrics stay attached.
+- Two spellings of one artist can be merged by hand, and Library check-up
+  looks for things to fix.
 
-![An album page in the light style over the album grid in the dark style](docs/images/library.jpg)
+![An album page, with its cover and its songs](data/screenshots/03-album.png)
 
 **Lyrics**
 
@@ -52,7 +57,9 @@ free and open source under the GNU General Public License, version 3 or later
   shown as "Hinglish" for people who speak the language but don't read the
   script: Preferences → Lyrics → Script (Original, Latin or Both).
 
-![Lyrics in the big player: the line being sung is bright, the ones to come are dimmed](docs/images/lyrics.jpg)
+![Lyrics in the full player: the line being sung is dark, the others are grey](data/screenshots/02-lyrics.png)
+
+![Punjabi lyrics in Gurmukhi, with Latin letters under each line](data/screenshots/06-lyrics-both.png)
 
 **Finding things**
 
@@ -72,13 +79,16 @@ free and open source under the GNU General Public License, version 3 or later
   shuffle that avoids back-to-back artists and lets speed and energy flow
   from song to song, and "Keep the Music Going" radio
   when the queue ends, with room in it for songs you rarely play.
-- Prefer your shuffle without opinions? Preferences → Playback → Plain Random
-  Shuffle.
+- Prefer your shuffle without opinions? Preferences → General → Plain random
+  shuffle.
 - Finds songs that sound alike by listening to them in the background.
-  Preferences → Library → Listening Detail chooses how closely: **Quick** (the
+  Preferences → Library → Listening detail chooses how closely: **Quick** (the
   default) hears a minute of each for tempo and energy; **Detailed** hears the
   whole song with the [bliss](https://github.com/Polochon-street/bliss-rs)
   library, for about three times the work, and can also spot calm songs.
+- Up Next shows what's playing, what you added and what comes after. Drag to
+  reorder it.
+- A sleep timer and playback speed.
 - Gapless playback, media keys and GNOME's media controls (MPRIS).
 - Audio Output panel: choose the output (PipeWire, including Bluetooth devices
   with their battery level), stereo or mono, balance and live level meters.
@@ -88,9 +98,19 @@ free and open source under the GNU General Public License, version 3 or later
   do.
 - Skips long silence where songs begin and end, but leaves albums alone.
 
+![Mixes made from what you play](data/screenshots/08-mixes.png)
+
+![Up Next: the song playing now, and the ones after it](data/screenshots/07-queue.png)
+
+**Any size of window**
+
+Raag fits narrow windows too, down to 360 × 294.
+
 ![Home, Albums, Now Playing and Artists in narrow, phone-sized windows](docs/images/phones.jpg)
 
-The songs, artists and covers in these pictures are made up.
+The songs, artists and covers in the phone-sized pictures and the film are made
+up. The other pictures show recordings from before 1926 and public-domain art;
+[the credits](data/screenshots/CREDITS.md) name them all.
 
 ## Install and run
 
@@ -111,11 +131,13 @@ nothing: take the Flatpak there.
 
 If you installed Raag into your home folder before, remove that one first
 with its `uninstall.sh` (your library stays). Otherwise the icon keeps
-opening the old one.
+opening the old one. Versions after 0.4.0 notice when there are two, and offer
+to remove the one in your home folder for you.
 
 ### In your home folder, without sudo
 
-This needs a distro with GNOME 49 or later (see the table below). Download `raag-<version>-x86_64-linux.tar.gz` from the
+This needs a distro with GNOME 49 or later (see the table below). Download
+`raag-<version>-x86_64-linux.tar.gz` from the
 [Releases page](https://github.com/taara-apps/raag/releases), then:
 
 ```sh
@@ -315,8 +337,8 @@ The principles every Taara app follows:
 
 The identity is three colours from the GNOME palette: **night**, **star**
 (gold) and **ember** (orange). They appear in the icons and the app's
-metadata. Raag's icon is a guitar leaning into its tile, with a star where the
-sound comes out.
+metadata. Raag's icon is a tanpura leaning into its tile, with a star on its
+round body.
 
 Writing follows the same calm voice: short sentences, plain words, no
 exclamation marks, and GNOME's capitalisation rules.
@@ -326,21 +348,20 @@ card for each component, is in [`Taara/`](Taara/README.md).
 
 Raag differs from the kit in three ways, by the app owner's choice:
 
-- **Album Colours** (Preferences → General, off by default) tints the window
+- **Album colours** (Preferences → General, off by default) tints the window
   from the playing album's cover and draws glowing backgrounds. With it off,
   Raag is ink on grey.
 - **The player bar** keeps the song card with the line being sung, the full
   set of controls, a seek line with times, the queue and volume.
-- **The sidebar** lists Songs, Albums, Artists and Favourites, then your
-  playlists. Its rows pick the matching
-  option in the All/Mixes/Albums/Artists switch in the header.
+- **The sidebar** lists Home, Mixes, Songs, Albums, Artists and Favourites,
+  then your playlists. Preferences → Sidebar hides what you don't use.
 
 ## How it's built
 
 ```
                         ┌──────────────────────────────┐
   GSettings ◄── prefs ──┤             Ctx              ├── mpris ──► GNOME media controls
-                        │   (app.rs, the main thread)  │
+                        │   (app/, the main thread)    │
                         └──┬───────┬───────┬───────┬───┘
                            │       │       │       │
                        library   smart   player  online ──► an add-on, if you installed one
@@ -352,7 +373,7 @@ Raag differs from the kit in three ways, by the app owner's choice:
                            ui ── window, pages, Now Playing, lyrics, drawn widgets
 ```
 
-**One owner on the main thread.** `Ctx` in `src/app.rs` owns the library, the
+**One owner on the main thread.** `Ctx` in `src/app/` owns the library, the
 listening "brain", the player and the interface, and routes events between
 them. Everything it holds lives on GTK's main thread. Slow work (scanning,
 reading tags, network requests, listing audio devices) runs on worker threads
@@ -397,18 +418,18 @@ That keeps the window responsive without locks around shared state.
 - The window is `data/ui/window.blp`: toasts over everything, an
   `AdwBottomSheet` that holds the player bar and slides Now Playing up, and an
   `AdwOverlaySplitView` with the sidebar and an `AdwNavigationView` of
-  pages. The top page has the round All/Mixes/Albums/Artists switch; album,
-  artist and playlist pages push on top with their own header and Back.
-- Breakpoints at 900, 600 and 400sp: below 900 the sidebar slides over the
-  page and the full player shows one thing at a time; below 600 there's a mini
-  player with the Orbit bar (Home, Search, Library, Playlists) under it; below
-  400 the mini player drops Next. Raag works down to 360 × 294.
+  pages. The sidebar picks the top page; album, artist and playlist pages push
+  on top with their own header and Back.
+- Breakpoints at 900 and 600sp: below 900 the sidebar slides over the page and
+  the full player shows one thing at a time; below 600 there's a mini player
+  with the Orbit bar (Home, Search, Library, Playlists) under it. Raag works
+  down to 360 × 294.
 - Long lists (all songs, mixes, an artist's songs) are virtual `GtkListView`s
   and `GtkGridView`s, so only the rows on screen exist.
 - The animated parts (lyrics, seek bar styles, backgrounds) are drawn by hand
   and share one animation state in `vibe.rs`. They only tick while something
   moves, so an idle window costs nothing.
-- `color.rs` pulls a small, legible palette from each cover for Album Colours.
+- `color.rs` pulls a small, legible palette from each cover for Album colours.
 - Interface files are written in Blueprint (`data/ui/*.blp`). `build.rs`
   compiles them with `blueprint-compiler` and builds them into the program
   as GResources, along with the settings schema it compiles for `cargo run`.
@@ -460,7 +481,7 @@ you and them. [How they work, and how to make one](docs/addons.md).
 
 | Path | What's there |
 | --- | --- |
-| `src/app.rs` | `Ctx`: owns everything and routes events |
+| `src/app/` | `Ctx`: owns everything and routes events |
 | `src/library/` | scanning, tags, SQLite, folder watching, lyrics, organizing |
 | `src/smart/` | name cleanup, listening stats, mixes, search, transliteration |
 | `src/player.rs`, `src/audio.rs` | GStreamer playback, outputs and devices |
@@ -499,7 +520,8 @@ Debugging and measuring:
 ### Making a release
 
 1. Set the new version in `Cargo.toml` and add a `<release>` entry with
-   notes to `data/io.github.taara_apps.Raag.metainfo.xml`.
+   notes to `data/io.github.taara_apps.Raag.metainfo.xml.in`.
+   New screenshots have to be on GitHub first, at the address given there.
 2. Commit, then run `scripts/make-release.sh`. It tests, builds and writes
    the source tarball, the ready-built app (with `install.sh` and
    `uninstall.sh`), the RPM, the deb, the Flatpak, the sizes and
@@ -508,6 +530,8 @@ Debugging and measuring:
    packages on clean Fedora, Ubuntu and Debian systems and plays music there.
 4. Tag the commit (`git tag v<version>`), push it, and attach all the files
    to a GitHub release.
+5. Update Flathub, COPR and the apt repository, where they're set up:
+   [docs/publishing.md](docs/publishing.md).
 
 ## License
 

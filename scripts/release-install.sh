@@ -288,7 +288,8 @@ elif [ "${#others[@]}" -gt 0 ]; then
   echo "Raag is already installed:"
   printf '  • %s\n' "${others[@]}"
   echo "Installing this would add a second Raag next to it, with its own icon. To update the one"
-  echo "you have, use whatever installed it (for a Flatpak: flatpak update)."
+  echo "you have, install the new version the same way (for a Flatpak file from the release page:"
+  echo "flatpak install ./raag-<version>.flatpak)."
   if ! ask "Add a second copy anyway?" n; then
     echo "Nothing changed."
     exit 0

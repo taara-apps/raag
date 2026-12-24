@@ -8,7 +8,7 @@ Type=Application
 Categories=AudioVideo;Audio;Player;
 Keywords=music;player;songs;album;artist;playlist;flac;mp3;
 StartupNotify=true
-MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/mp4;audio/x-m4a;audio/aac;audio/x-wav;audio/x-mpegurl;
+MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/mp4;audio/x-m4a;audio/aac;audio/x-wav;audio/x-mpegurl;
 Actions=play-pause;next;search;shuffle;
 
 [Desktop Action play-pause]

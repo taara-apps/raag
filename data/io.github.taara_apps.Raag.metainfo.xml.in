@@ -17,7 +17,7 @@
   <launchable type="desktop-id">@APP_ID@.desktop</launchable>
   <branding>
     <color type="primary" scheme_preference="light">#fbeedd</color>
-    <color type="primary" scheme_preference="dark">#5c2d0e</color>
+    <color type="primary" scheme_preference="dark">#a0561f</color>
   </branding>
   <keywords>
     <keyword>music</keyword>

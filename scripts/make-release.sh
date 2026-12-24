@@ -47,6 +47,15 @@ if [ -e "$out" ]; then
   exit 1
 fi
 
+# The Flatpak's store page only gets the screenshots that can be fetched while
+# it's built. 0.4.0 went out with none: its tag wasn't on GitHub yet.
+for url in $(sed -n 's|.*<image>\(.*\)</image>.*|\1|p' "data/$id.metainfo.xml.in"); do
+  curl -fsSL --retry 2 -o /dev/null "$url" || {
+    echo "Can't fetch the screenshot $url" >&2
+    echo "Push it first, and give its address with a tag or commit that is on GitHub." >&2
+    exit 1
+  }
+done
 if [ -n "${RAAG_SIGN_KEY:-}" ] && ! command -v rpmsign >/dev/null 2>&1; then
   echo "RAAG_SIGN_KEY is set, but rpmsign isn't installed (sudo dnf install rpm-sign)." >&2
   exit 1

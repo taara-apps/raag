@@ -11,8 +11,11 @@ from the crates in `build-aux/cargo-sources.json`.
 
 Once:
 
-1. Read [the requirements](https://docs.flathub.org/docs/for-app-authors/requirements),
-   also what they say about code and submissions made with AI.
+1. Read [the requirements](https://docs.flathub.org/docs/for-app-authors/requirements).
+   Their Generative AI policy (as of December 2026): the manifest may not have
+   any AI-made or AI-assisted content, a person has to open the pull request
+   and write its text and replies, and AI-made parts of the app, its
+   documentation and packaging have to be named, with roughly how much.
 2. Try the build:
 
    ```sh
@@ -25,6 +28,11 @@ Once:
    open a pull request against `new-pr`.
 4. When it's accepted, verify the app on flathub.org with the `taara-apps`
    GitHub account.
+
+The store page comes from the metainfo. Its screenshots are fetched while
+Flathub builds, so their addresses need a tag or commit that is on GitHub.
+[Flathub likes](https://docs.flathub.org/docs/for-app-authors/metainfo-guidelines/quality-guidelines)
+at most ten, of a window no bigger than 1000 × 700, with its shadow.
 
 For each release: put the new tag and commit in the manifest, make
 `cargo-sources.json` again if `Cargo.lock` changed

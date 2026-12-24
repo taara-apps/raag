@@ -15,6 +15,8 @@ pub fn restarting() -> bool {
 /// When GitHub last answered, and the newest version already mentioned.
 const CHECKED: &str = "update.checked";
 const TOLD: &str = "update.told";
+/// Asked about a second copy of Raag, and told to keep both.
+const KEEP_BOTH: &str = "second-copy.keep";
 /// The song was playing when Raag closed to open again.
 const PLAYING: &str = "session.playing";
 
@@ -73,6 +75,52 @@ impl Ctx {
             toast.connect_button_clicked(move |_| crate::ui::updates::check(&c2));
             c.ui().add_toast(toast);
         });
+    }
+
+    /// Raag is here twice, in the home folder and from a package: offer to
+    /// remove the one in the home folder, which hides the other. Asks until
+    /// it gets an answer, then never again.
+    pub(crate) fn offer_one_copy(self: &Rc<Self>) {
+        use crate::second_copy;
+        if crate::debug::active()
+            || crate::host::in_flatpak()
+            || update::kind() == Kind::Development
+            || self.db.setting(KEEP_BOTH).is_some()
+        {
+            return;
+        }
+        let home = glib::home_dir();
+        let Some(version) = second_copy::spare(&home, std::path::Path::new("/usr")) else {
+            return;
+        };
+        let alert = adw::AlertDialog::builder()
+            .heading("Raag Is Installed Twice")
+            .body(format!(
+                "Raag {version} in your home folder hides the Raag that was installed for the whole computer, so that one’s updates don’t show. Remove the one in your home folder? Your library, settings and music stay."
+            ))
+            .build();
+        alert.add_responses(&[("keep", "Keep Both"), ("remove", "Remove and Restart")]);
+        alert.set_response_appearance("remove", adw::ResponseAppearance::Suggested);
+        alert.set_default_response(Some("remove"));
+        // Escape isn't an answer: ask again next time.
+        alert.set_close_response("later");
+        let c = self.clone();
+        alert.connect_response(None, move |_, response| match response {
+            "keep" => c.db.set_setting(KEEP_BOTH, "1"),
+            "remove" => {
+                let (c, home) = (c.clone(), home.clone());
+                glib::spawn_future_local(async move {
+                    let done = gio::spawn_blocking(move || second_copy::remove(&home)).await;
+                    match done {
+                        Ok(Ok(())) => c.restart(),
+                        Ok(Err(e)) => c.ui().toast(&format!("Couldn’t remove it: {e}")),
+                        Err(_) => c.ui().toast("Couldn’t remove it"),
+                    }
+                });
+            }
+            _ => {}
+        });
+        alert.present(Some(&self.ui().window));
     }
 
     /// Close Raag and open it again, with the same song at the same place.

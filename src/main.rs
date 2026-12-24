@@ -15,6 +15,7 @@ mod online;
 mod player;
 mod prefs;
 mod quick;
+mod second_copy;
 mod shell_search;
 mod smart;
 mod ui;
@@ -160,8 +161,12 @@ fn main() -> glib::ExitCode {
     let code = app.run();
     drop(bus);
     if app::updates::restarting()
-        && let Ok(exe) = exe
+        && let Ok(mut exe) = exe
     {
+        // The copy in the home folder was removed: go on with the packaged one.
+        if !exe.exists() {
+            exe = second_copy::PACKAGED.into();
+        }
         // Becomes the new Raag; only returns if that didn't work.
         use std::os::unix::process::CommandExt;
         let e = std::process::Command::new(&exe).exec();

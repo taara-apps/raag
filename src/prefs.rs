@@ -2,6 +2,8 @@
 //! see them. The schema is data/io.github.taara_apps.Raag.gschema.xml.
 //! The play queue stays in the library database: it's state, not settings.
 
+use std::path::{Path, PathBuf};
+
 use gtk::gio;
 use gtk::glib::{self, prelude::ToVariant};
 use gtk::prelude::*;
@@ -129,22 +131,29 @@ pub fn key(name: &str) -> String {
     name.replace('.', "-")
 }
 
+/// Where the program at `exe` has its own schema: `/usr/bin/raag` in
+/// `/usr/share/glib-2.0/schemas`, `~/.local/bin/raag` in `~/.local/share/…`.
+fn own_schemas(exe: &Path) -> Option<PathBuf> {
+    Some(exe.parent()?.parent()?.join("share/glib-2.0/schemas"))
+}
+
 /// The schema from this build if there is one (it may be newer than an
-/// installed copy), else the installed one.
+/// installed copy), else the one installed with this program, else any.
+/// Not simply any: GLib looks in the home folder first, and an older Raag's
+/// schema there doesn't have every key. Asking for a missing key aborts.
 fn schema() -> gio::SettingsSchema {
     let installed = gio::SettingsSchemaSource::default();
-    let built = std::path::Path::new(env!("RAAG_SCHEMA_DIR"))
-        .exists()
-        .then(|| {
-            gio::SettingsSchemaSource::from_directory(
-                env!("RAAG_SCHEMA_DIR"),
-                installed.as_ref(),
-                false,
-            )
-            .ok()
-        })
-        .flatten();
-    [built, installed]
+    let from = |dir: &Path| {
+        dir.join("gschemas.compiled").exists().then(|| {
+            gio::SettingsSchemaSource::from_directory(dir, installed.as_ref(), false).ok()
+        })?
+    };
+    let built = from(Path::new(env!("RAAG_SCHEMA_DIR")));
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| own_schemas(&exe))
+        .and_then(|dir| from(&dir));
+    [built, own, installed.clone()]
         .iter()
         .flatten()
         .find_map(|s| s.lookup(SCHEMA_ID, true))
@@ -162,6 +171,20 @@ mod tests {
         assert_eq!(key("audio.mono"), "audio-mono");
         assert_eq!(key("home.quick"), "home-quick");
         assert_eq!(key("lyrics-online"), "lyrics-online");
+    }
+
+    #[test]
+    fn each_copy_has_its_own_schema() {
+        for (exe, dir) in [
+            ("/usr/bin/raag", "/usr/share/glib-2.0/schemas"),
+            (
+                "/home/me/.local/bin/raag",
+                "/home/me/.local/share/glib-2.0/schemas",
+            ),
+            ("/app/bin/raag", "/app/share/glib-2.0/schemas"),
+        ] {
+            assert_eq!(own_schemas(Path::new(exe)), Some(PathBuf::from(dir)));
+        }
     }
 
     /// Every name the app uses has a key in the schema.

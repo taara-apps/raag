@@ -11,9 +11,9 @@ It shows their lyrics as they're sung, learns what you like, and works offline.
 
 [**Download**](https://github.com/taara-apps/raag/releases/latest) · [Website](https://taara-apps.github.io/#/raag) · [What it does](#what-it-does) · [Install](#install-and-run)
 
-<a href="https://taara-apps.github.io/assets/video/raag-film.mp4"><img src="docs/images/film.webp" width="880" alt="A line from a song of 1909 lights up as it's sung, then Raag's lyrics and Home. Click to watch the film with sound."></a>
+<a href="https://taara-apps.github.io/assets/video/raag-film.mp4"><img src="docs/images/film.webp" width="880" alt="A gramophone of 1909 plays in a room full of paintings, and the song's words drift through them into Raag on a laptop. Click to watch the film with sound."></a>
 
-[▶ Watch the film, with sound](https://taara-apps.github.io/assets/video/raag-film.mp4) (64 seconds)
+[▶ Watch the film, with sound](https://taara-apps.github.io/assets/video/raag-film.mp4) (99 seconds)
 
 </div>
 

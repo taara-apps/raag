@@ -118,28 +118,26 @@ impl Updates {
             .build();
         let view = adw::ToolbarView::builder().content(&scroll).build();
         view.add_top_bar(&bar);
-        if !buttons.is_empty() {
-            view.add_bottom_bar(&super::window::button_row(buttons));
+        let buttons_row = (!buttons.is_empty())
+            .then(|| super::window::button_row(buttons).upcast::<gtk::Widget>());
+        if let Some(row) = &buttons_row {
+            view.add_bottom_bar(row);
         }
         dialog.set_can_close(can_close);
         // Text that wraps needs more height than the scroller asks for.
-        let d = dialog.downgrade();
-        let fit = move |view: &adw::ToolbarView| {
-            let Some(d) = d.upgrade() else { return };
-            let room = view.root().map_or(480, |r| r.width());
-            let Some(body) = view
-                .content()
-                .and_downcast::<gtk::ScrolledWindow>()
-                .and_then(|s| s.child())
-            else {
+        // Measured as the page goes in: a height set while GTK is laying
+        // the dialog out is lost, and the page before's stays.
+        let (d, body) = (dialog.downgrade(), body.downgrade());
+        view.connect_map(move |view| {
+            let (Some(d), Some(body)) = (d.upgrade(), body.upgrade()) else {
                 return;
             };
-            let tall = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, room.min(480)).1;
-            let bars = view.top_bar_height() + view.bottom_bar_height();
-            d.set_content_height(tall(&body) + bars);
-        };
-        view.connect_top_bar_height_notify(fit.clone());
-        view.connect_bottom_bar_height_notify(fit);
+            let room = view.root().map_or(480, |r| r.width()).min(480);
+            let tall = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, room).1;
+            let bars = [Some(bar.upcast_ref()), buttons_row.as_ref()];
+            let bars: i32 = bars.into_iter().flatten().map(tall).sum();
+            d.set_content_height(tall(body.upcast_ref()) + bars);
+        });
         dialog.set_child(Some(&view));
         let main = buttons.last().copied();
         dialog.set_default_widget(main);

@@ -1029,6 +1029,8 @@ pub fn maybe_snapshot(ctx: &Rc<Ctx>) {
                 perf_test(&ctx).await;
             } else if style.starts_with("Widths") {
                 widths(&ctx).await;
+            } else if style.starts_with("Updates") {
+                showcase::updates_fit(&ctx, &dir).await;
             } else if style.starts_with("Space") {
                 spacing(&ctx, &dir).await;
             } else if let Some(theme) = style.strip_prefix("Icons:") {

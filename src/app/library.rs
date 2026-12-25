@@ -321,6 +321,7 @@ impl Ctx {
                 if detailed {
                     lib.apply_tones(&db.load_tones());
                 }
+                lib.prepare_search();
                 if crate::debug::profiling() {
                     eprintln!(
                         "profile: library read and built (worker) in {:.1} ms",

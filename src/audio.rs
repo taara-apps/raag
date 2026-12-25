@@ -87,7 +87,7 @@ fn sinks(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
         .unwrap_or_default();
     let list: Vec<Value> =
         serde_json::from_slice(&pactl(&["-f", "json", "list", "sinks"])?).ok()?;
-    Some(describe_sinks(&list, &default, bt, laptop()))
+    Some(describe(from_pactl(&list), &default, bt, laptop()))
 }
 
 /// The same from PipeWire's own `pw-dump`, where `pactl` isn't installed
@@ -99,19 +99,19 @@ fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
         .output()
         .ok()?;
     let objs: Vec<Value> = serde_json::from_slice(&raw.stdout).ok()?;
-    let props = |o: &Value| o.pointer("/info/props").cloned().unwrap_or(Value::Null);
-    let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let n = |p: &Value, k: &str| {
-        p.get(k)
-            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
-    };
+    let (sinks, default) = from_pw_dump(&objs);
+    Some(describe(sinks, &default, bt, laptop()))
+}
 
+/// The outputs in what `pw-dump` says, and the default one's name.
+fn from_pw_dump(objs: &[Value]) -> (Vec<Sink>, String) {
+    let props = |o: &Value| o.pointer("/info/props").cloned().unwrap_or(Value::Null);
     let default = objs
         .iter()
         // Metadata keeps its properties at the top level, not under "info".
         .filter(|o| {
             o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Metadata")
-                && s(o.get("props").unwrap_or(&Value::Null), "metadata.name") == "default"
+                && text(o.get("props").unwrap_or(&Value::Null), "metadata.name") == "default"
         })
         .flat_map(|o| {
             o.get("metadata")
@@ -163,114 +163,34 @@ fn pipewire(bt: &HashMap<String, Bt>) -> Option<Vec<Output>> {
         devices.insert(id, (props(o), routes));
     }
 
-    let laptop = laptop();
-    let mut out = Vec::new();
-    for o in objs
+    let sinks = objs
         .iter()
         .filter(|o| o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Node"))
-    {
-        let p = props(o);
-        if s(&p, "media.class") != "Audio/Sink" {
-            continue;
-        }
-        let node = s(&p, "node.name");
-        let dev = n(&p, "device.id").and_then(|id| devices.get(&id));
-        let profile_dev = n(&p, "card.profile.device");
-        // A port with nothing plugged in (HDMI without a screen, an empty
-        // headphone jack) isn't somewhere you can play.
-        if let (Some((_, routes)), Some(pd)) = (dev, profile_dev)
-            && routes
-                .iter()
-                .any(|(devs, avail)| devs.contains(&pd) && avail == "no")
-            && node != default
-        {
-            continue;
-        }
-        let dprops = dev.map(|d| d.0.clone()).unwrap_or(Value::Null);
-        let api = s(&p, "device.api");
-        let nick = s(&p, "node.nick");
-        let desc = s(&p, "node.description");
-        let lname = format!("{node} {nick} {desc}").to_lowercase();
-        let channels = n(&p, "audio.channels").unwrap_or(2);
-        let layout = match channels {
-            1 => "Mono",
-            2 => "Stereo",
-            _ => "Surround",
-        };
-        let (name, kind, detail) = if api == "bluez5" {
-            let addr = s(&p, "api.bluez5.address");
-            let b = bt.get(&addr);
-            let kind = b.map(|b| b.kind).unwrap_or(Kind::Headphones);
-            let detail = match b.and_then(|b| b.battery) {
-                Some(pct) => format!("Bluetooth · {pct}% battery"),
-                None => "Bluetooth".into(),
-            };
-            (desc.clone(), kind, detail)
-        } else if lname.contains("hdmi")
-            || lname.contains("displayport")
-            || s(&dprops, "device.icon_name") == "video-display"
-        {
-            let num = nick
-                .chars()
-                .filter(char::is_ascii_digit)
-                .collect::<String>();
-            (
-                format!("HDMI / DisplayPort {num}").trim().to_string(),
-                Kind::Tv,
-                format!("HDMI · {layout}"),
-            )
-        } else if lname.contains("headphone") {
-            (
-                "Headphones".into(),
-                Kind::Headphones,
-                format!("Wired · {layout}"),
-            )
-        } else if api == "alsa"
-            && (s(&dprops, "device.bus") == "pci" || nick.eq_ignore_ascii_case("speaker"))
-        {
-            (
-                if laptop {
-                    "Laptop Speakers"
-                } else {
-                    "Speakers"
-                }
-                .into(),
-                if laptop { Kind::Laptop } else { Kind::Speakers },
-                format!("Built-in · {layout}"),
-            )
-        } else if s(&dprops, "device.bus") == "usb" {
-            let kind = if lname.contains("headset") {
-                Kind::Headphones
-            } else {
-                Kind::Speakers
-            };
-            (desc.clone(), kind, format!("USB · {layout}"))
-        } else if ["raop", "tunnel", "snapcast", "airplay", "zeroconf"]
-            .iter()
-            .any(|w| lname.contains(w) || api.contains(w))
-        {
-            (desc.clone(), Kind::Network, "Network".into())
-        } else {
-            (
-                if desc.is_empty() {
-                    node.clone()
-                } else {
-                    desc.clone()
-                },
-                Kind::Speakers,
-                layout.into(),
-            )
-        };
-        out.push(Output {
-            default: node == default,
-            node,
-            name,
-            detail,
-            kind,
-            connect: None,
-        });
-    }
-    Some(out)
+        .map(|o| (o, props(o)))
+        .filter(|(_, p)| text(p, "media.class") == "Audio/Sink")
+        .map(|(_, p)| {
+            let device = number(&p, "device.id").and_then(|id| devices.get(&id));
+            let port = number(&p, "card.profile.device");
+            let unplugged = device.zip(port).is_some_and(|((_, routes), port)| {
+                routes
+                    .iter()
+                    .any(|(ports, available)| ports.contains(&port) && available == "no")
+            });
+            let of_device = |k| device.map(|(d, _)| text(d, k)).unwrap_or_default();
+            Sink {
+                node: text(&p, "node.name"),
+                nick: text(&p, "node.nick"),
+                description: text(&p, "node.description"),
+                api: text(&p, "device.api"),
+                bus: of_device("device.bus"),
+                icon: of_device("device.icon_name"),
+                bluetooth: text(&p, "api.bluez5.address"),
+                channels: number(&p, "audio.channels"),
+                unplugged,
+            }
+        })
+        .collect();
+    (sinks, default)
 }
 
 /// Whether this computer runs on a battery (its speakers are a laptop's).
@@ -281,64 +201,99 @@ fn laptop() -> bool {
     })
 }
 
-/// `pactl -f json list sinks` as outputs worth offering.
-fn describe_sinks(
-    list: &[Value],
-    default: &str,
-    bt: &HashMap<String, Bt>,
-    laptop: bool,
-) -> Vec<Output> {
-    let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let n = |p: &Value, k: &str| {
-        p.get(k)
-            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
-    };
-    let mut out = Vec::new();
-    for sink in list {
-        let p = sink.get("properties").cloned().unwrap_or(Value::Null);
-        let node = s(sink, "name");
-        // A port with nothing plugged in (HDMI without a screen, an empty
-        // headphone jack) isn't somewhere you can play.
-        let active = s(sink, "active_port");
+/// An output as the sound server tells it, whichever tool was asked.
+#[derive(Default, Debug, Clone, PartialEq)]
+struct Sink {
+    node: String,
+    nick: String,
+    description: String,
+    /// "alsa", "bluez5"…
+    api: String,
+    /// "pci", "usb"…
+    bus: String,
+    icon: String,
+    /// The Bluetooth address, if it's one of those.
+    bluetooth: String,
+    channels: Option<i64>,
+    /// Nothing is plugged in (HDMI without a screen, an empty headphone
+    /// jack).
+    unplugged: bool,
+}
+
+fn text(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// A number, also when it's written as text.
+fn number(v: &Value, key: &str) -> Option<i64> {
+    v.get(key)
+        .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+}
+
+/// The outputs in what `pactl -f json list sinks` says.
+fn from_pactl(list: &[Value]) -> Vec<Sink> {
+    let read = |sink: &Value| {
+        // Device properties come with the sink's own.
+        let p = sink.get("properties").unwrap_or(&Value::Null);
+        let active = text(sink, "active_port");
         let unplugged = sink
             .get("ports")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .find(|port| s(port, "name") == active)
-            .is_some_and(|port| s(port, "availability") == "not available");
-        if unplugged && node != default {
+            .find(|port| text(port, "name") == active)
+            .is_some_and(|port| text(port, "availability") == "not available");
+        Sink {
+            node: text(sink, "name"),
+            nick: text(p, "node.nick"),
+            description: match text(sink, "description") {
+                d if d.is_empty() => text(p, "node.description"),
+                d => d,
+            },
+            api: text(p, "device.api"),
+            bus: text(p, "device.bus"),
+            icon: text(p, "device.icon_name"),
+            bluetooth: text(p, "api.bluez5.address"),
+            channels: number(p, "audio.channels"),
+            unplugged,
+        }
+    };
+    list.iter().map(read).collect()
+}
+
+/// The outputs worth offering, named the way people call them.
+fn describe(
+    sinks: Vec<Sink>,
+    default: &str,
+    bt: &HashMap<String, Bt>,
+    laptop: bool,
+) -> Vec<Output> {
+    let mut out = Vec::new();
+    for sink in sinks {
+        // Nowhere to play, unless it's what the system plays on anyway.
+        if sink.unplugged && sink.node != default {
             continue;
         }
-        // Device properties come with the sink's own.
-        let dprops = &p;
-        let api = s(&p, "device.api");
-        let nick = s(&p, "node.nick");
-        let desc = match s(sink, "description") {
-            d if d.is_empty() => s(&p, "node.description"),
-            d => d,
-        };
-        let lname = format!("{node} {nick} {desc}").to_lowercase();
-        let channels = n(&p, "audio.channels").unwrap_or(2);
-        let layout = match channels {
+        let lname = format!("{} {} {}", sink.node, sink.nick, sink.description).to_lowercase();
+        let layout = match sink.channels.unwrap_or(2) {
             1 => "Mono",
             2 => "Stereo",
             _ => "Surround",
         };
-        let (name, kind, detail) = if api == "bluez5" {
-            let addr = s(&p, "api.bluez5.address");
-            let b = bt.get(&addr);
+        let (name, kind, detail) = if sink.api == "bluez5" {
+            let b = bt.get(&sink.bluetooth);
             let kind = b.map(|b| b.kind).unwrap_or(Kind::Headphones);
             let detail = match b.and_then(|b| b.battery) {
                 Some(pct) => format!("Bluetooth · {pct}% battery"),
                 None => "Bluetooth".into(),
             };
-            (desc.clone(), kind, detail)
+            (sink.description.clone(), kind, detail)
         } else if lname.contains("hdmi")
             || lname.contains("displayport")
-            || s(dprops, "device.icon_name") == "video-display"
+            || sink.icon == "video-display"
         {
-            let num = nick
+            let num = sink
+                .nick
                 .chars()
                 .filter(char::is_ascii_digit)
                 .collect::<String>();
@@ -353,8 +308,8 @@ fn describe_sinks(
                 Kind::Headphones,
                 format!("Wired · {layout}"),
             )
-        } else if api == "alsa"
-            && (s(dprops, "device.bus") == "pci" || nick.eq_ignore_ascii_case("speaker"))
+        } else if sink.api == "alsa"
+            && (sink.bus == "pci" || sink.nick.eq_ignore_ascii_case("speaker"))
         {
             (
                 if laptop {
@@ -366,32 +321,32 @@ fn describe_sinks(
                 if laptop { Kind::Laptop } else { Kind::Speakers },
                 format!("Built-in · {layout}"),
             )
-        } else if s(dprops, "device.bus") == "usb" {
+        } else if sink.bus == "usb" {
             let kind = if lname.contains("headset") {
                 Kind::Headphones
             } else {
                 Kind::Speakers
             };
-            (desc.clone(), kind, format!("USB · {layout}"))
+            (sink.description.clone(), kind, format!("USB · {layout}"))
         } else if ["raop", "tunnel", "snapcast", "airplay", "zeroconf"]
             .iter()
-            .any(|w| lname.contains(w) || api.contains(w))
+            .any(|w| lname.contains(w) || sink.api.contains(w))
         {
-            (desc.clone(), Kind::Network, "Network".into())
+            (sink.description.clone(), Kind::Network, "Network".into())
         } else {
             (
-                if desc.is_empty() {
-                    node.clone()
+                if sink.description.is_empty() {
+                    sink.node.clone()
                 } else {
-                    desc.clone()
+                    sink.description.clone()
                 },
                 Kind::Speakers,
                 layout.into(),
             )
         };
         out.push(Output {
-            default: node == default,
-            node,
+            default: sink.node == default,
+            node: sink.node,
             name,
             detail,
             kind,
@@ -559,7 +514,7 @@ mod tests {
                 kind: Kind::Headphones,
             },
         );
-        let out = describe_sinks(&list, "alsa.Speaker", &bt, true);
+        let out = describe(from_pactl(&list), "alsa.Speaker", &bt, true);
         let names: Vec<(&str, &str, bool)> = out
             .iter()
             .map(|o| (o.name.as_str(), o.detail.as_str(), o.default))
@@ -572,8 +527,156 @@ mod tests {
             ]
         );
         // An empty HDMI port still shows if it's the default.
-        let out = describe_sinks(&list, "alsa.HDMI3", &bt, true);
+        let out = describe(from_pactl(&list), "alsa.HDMI3", &bt, true);
         assert_eq!(out[0].name, "HDMI / DisplayPort 3");
+    }
+
+    /// One made-up machine, as each tool would tell it.
+    fn machine(rng: &mut fastrand::Rng) -> (Vec<Value>, Vec<Value>, String) {
+        fn one<'a>(rng: &mut fastrand::Rng, of: &[&'a str]) -> &'a str {
+            of[rng.usize(..of.len())]
+        }
+        let (mut pactl, mut dump) = (vec![], vec![]);
+        for i in 0..rng.i64(0..8) {
+            let name = format!(
+                "{}.{i}",
+                one(rng, &["alsa_output", "bluez_output", "raop", "x"])
+            );
+            let nick = one(
+                rng,
+                &["", "HDMI 3", "Speaker", "Headphones", "USB Headset", "ਸਾਡੇ"],
+            );
+            let desc = one(
+                rng,
+                &["", "Living Room", "DisplayPort 2 Output", "Headphones"],
+            );
+            let api = one(rng, &["alsa", "bluez5", "airplay", ""]);
+            let bus = one(rng, &["pci", "usb", ""]);
+            let icon = one(rng, &["video-display", "audio-card-analog", ""]);
+            let channels = rng.i64(1..=6);
+            let unplugged = rng.bool();
+            pactl.push(serde_json::json!({
+                "name": name, "description": desc, "active_port": "out",
+                "ports": [
+                    {"name": "other", "availability": "not available"},
+                    {"name": "out", "availability":
+                        if unplugged { "not available" } else { "availability unknown" }},
+                ],
+                "properties": {
+                    "node.nick": nick, "device.api": api, "device.bus": bus,
+                    "device.icon_name": icon, "audio.channels": channels.to_string(),
+                    "api.bluez5.address": "AA:BB",
+                }
+            }));
+            dump.push(serde_json::json!({
+                "id": 100 + i, "type": "PipeWire:Interface:Device",
+                "info": {
+                    "props": {"device.bus": bus, "device.icon_name": icon},
+                    "params": {"EnumRoute": [
+                        {"direction": "Input", "devices": [4], "available": "no"},
+                        {"direction": "Output", "devices": [5], "available": "no"},
+                        {"direction": "Output", "devices": [4],
+                         "available": if unplugged { "no" } else { "unknown" }},
+                    ]}
+                }
+            }));
+            dump.push(serde_json::json!({
+                "id": i, "type": "PipeWire:Interface:Node",
+                "info": {"props": {
+                    "media.class": "Audio/Sink", "node.name": name, "node.nick": nick,
+                    "node.description": desc, "device.api": api, "device.id": 100 + i,
+                    "card.profile.device": 4, "audio.channels": channels,
+                    "api.bluez5.address": "AA:BB",
+                }}
+            }));
+        }
+        // A microphone isn't an output.
+        dump.push(serde_json::json!({
+            "id": 50, "type": "PipeWire:Interface:Node",
+            "info": {"props": {"media.class": "Audio/Source", "node.name": "mic"}}
+        }));
+        let default = pactl.first().map(|s| text(s, "name")).unwrap_or_default();
+        dump.push(serde_json::json!({
+            "id": 51, "type": "PipeWire:Interface:Metadata",
+            "props": {"metadata.name": "default"},
+            "metadata": [{"key": "default.audio.sink", "value": {"name": default}}]
+        }));
+        (pactl, dump, default)
+    }
+
+    /// Stress: thousands of machines, and both tools give the same list.
+    #[test]
+    fn pactl_and_pipewire_tell_the_same_story() {
+        let mut rng = fastrand::Rng::with_seed(13);
+        let mut shown = 0;
+        for _ in 0..5_000 {
+            let (pactl, dump, default) = machine(&mut rng);
+            let a = from_pactl(&pactl);
+            let (b, said) = from_pw_dump(&dump);
+            assert_eq!((&a, &default), (&b, &said));
+            let out = describe(a.clone(), &default, &HashMap::new(), true);
+            // Only empty ports are left out, and never the default.
+            let offered = a.iter().filter(|s| !s.unplugged || s.node == default);
+            assert_eq!(out.len(), offered.count());
+            assert_eq!(out.iter().filter(|o| o.default).count(), a.len().min(1));
+            shown += out.len();
+        }
+        assert!(shown > 5_000);
+    }
+
+    #[test]
+    fn outputs_have_the_names_people_use() {
+        let called = |api: &str, bus: &str, node: &str, description: &str, channels| {
+            let sink = Sink {
+                node: node.into(),
+                description: description.into(),
+                api: api.into(),
+                bus: bus.into(),
+                channels,
+                ..Default::default()
+            };
+            let o = describe(vec![sink], "", &HashMap::new(), false).remove(0);
+            (o.name, o.detail, o.kind)
+        };
+        let is = |name: &str, detail: &str, kind| (name.to_string(), detail.to_string(), kind);
+        assert_eq!(
+            called("alsa", "pci", "a", "Built-in Audio", None),
+            is("Speakers", "Built-in · Stereo", Kind::Speakers)
+        );
+        assert_eq!(
+            called("alsa", "usb", "a", "Fancy Headset", Some(1)),
+            is("Fancy Headset", "USB · Mono", Kind::Headphones)
+        );
+        assert_eq!(
+            called("alsa", "pci", "a", "Wired Headphones", Some(2)),
+            is("Headphones", "Wired · Stereo", Kind::Headphones)
+        );
+        assert_eq!(
+            called("", "", "raop.kitchen", "Kitchen", Some(2)),
+            is("Kitchen", "Network", Kind::Network)
+        );
+        assert_eq!(
+            called("", "", "odd_sink", "", Some(6)),
+            is("odd_sink", "Surround", Kind::Speakers)
+        );
+    }
+
+    #[test]
+    fn odd_answers_dont_upset_anything() {
+        let odd = serde_json::json!([
+            null, 3, "sink", [], {}, {"properties": 7, "ports": "none"},
+            {"id": "x", "type": "PipeWire:Interface:Device"},
+            {"id": 1, "type": "PipeWire:Interface:Device",
+             "info": {"params": {"EnumRoute": [null, {"direction": "Output", "devices": 4}]}}},
+            {"type": "PipeWire:Interface:Node",
+             "info": {"props": {"media.class": "Audio/Sink", "device.id": 1}}},
+            {"type": "PipeWire:Interface:Metadata", "props": null, "metadata": {}},
+        ]);
+        let odd = odd.as_array().unwrap();
+        assert_eq!(from_pactl(odd).len(), odd.len());
+        assert_eq!(from_pw_dump(odd).0.len(), 1);
+        describe(from_pactl(odd), "", &HashMap::new(), true);
+        assert_eq!(from_pw_dump(&[]), (vec![], String::new()));
     }
 
     /// Prints what this machine offers (reads the sound server and BlueZ).

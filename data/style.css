@@ -668,10 +668,6 @@ heatmap:focus-visible { outline: none; }
 .mini .mcov { border-radius: 8px; box-shadow: none; }
 .bar-thin trough, .bar-thin progress { min-height: 2px; border-radius: 0; }
 .bar-thin progress { background-color: var(--accent-color); }
-scale.vol trough { min-height: 4px; }
-scale.vol highlight { background-color: currentColor; }
-scale.vol slider { min-width: 14px; min-height: 14px; margin: -6px; transform: scale(0); transition: transform 350ms cubic-bezier(.2,0,.2,1); }
-scale.vol:hover slider, scale.vol:active slider { transform: scale(1); }
 
 
 /* The sheet puts its bar in a button: not a round one. */

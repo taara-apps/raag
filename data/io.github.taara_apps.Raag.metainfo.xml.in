@@ -78,6 +78,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.2" date="2026-12-25">
+      <description>
+        <p>Quicker search, and safer upgrades.</p>
+        <ul>
+          <li>Search is about five times faster, and finds accented names however you type them: Dvorak finds Dvořák</li>
+          <li>Fixed Check for Updates cutting off its text</li>
+          <li>Upgrading the library for a new version can no longer stop halfway when Raag or the computer goes off</li>
+          <li>Lyrics that time every word show the words, without the times in between</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-24">
       <description>
         <p>Easier to install and update.</p>

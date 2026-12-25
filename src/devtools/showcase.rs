@@ -1101,6 +1101,39 @@ impl Camera {
     }
 }
 
+/// `RAAG_PIECES=Updates`: each page of Check for Updates as it's really
+/// reached, from "Checking…", in a window and on a phone. Says which ones
+/// don't fit though there's room.
+pub async fn updates_fit(ctx: &Rc<Ctx>, dir: &str) {
+    let window = &ctx.ui().window;
+    for (size, w, h) in [("window", 1280, 800), ("phone", 360, 720)] {
+        window.set_default_size(w, h);
+        wait(1200).await;
+        for (name, page) in update_pages() {
+            let d = crate::ui::updates::open(ctx, crate::ui::updates::Page::Looking);
+            wait(700).await;
+            d.show(page);
+            wait(700).await;
+            let Some(open) = AdwApplicationWindowExt::visible_dialog(window) else {
+                continue;
+            };
+            let hidden = on_screen(open.upcast_ref())
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::ScrolledWindow>().ok())
+                .map(|s| s.vadjustment().upper() - s.vadjustment().page_size())
+                .fold(0.0, f64::max);
+            let says = if hidden > 0.5 { "CUT OFF" } else { "fits" };
+            eprintln!(
+                "updates: {size} {name}: {says} ({hidden:.0} px hidden, {} tall)",
+                open.child().map_or(0, |c| c.height())
+            );
+            super::shot(ctx, &format!("{dir}/{size}-{name}.png")).await;
+            open.force_close();
+            wait(400).await;
+        }
+    }
+}
+
 /// Every page of Check for Updates.
 fn update_pages() -> Vec<(&'static str, crate::ui::updates::Page)> {
     use crate::ui::updates::{Failure, Page};

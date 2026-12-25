@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
 
+use gtk::glib;
 use serde_json::Value;
 
 const API: &str = "https://api.github.com/repos/taara-apps/raag/releases/latest";
@@ -390,85 +391,22 @@ pub fn disk_change(
 /// Where the update is fetched from. Anything else is refused.
 const TRUSTED: &str = "https://github.com/taara-apps/raag/releases/download/";
 
-/// SHA-256 of some bytes, as lowercase hex (so no extra crate is needed to
-/// check a download).
-pub fn sha256_hex(mut feed: impl FnMut(&mut dyn FnMut(&[u8]))) -> String {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    fn block(h: &mut [u32; 8], chunk: &[u8; 64]) {
-        let mut w = [0u32; 64];
-        for (i, b) in chunk.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(*b);
+/// SHA-256 of all there is to read, as lowercase hex.
+pub fn sha256_hex(mut from: impl std::io::Read) -> std::io::Result<String> {
+    struct Sum(glib::Checksum);
+    impl std::io::Write for Sum {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.update(data);
+            Ok(data.len())
         }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let mut v = *h;
-        for i in 0..64 {
-            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
-            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
-            let t1 = v[7]
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
-            let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
-            let t2 = s0.wrapping_add(maj);
-            v = [
-                t1.wrapping_add(t2),
-                v[0],
-                v[1],
-                v[2],
-                v[3].wrapping_add(t1),
-                v[4],
-                v[5],
-                v[6],
-            ];
-        }
-        for (a, b) in h.iter_mut().zip(v) {
-            *a = a.wrapping_add(b);
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let mut pending: Vec<u8> = Vec::new();
-    let mut total: u64 = 0;
-    feed(&mut |data: &[u8]| {
-        total += data.len() as u64;
-        pending.extend_from_slice(data);
-        let whole = pending.len() / 64 * 64;
-        for chunk in pending[..whole].as_chunks::<64>().0 {
-            block(&mut h, chunk);
-        }
-        pending.drain(..whole);
-    });
-    pending.push(0x80);
-    while pending.len() % 64 != 56 {
-        pending.push(0);
-    }
-    pending.extend_from_slice(&(total * 8).to_be_bytes());
-    for chunk in pending.as_chunks::<64>().0 {
-        block(&mut h, chunk);
-    }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+    let unknown = || std::io::Error::other("GLib can’t work out SHA-256");
+    let mut sum = Sum(glib::Checksum::new(glib::ChecksumType::Sha256).ok_or_else(unknown)?);
+    std::io::copy(&mut from, &mut sum)?;
+    sum.0.string().ok_or_else(unknown)
 }
 
 /// The checksum a `SHA256SUMS` file lists for `name`.
@@ -641,24 +579,9 @@ fn install_from(
         }
 
         tell(Stage::Checking);
-        let mut file = std::fs::File::open(&archive).map_err(|e| e.to_string())?;
-        let mut read_err = None;
-        let have = sha256_hex(|sink| {
-            let mut chunk = vec![0u8; 64 * 1024];
-            loop {
-                match file.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => sink(&chunk[..n]),
-                    Err(e) => {
-                        read_err = Some(e.to_string());
-                        break;
-                    }
-                }
-            }
-        });
-        if let Some(e) = read_err {
-            return Err(format!("couldn’t check the download ({e})"));
-        }
+        let have = std::fs::File::open(&archive)
+            .and_then(sha256_hex)
+            .map_err(|e| format!("couldn’t check the download ({e})"))?;
         if have != want {
             return Err(
                 "the download doesn’t match the release’s checksum, so it was not installed".into(),
@@ -976,29 +899,107 @@ mod tests {
         );
     }
 
+    /// Gives out its bytes in odd-sized pieces, with interruptions, as files
+    /// and networks may.
+    struct Pieces<'a>(&'a [u8], fastrand::Rng);
+
+    impl std::io::Read for Pieces<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.1.u8(..) < 40 {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            let most = self.0.len().min(buf.len()).min(200);
+            let n = if most == 0 { 0 } else { self.1.usize(1..=most) };
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
     #[test]
     fn sha256_matches_the_known_answers() {
-        assert_eq!(
-            sha256_hex(|_| {}),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            sha256_hex(|sink| sink(b"abc")),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        // In pieces, across the 64-byte block edge: same answer as in one go.
-        let long = vec![b'a'; 1000];
-        let whole = sha256_hex(|sink| sink(&long));
-        let pieces = sha256_hex(|sink| {
-            for c in long.chunks(37) {
-                sink(c);
+        let sum = |b: &[u8]| sha256_hex(b).unwrap();
+        // From the standard (FIPS 180-4).
+        for (bytes, want) in [
+            (
+                &b""[..],
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                b"abc",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ),
+            (
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+                "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            ),
+            (
+                &vec![b'a'; 1_000_000],
+                "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+            ),
+        ] {
+            assert_eq!(sum(bytes), want);
+        }
+    }
+
+    #[test]
+    fn sha256_is_the_same_however_the_bytes_arrive() {
+        let mut rng = fastrand::Rng::with_seed(5);
+        for len in (0..300).chain([4_095, 65_536, 1_000_003]) {
+            let bytes: Vec<u8> = (0..len).map(|_| rng.u8(..)).collect();
+            let whole = sha256_hex(&bytes[..]).unwrap();
+            let pieces = sha256_hex(Pieces(&bytes, rng.fork())).unwrap();
+            assert_eq!(whole, pieces, "{len} bytes");
+            // One bit off is another file.
+            if len > 0 {
+                let mut bad = bytes;
+                bad[rng.usize(..len)] ^= 1 << rng.u8(..8);
+                assert_ne!(sha256_hex(&bad[..]).unwrap(), whole, "{len} bytes");
             }
-        });
-        assert_eq!(whole, pieces);
-        assert_eq!(
-            whole,
-            "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
-        );
+        }
+    }
+
+    #[test]
+    fn a_file_that_cant_be_read_has_no_checksum() {
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("the disk gave up"))
+            }
+        }
+        assert!(sha256_hex(Broken).is_err());
+    }
+
+    /// Stress: 500 MB, next to what `sha256sum` says. Nothing is written to
+    /// disk: both are handed the same bytes.
+    #[test]
+    #[ignore]
+    fn sha256_agrees_with_sha256sum() {
+        use std::process::{Command, Stdio};
+        struct Again<'a>(&'a [u8], usize);
+        impl std::io::Read for Again<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let from = &self.0[self.1 % self.0.len()..];
+                let left = 500 * self.0.len() - self.1;
+                let n = from.len().min(buf.len()).min(left);
+                buf[..n].copy_from_slice(&from[..n]);
+                self.1 += n;
+                Ok(n)
+            }
+        }
+        let mut rng = fastrand::Rng::with_seed(9);
+        let block: Vec<u8> = (0..1_000_003).map(|_| rng.u8(..)).collect();
+        let t = std::time::Instant::now();
+        let ours = sha256_hex(Again(&block, 0)).unwrap();
+        println!("500 MB in {:.2} s", t.elapsed().as_secs_f64());
+        let mut tool = Command::new("sha256sum")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::copy(&mut Again(&block, 0), &mut tool.stdin.take().unwrap()).unwrap();
+        let said = String::from_utf8(tool.wait_with_output().unwrap().stdout).unwrap();
+        assert_eq!(said.split(' ').next(), Some(ours.as_str()));
     }
 
     #[test]
@@ -1089,7 +1090,7 @@ mod tests {
             .unwrap();
         assert!(tar.success());
         let bytes = std::fs::read(base.join(name)).unwrap();
-        let good = sha256_hex(|sink| sink(&bytes));
+        let good = sha256_hex(&bytes[..]).unwrap();
         let sums_ok = format!("{good}  {name}\n");
         let sums_bad = format!("{}  {name}\n", "0".repeat(64));
 

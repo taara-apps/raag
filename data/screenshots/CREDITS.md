@@ -38,6 +38,13 @@ Two entries are poems, not recordings: "Bulla Ki Jaana Main Kaun" by Bulleh Shah
 | Gauhar Jaan, unknown photographer | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Gauhar_Jaan.jpg) |
 | Mirza Ghalib, unknown photographer | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Mirza_Ghalib_photograph_3.jpg) |
 
+## The film
+
+The film linked in the README uses the same recording ("By the Light of the Silvery Moon") and the same covers, and two more things:
+
+- **Laptop:** built on the [Framework Laptop 13 model](https://github.com/FrameworkComputer/Framework-Laptop-13), © Framework Computer Inc, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with a new finish and Raag on its screen.
+- **Coat of arms:** [that of Jind State](https://commons.wikimedia.org/wiki/File:Jind_State_CoA.png), marked as public domain on Wikimedia Commons.
+
 ## Recordings in the sample library
 
 The date is the one that the source gives. Not every title is visible in the pictures.

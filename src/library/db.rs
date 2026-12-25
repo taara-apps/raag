@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS tracks (
@@ -99,6 +99,58 @@ CREATE TABLE IF NOT EXISTS lyrics_cache (
     checked_at INTEGER NOT NULL
 );
 ";
+
+/// Columns that came after the first release: table, name and type. New ones
+/// go at the end; nothing here is ever taken out.
+const LATER: [(&str, &str, &str); 8] = [
+    // Where downloaded lyrics came from ("LRCLIB", an add-on's name). Older
+    // rows have none: they're all LRCLIB.
+    ("lyrics_cache", "source", "TEXT"),
+    ("tracks", "genre", "TEXT"),
+    ("tracks", "mood", "TEXT"),
+    ("tracks", "bpm", "INTEGER"),
+    ("tracks", "language", "TEXT"),
+    ("tracks", "disc_no", "INTEGER"),
+    // How long the song's sound is and whose idea it was: older plays don't
+    // say, and nobody guesses.
+    ("plays", "length_ms", "INTEGER"),
+    ("plays", "picked_by", "TEXT"),
+];
+
+/// The columns of `LATER` this database doesn't have yet.
+fn missing(conn: &Connection) -> rusqlite::Result<Vec<(&'static str, &'static str, &'static str)>> {
+    let mut has = conn.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?;
+    let mut out = Vec::new();
+    for later in LATER {
+        if !has.exists([later.0, later.1])? {
+            out.push(later);
+        }
+    }
+    Ok(out)
+}
+
+/// Bring an older database up to date, all of it or none of it: whatever
+/// interrupts this, the next open finds the columns still missing and
+/// starts again. It asks which columns are there instead of keeping a
+/// version number, so databases left half-way by older Raags heal too.
+fn upgrade(conn: &Connection) -> Result<()> {
+    if missing(conn)?.is_empty() {
+        return Ok(());
+    }
+    let all = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    // Asked again now that nobody else can write: another part of Raag may
+    // have just done it.
+    let missing = missing(&all)?;
+    for (table, column, kind) in &missing {
+        all.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+    }
+    // Songs' new details are in their files: read them again, once.
+    if missing.iter().any(|(table, ..)| *table == "tracks") {
+        all.execute("UPDATE tracks SET mtime = 0", [])?;
+    }
+    all.commit()?;
+    Ok(())
+}
 
 /// Lyrics looked up online for a song.
 #[derive(Debug, Clone)]
@@ -213,33 +265,7 @@ impl Db {
         // power cut can lose the last moments, never the database.
         conn.execute_batch("PRAGMA synchronous=NORMAL")?;
         conn.execute_batch(SCHEMA)?;
-        // Where downloaded lyrics came from ("LRCLIB", an add-on's name);
-        // added later, so older rows have none (they're all LRCLIB).
-        let _ = conn.execute("ALTER TABLE lyrics_cache ADD COLUMN source TEXT", []);
-        // Genre, mood, BPM and language (added later): read every file's
-        // tags again on the next scan, once.
-        if conn
-            .execute("ALTER TABLE tracks ADD COLUMN genre TEXT", [])
-            .is_ok()
-        {
-            conn.execute_batch(
-                "ALTER TABLE tracks ADD COLUMN mood TEXT;
-                 ALTER TABLE tracks ADD COLUMN bpm INTEGER;
-                 ALTER TABLE tracks ADD COLUMN language TEXT;
-                 UPDATE tracks SET mtime = 0;",
-            )?;
-        }
-        // The disc number (added later): likewise.
-        if conn
-            .execute("ALTER TABLE tracks ADD COLUMN disc_no INTEGER", [])
-            .is_ok()
-        {
-            conn.execute_batch("UPDATE tracks SET mtime = 0;")?;
-        }
-        // How long the song's sound is and whose idea it was (added later):
-        // older plays don't say, and nobody guesses.
-        let _ = conn.execute("ALTER TABLE plays ADD COLUMN length_ms INTEGER", []);
-        let _ = conn.execute("ALTER TABLE plays ADD COLUMN picked_by TEXT", []);
+        upgrade(&conn)?;
         // Lyrics looked up while an online lookup always failed
         // (signed in, before 2026-11-20): forget what came back empty or
         // untimed, once, so the next lookup asks again.
@@ -252,8 +278,10 @@ impl Db {
             .ok();
         if rechecked.as_deref() != Some("1") {
             conn.execute_batch(
-                "DELETE FROM lyrics_cache WHERE lrc IS NULL OR lrc NOT LIKE '[%';
-                 INSERT OR REPLACE INTO settings (key, value) VALUES ('lyrics.recheck', '1');",
+                "BEGIN IMMEDIATE;
+                 DELETE FROM lyrics_cache WHERE lrc IS NULL OR lrc NOT LIKE '[%';
+                 INSERT OR REPLACE INTO settings (key, value) VALUES ('lyrics.recheck', '1');
+                 COMMIT;",
             )?;
         }
         Ok(Db { conn })
@@ -1125,5 +1153,153 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    /// A database in a folder of its own, gone when dropped.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("raag-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn db(&self, name: &str) -> std::path::PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A first-release database with `songs` songs, a play, a favourite and
+    /// a playlist, plus the later columns that `has` says it already got.
+    fn old_database(path: &Path, songs: usize, has: impl Fn(usize) -> bool) {
+        let conn = Connection::open(path).unwrap();
+        conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
+            .unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        for (i, (table, column, _)) in LATER.iter().enumerate() {
+            if has(i) {
+                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))
+                    .unwrap();
+            }
+        }
+        conn.execute_batch(&format!(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {songs})
+             INSERT INTO tracks (id, path, mtime, size, title, added_at)
+             SELECT i, '/m/' || i || '.m4a', 5, 1, 'Song ' || i, 1 FROM n;
+             INSERT INTO plays (track_id, ts, listened_ms, completed, skipped)
+             VALUES (1, 10, 900, 1, 0);
+             INSERT INTO favs VALUES ('/m/1.m4a', 1);
+             INSERT INTO playlists VALUES (1, 'Road Trip', 1);
+             INSERT INTO playlist_tracks VALUES (1, 0, '/m/1.m4a');"
+        ))
+        .unwrap();
+    }
+
+    /// Everything is still there, and every later column can be read.
+    fn assert_whole(db: &Db, songs: usize, what: &str) {
+        let tracks = db.load_tracks();
+        assert!(tracks.is_ok(), "{what}: {:?}", tracks.err());
+        assert_eq!(tracks.unwrap().len(), songs, "{what}");
+        assert_eq!(db.load_plays().unwrap().len(), 1, "{what}");
+        assert_eq!(db.load_playlists()[0].2, ["/m/1.m4a"], "{what}");
+        for (table, column, _) in LATER {
+            let read = db.conn.prepare(&format!("SELECT {column} FROM {table}"));
+            assert!(read.is_ok(), "{what}: no {table}.{column}");
+        }
+    }
+
+    #[test]
+    fn an_upgrade_that_was_cut_short_is_finished() {
+        let dir = Scratch::new("upgrade-cut-test");
+        let path = dir.db("library.db");
+        // Genre arrived, then the lights went out.
+        old_database(&path, 3, |i| LATER[i].1 == "genre");
+        let db = Db::open(&path).unwrap();
+        assert_whole(&db, 3, "genre only");
+        // Their tags are read again, once.
+        assert!(db.load_tracks().unwrap().iter().all(|t| t.mtime == 0));
+        db.conn.execute("UPDATE tracks SET mtime = 9", []).unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert!(db.load_tracks().unwrap().iter().all(|t| t.mtime == 9));
+    }
+
+    #[test]
+    fn every_half_way_database_opens() {
+        let dir = Scratch::new("upgrade-every-test");
+        for has in 0..1usize << LATER.len() {
+            let path = dir.db(&format!("{has}.db"));
+            old_database(&path, 2, |i| has & (1 << i) != 0);
+            let db = Db::open(&path).unwrap();
+            assert_whole(&db, 2, &format!("columns {has:08b}"));
+        }
+    }
+
+    #[test]
+    fn many_can_open_an_old_database_at_once() {
+        let dir = Scratch::new("upgrade-crowd-test");
+        for round in 0..10 {
+            let path = dir.db(&format!("{round}.db"));
+            old_database(&path, 500, |_| false);
+            let start = std::sync::Barrier::new(16);
+            std::thread::scope(|s| {
+                for _ in 0..16 {
+                    s.spawn(|| {
+                        start.wait();
+                        assert_whole(&Db::open(&path).unwrap(), 500, "in a crowd");
+                    });
+                }
+            });
+        }
+    }
+
+    /// Stress: Raag is killed at any moment of an upgrade, again and again,
+    /// and the library is whole each time.
+    #[test]
+    #[ignore]
+    fn being_killed_during_an_upgrade_loses_nothing() {
+        const SONGS: usize = 20_000;
+        const VICTIM: &str = "RAAG_TEST_UPGRADE_VICTIM";
+        if let Some(path) = std::env::var_os(VICTIM) {
+            let _ = Db::open(Path::new(&path));
+            return;
+        }
+        let dir = Scratch::new("upgrade-kill-test");
+        let fresh = dir.db("fresh.db");
+        old_database(&fresh, SONGS, |_| false);
+        let (mut before, mut after) = (0, 0);
+        for round in 0..150u64 {
+            let path = dir.db("library.db");
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+            }
+            std::fs::copy(&fresh, &path).unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["being_killed_during_an_upgrade", "--ignored"])
+                .env(VICTIM, &path)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            std::thread::sleep(Duration::from_micros(round * 400));
+            let _ = child.kill();
+            let _ = child.wait();
+            let left = Connection::open(&path).unwrap();
+            match left.prepare("SELECT language FROM tracks").is_ok() {
+                true => after += 1,
+                false => before += 1,
+            }
+            drop(left);
+            assert_whole(&Db::open(&path).unwrap(), SONGS, &format!("round {round}"));
+        }
+        println!("killed before it was done: {before}, after: {after}");
     }
 }

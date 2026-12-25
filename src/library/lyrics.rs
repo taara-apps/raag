@@ -3,6 +3,7 @@
 //! tags, and finally plain lyrics (found online, else from the tags) with
 //! estimated timing.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -125,7 +126,8 @@ fn file_name(p: &Path) -> String {
         .to_string()
 }
 
-/// `[mm:ss.xx] text`, possibly several stamps per line.
+/// `[mm:ss.xx] text`, possibly several stamps per line. Some files time each
+/// word as well (`<mm:ss.xx>word`); those times are left out of the text.
 pub fn parse_lrc(s: &str) -> Option<Vec<Line>> {
     let mut lines = Vec::new();
     for raw in s.lines() {
@@ -138,10 +140,14 @@ pub fn parse_lrc(s: &str) -> Option<Vec<Line>> {
             }
             rest = r[end + 1..].trim_start();
         }
+        if stamps.is_empty() {
+            continue;
+        }
+        let text = without_word_times(rest);
         for ms in stamps {
             lines.push(Line {
                 ms,
-                text: rest.to_string(),
+                text: text.to_string(),
             });
         }
     }
@@ -161,11 +167,48 @@ pub fn parse_lrc(s: &str) -> Option<Vec<Line>> {
     Some(lines)
 }
 
+/// `text` without the times some files put before each word, in either kind
+/// of bracket. Anything else in brackets is part of the song.
+fn without_word_times(text: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    // Copied up to here; `at` is where the next bracket is looked for.
+    let (mut done, mut at) = (0, 0);
+    while let Some(open) = text[at..].find(['<', '[']).map(|i| at + i) {
+        let close = if text[open..].starts_with('<') {
+            '>'
+        } else {
+            ']'
+        };
+        at = open + 1;
+        // No time is longer than this, so a stray bracket costs nothing.
+        let end = text.as_bytes()[at..]
+            .iter()
+            .take(16)
+            .position(|b| *b == close as u8);
+        if let Some(end) = end.map(|i| at + i)
+            && parse_stamp(&text[at..end]).is_some()
+        {
+            out.push_str(&text[done..open]);
+            (done, at) = (end + 1, end + 1);
+        }
+    }
+    if done == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[done..]);
+    // The times had spaces around them.
+    Cow::Owned(out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// "mm:ss.xx" in milliseconds.
 fn parse_stamp(s: &str) -> Option<u64> {
     let (m, rest) = s.split_once(':')?;
-    let m: u64 = m.trim().parse().ok()?;
+    let m: u32 = m.trim().parse().ok()?;
     let secs: f64 = rest.trim().parse().ok()?;
-    Some(m * 60_000 + (secs * 1000.0) as u64)
+    if !secs.is_finite() || secs.is_sign_negative() {
+        return None;
+    }
+    Some((u64::from(m) * 60_000).saturating_add((secs * 1000.0) as u64))
 }
 
 /// Best guess without timestamps: lines get time in proportion to their
@@ -301,6 +344,87 @@ mod tests {
         assert_eq!(l[2].ms, 62_000);
         assert_eq!(l.len(), 4);
         assert!(parse_lrc("just words\nmore words").is_none());
+    }
+
+    #[test]
+    fn word_times_arent_words() {
+        let text = |s: &str| {
+            let two = format!("{s}\n[00:59.00]End");
+            parse_lrc(&two).unwrap().remove(1).text
+        };
+        for (written, sung) in [
+            ("[00:10.00]<00:10.00>Hello <00:10.50>world", "Hello world"),
+            (
+                "[00:10.00] <00:10.00> Hello <00:10.50> world <00:11.00>",
+                "Hello world",
+            ),
+            ("[00:10.00]Hello [00:10.50]world", "Hello world"),
+            ("[00:10.00]<00:10.00>Hel<00:10.20>lo", "Hello"),
+            ("[00:10.00]<00:10.00>ਸਾਡੇ <00:10.50>ਤਾਂ", "ਸਾਡੇ ਤਾਂ"),
+            // These are lyrics.
+            ("[00:10.00]I <3 you", "I <3 you"),
+            ("[00:10.00]a < b > c", "a < b > c"),
+            ("[00:10.00]meet me <at 10:30>", "meet me <at 10:30>"),
+            ("[00:10.00]Ooh [x2]", "Ooh [x2]"),
+            ("[00:10.00]Two  spaces", "Two  spaces"),
+        ] {
+            assert_eq!(text(written), sung, "{written}");
+        }
+    }
+
+    #[test]
+    fn times_that_make_no_sense_are_left_alone() {
+        for bad in [
+            "9999999999999999999:00",
+            "00:nan",
+            "00:inf",
+            "-1:00",
+            "00:-5",
+            "00:",
+        ] {
+            assert_eq!(parse_stamp(bad), None, "{bad}");
+        }
+        assert_eq!(parse_stamp("75:03.5"), Some(4_503_500));
+    }
+
+    /// Stress: whatever is in the file, reading it ends well.
+    #[test]
+    fn any_file_at_all_can_be_read() {
+        let mut rng = fastrand::Rng::with_seed(3);
+        let bits = [
+            "[",
+            "]",
+            "<",
+            ">",
+            ":",
+            ".",
+            "00:10.00",
+            "[00:12.50]",
+            "<00:13.00>",
+            "\n",
+            " ",
+            "9",
+            "-",
+            "nan",
+            "ਸਾਡੇ",
+            "é",
+            "\u{feff}",
+            "word",
+            "[ti:",
+            "999999999999999999",
+        ];
+        for _ in 0..50_000 {
+            let n = rng.usize(0..40);
+            let file: String = (0..n).map(|_| bits[rng.usize(..bits.len())]).collect();
+            for l in parse_lrc(&file).unwrap_or_default().windows(2) {
+                assert!(l[0].ms <= l[1].ms, "{file:?}");
+            }
+        }
+        // One endless line, and very many short ones.
+        let long = format!("[00:01.00]{}\n[00:02.00]b", "<00:01.00>a ".repeat(200_000));
+        assert_eq!(parse_lrc(&long).unwrap().len(), 2);
+        let many: String = (0..100_000).map(|i| format!("[{i}:00]line\n")).collect();
+        assert_eq!(parse_lrc(&many).unwrap().len(), 100_000);
     }
 
     fn timed(words: &str) -> Vec<Line> {

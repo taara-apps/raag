@@ -21,7 +21,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::color::Palette;
-use crate::smart::names;
+use crate::smart::search::{Query, Text};
+use crate::smart::{names, translit};
 use db::TrackRow;
 
 #[derive(Debug, Clone)]
@@ -57,6 +58,41 @@ pub struct Track {
     quality: (u32, i64),
     /// What it's like beyond who made it (tags, and its sound once heard).
     pub traits: Traits,
+    /// Its words, ready to search; taken apart the first time.
+    words: std::sync::OnceLock<Words>,
+}
+
+/// What a song is searched by.
+#[derive(Debug, Clone)]
+struct Words {
+    title: Text,
+    artists: Text,
+    album: Text,
+    /// Versions and notes.
+    extra: Text,
+    /// Title, artists and album in Latin letters, when they're in Gurmukhi
+    /// or Devanagari.
+    latin: Option<[Text; 3]>,
+}
+
+impl Words {
+    fn of(t: &Track) -> Words {
+        let artists = t.artists.join(" ");
+        let extra = format!(
+            "{} {}",
+            t.versions.join(" "),
+            t.note.as_deref().unwrap_or("")
+        );
+        let names = [&t.title, &artists, &t.album];
+        let indic = names.iter().any(|n| translit::has_indic(n));
+        Words {
+            title: Text::new(&t.title),
+            artists: Text::new(&artists),
+            album: Text::new(&t.album),
+            extra: Text::new(&extra),
+            latin: indic.then(|| names.map(|n| Text::new(&translit::to_latin(n)))),
+        }
+    }
 }
 
 /// What a song is like beyond who made it: from its tags, and once Raag
@@ -231,6 +267,7 @@ impl Track {
             alt_key: None,
             quality: (0, 0),
             traits: Traits::default(),
+            words: Default::default(),
         }
     }
 
@@ -280,30 +317,29 @@ impl Track {
     /// How well this song matches a search (fuzzy; see `smart::search`):
     /// None if it doesn't, higher is closer. The title counts most, then
     /// the artists, the album, and versions ("Remix") or notes.
-    pub fn search_score(&self, q: &crate::smart::search::Query) -> Option<f32> {
-        let extra = format!(
-            "{} {}",
-            self.versions.join(" "),
-            self.note.as_deref().unwrap_or("")
-        );
-        let artists = self.artists.join(" ");
-        let score = q.score(&[
-            (&self.title, 3.0),
-            (&artists, 2.0),
-            (&self.album, 1.5),
-            (&extra, 1.0),
-        ]);
-        // Punjabi and Hindi names can be typed in English too.
-        let indic = format!("{} {} {}", self.title, artists, self.album);
-        if score.is_none() && crate::smart::translit::has_indic(&indic) {
-            let latin = |s: &str| crate::smart::translit::to_latin(s);
-            return q.score(&[
-                (&latin(&self.title), 2.8),
-                (&latin(&artists), 1.8),
-                (&latin(&self.album), 1.4),
-            ]);
+    pub fn search_score(&self, q: &Query) -> Option<f32> {
+        if q.is_empty() {
+            return Some(0.0);
         }
-        score
+        let w = self.words();
+        let score = q.score_texts(
+            [
+                (&w.title, 3.0),
+                (&w.artists, 2.0),
+                (&w.album, 1.5),
+                (&w.extra, 1.0),
+            ]
+            .into_iter(),
+        );
+        // Punjabi and Hindi names can be typed in English too.
+        score.or_else(|| {
+            let latin = w.latin.as_ref()?;
+            q.score_texts(latin.iter().zip([2.8, 1.8, 1.4]))
+        })
+    }
+
+    fn words(&self) -> &Words {
+        self.words.get_or_init(|| Words::of(self))
     }
 }
 
@@ -388,6 +424,14 @@ pub struct Library {
 }
 
 impl Library {
+    /// Take every song's words apart now, so the first search is as quick as
+    /// the next. For worker threads.
+    pub fn prepare_search(&self) {
+        for t in &self.tracks {
+            t.words();
+        }
+    }
+
     /// The detailed listens (from the database) onto their songs.
     pub fn apply_tones(&mut self, tones: &[(i64, tone::Tone)]) {
         self.typical.take();
@@ -643,6 +687,7 @@ impl Library {
                     row.bpm,
                     row.language.as_deref(),
                 ),
+                words: Default::default(),
             });
         }
 
@@ -1050,5 +1095,71 @@ mod tests {
             ..Default::default()
         };
         assert!((heard(0.0).likeness(&tagged, 2.0) - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn songs_are_found_by_everything_they_are_called() {
+        let lib = Library::build(vec![
+            TrackRow {
+                title: Some("ਸਾਡੇ ਤਾਂ ਦੋ (Lofi)".into()),
+                album: Some("Night Drive".into()),
+                ..row(1, "Karan Aujla")
+            },
+            row(2, "Antonín Dvořák"),
+        ]);
+        let found = |q: &str| -> Vec<i64> {
+            let q = Query::new(q);
+            let hits = lib.visible().filter(|t| t.search_score(&q).is_some());
+            hits.map(|t| t.id).collect()
+        };
+        // Twice: the words are taken apart by the first search and kept.
+        for _ in 0..2 {
+            assert_eq!(found("saade"), [1], "typed in Latin letters");
+            assert_eq!(found("ਸਾਡੇ"), [1]);
+            assert_eq!(found("karan aujal"), [1], "a typo");
+            assert_eq!(found("night lofi"), [1], "album and version");
+            assert_eq!(found("dvorak"), [2]);
+            assert_eq!(found("nobody"), [] as [i64; 0]);
+            assert_eq!(found("").len(), 2, "nothing typed finds all");
+        }
+    }
+
+    /// Stress: 100,000 songs, searched the way someone types.
+    #[test]
+    #[ignore]
+    fn searching_a_huge_library() {
+        let names = ["Karan Aujla", "Dvořák", "ਗੁਰਦਾਸ ਮਾਨ", "Beyoncé", "Mira Sol"];
+        let rows = (0..100_000)
+            .map(|i| TrackRow {
+                title: Some(format!("Softly Number {i}")),
+                album: Some(format!("Album {}", i / 12)),
+                ..row(i, names[i as usize % names.len()])
+            })
+            .collect();
+        let lib = Library::build(rows);
+        let time = |what: &str, f: &dyn Fn() -> usize| {
+            let t = std::time::Instant::now();
+            let n = f();
+            println!("{what}: {n} in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        };
+        time("taking the words apart", &|| {
+            lib.prepare_search();
+            lib.tracks.len()
+        });
+        for q in [
+            "k",
+            "karan",
+            "karan aujal",
+            "dvorak",
+            "gurdas",
+            "softyl 99999",
+            "zzzzzz",
+        ] {
+            let q2 = Query::new(q);
+            time(q, &|| {
+                let hits = lib.visible().filter(|t| t.search_score(&q2).is_some());
+                hits.count()
+            });
+        }
     }
 }
